@@ -12,7 +12,8 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 **Done when**
 
 - The command line renders any scene to a mix, stems and MIDI.
-- Playback continued from any snapshot is bit-identical to uninterrupted playback, and the browser and command line produce identical samples.
+- Playback continued from any snapshot is identical to uninterrupted playback in the same build, including notes and tails that began before it.
+- The browser and command line play the same notes and sound the same. Their samples may differ inaudibly.
 - An hour plays in a hidden tab without a gap in Chrome, Safari and Firefox.
 - The engine runs at least 8 times faster than real time on the development machine slowed 4 times, standing in for an older laptop.
 
@@ -77,7 +78,7 @@ A reopened page continues from its saved timeline. If the engine has been update
 **Exact replay** (protects seeking, recording and export).
 
 - Every musical decision is computed from the seed, element, time slot and purpose, never from a running random sequence. Moving one slider therefore does not reshuffle other elements.
-- The engine is built without Rust's standard library, so mathematical functions can only come from its own code, never from the browser, operating system or processor.
+- Musical decisions use whole-number arithmetic, so small rounding differences between processors never change a note.
 - Generated wavetables are a cache. An instrument the listener picks starts once its tables are ready, and the log records that moment. Automatic changes are planned early enough to prepare them. A seek waits for the tables it needs.
 - The next 15 seconds of harmony are fixed. Later harmony is planned again when a harmony control, the scene or the tempo changes.
 
@@ -92,7 +93,7 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 The second and third choices start a new branch where they take effect. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control. Further changes stay on the same branch until the next seek, so "Return to where I was" keeps working.
 
-An export renders the timeline as shown, which is always one branch. A live recording captures what was heard, jumps included.
+An export renders the timeline as shown, which is always one branch. Audio includes the tails of earlier notes and ends with a short fade. In MIDI, a note already sounding at the start begins with the file, and one still sounding at the end stops there. A live recording captures what was heard, jumps included.
 
 **Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
 
@@ -115,14 +116,14 @@ An export renders the timeline as shown, which is always one branch. A live reco
 | `engine/instruments`, `engine/effects` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
-| `export` | Valid files read back by an independent reader | 85% |
+| `export` | Valid files read back by an independent reader; notes that cross either end | 85% |
 
 `cli`, `wasm` and `web/audio` are thin and are covered below, with only the page faked.
 
 | Integration scenario | Proves |
 |---|---|
 | Restore at random moments, during instrument changes and after a second seek; compare samples | Exact replay |
-| Render the same session natively and in WASM; compare samples | One engine everywhere |
+| Render the same session natively and in WASM; notes match exactly, audio within an inaudible difference | One engine everywhere |
 | Raise and mute each element; compare other elements' notes | Elements are independent |
 | Change scene during an instrument change, then cancel | Scene changes and track limits |
 | Sum stems; compare with the mix before the master | Stems are complete |

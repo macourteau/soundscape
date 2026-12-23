@@ -105,6 +105,7 @@ Listeners can save their own scenes.
 - Record, stop, download. The recording contains what was heard, including seeks, but not master volume.
 - **Save something already heard:** select a stretch of the timeline and export it.
 - **MIDI:** a stretch can also be exported as a standard MIDI file, with one track per melodic or percussive element, plus tempo and note strength. It carries the notes, not the sound: noise, timbre and effects are not part of it.
+- **Notes that cross the ends of a stretch:** audio includes the tails of earlier notes and ends with a short fade. In MIDI, a note already sounding starts with the file, and one still sounding at the end stops there.
 - **Separate tracks:** the command-line renderer can also write one audio file per sound element, plus one each for the reverb and the echo. Together they add up to the mix before the master's effects and limiter. An element that changes instrument stays in one file. The page may offer this in a later version.
 - Long recordings are written to browser storage as they go, not held in memory.
 
