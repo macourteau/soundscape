@@ -1,0 +1,154 @@
+# Soundscape feature set
+
+Status: approved as the basis for the UX design. This document says what the page does. Screen layout and wording belong to the UX design; engine structure belongs to the technical design. The reports behind it are in [ideation](ideation/); where they differ from this document, this document wins.
+
+## Purpose
+
+A web page that generates endless, synthesized ambient music for background listening during desk work. It is tuned for headphones and for a browser tab that stays open but hidden for hours.
+
+The default sound is mostly texture, with a loose pulse, a slow steady bass, bells and occasional soft leads. It should be pleasant enough to enjoy and even enough to forget.
+
+## Principles
+
+- **Slow by default.** Sounds overlap and fade. Nothing starts or stops abruptly.
+- **Layers fit together.** Every melodic layer reads the same harmonic plan.
+- **Predictable rhythm, evolving sound.** A repeating pattern may continue for a long time while its timbre changes slowly.
+- **Repeatable.** The same seed and the same logged control changes produce the same sound.
+- **Honest.** No claims about brainwaves or productivity. No sound pressure readout, because a page cannot measure the level at the ear.
+
+## Sound elements
+
+| Element | Description | Default scene |
+|---|---|---|
+| Noise | Broadband bed with adjustable tone, from off to strong | On, low |
+| Tuned noise | Noise filtered through the current chord, from airy to glassy | On, low |
+| Drone | Root, fifth and octave, moving very slowly | On |
+| Pads | Wide, dark, slow to fade in and out | On |
+| Bass | Mono, warm, 3 to 5 notes, mostly root and fifth. Two styles: long smooth notes, and short plucked patterns | On, slow and steady |
+| Bells | Soft strikes with long tails, single or in short figures | On |
+| Leads | Soft plucks or gliding synths, in phrases of a few seconds followed by a gap | On, occasional |
+| Muted percussion | Low thuds, taps and brushed swells, without crisp highs | Off |
+| Rain, wind, surf, gongs | Textures and rare low strikes | Later version |
+
+Effects: a dark reverb, echoes timed to the beat, gentle saturation, and a limiter as a safety net.
+
+## Musical behaviour
+
+- **Shared harmony.** The system plans ahead. Pads change one voice at a time, every 20 to 60 seconds by default and down to about 10 seconds in livelier scenes.
+- **Bells and leads** take turns. A bell plays only if it fits both the current and the next chord, or will have faded before the change.
+- **Low register.** Either the drone or the bass owns the lowest range, never both.
+- **Tempo** is steady and set by the listener, around 60 BPM by default. The system never drifts it. A changed tempo glides to its value. Whole to eighth notes, dotted notes, triplets and rests are all available.
+- **Pulse** runs from free-floating to clearly pulsed. The default is loose.
+- **Eventfulness** sets how many occasional events (bells, leads, rare strikes) happen. Repeating bass and percussion parts are not counted against it.
+- **Percussion** plays in regular stretches of 6 to 12 minutes, then rests for at least as long as one section. It never plays isolated random hits.
+- **Mode and key** can each be allowed to change over time, with separate checkboxes. Each move alters at most one note of the scale.
+
+## Evolving instruments
+
+An instrument profile holds the envelope (ADSR), harmonics, filtering, detune, motion, width and effect sends of a sound.
+
+- Profile settings drift slowly within limits.
+- Similar instruments **morph** from one to the other over a few minutes.
+- Different instruments **hand over**: later notes use the incoming profile while earlier notes finish in the outgoing one. Pads hand over one voice at a time.
+- A note that is already sounding keeps its own envelope and harmonics.
+- At most one layer changes instrument, enters or leaves in any 4 minutes. A soft noise swell may cover the change.
+
+## Temperature
+
+Temperature sets how far and how often harmony and instruments change. It does not affect how many notes play, or the tempo. It works like a thermostat, showing both the set value and the current value.
+
+- **Stay like this** remembers the current harmony and instruments, lowers the temperature and pulls the sound back towards that moment. It holds for about 15 minutes, then eases back to the set value over about 30. Pressing it again renews it. Notes keep varying throughout.
+- **Move on** goes to a clearly different harmony and set of instruments, with a brief rise in temperature, then settles.
+- The mode and key checkboxes still apply: temperature never causes a change they forbid.
+
+## Controls
+
+First view: play/pause, master volume, scenes, brightness, tempo, eventfulness, noise, temperature with its two buttons, "Less of that", seek, record and the timeline.
+
+One step further: a slider per element, pulse, key and mode, instrument choices, reverb and echo.
+
+- Each element slider is a fixed value or a range the system wanders within.
+- **Less of that** turns down the most noticeable recent sound, says which one it chose, and offers undo and the next most likely choice.
+- Every control responds within about two seconds, by sound where possible and otherwise by a visible acknowledgement.
+- Each sound is balanced once, in advance. The page does not level overall loudness automatically, because turning one sound down would raise the others.
+
+## Scenes
+
+A scene sets every control and the allowed instruments. Changing scene crossfades slowly. Starting set, with working names:
+
+| Scene | Character |
+|---|---|
+| Everyday | The default described above |
+| Still | Drone, pads and tuned noise; very few events |
+| Pulse | Clear pulse, plucked bass, percussion in stretches |
+| Glass | Bells and glassy leads, light bass |
+| Deep | Dark, low and slow, with long bass notes |
+| Cover | Stronger noise, few events, no leads |
+
+Listeners can save their own scenes.
+
+## Seeking and history
+
+- Buttons for 30 seconds, 1 minute and 5 minutes back, and a 2D timeline that reaches back one hour.
+- **No control changes since the target point:** the seek starts at once with a short fade.
+- **Control changes since then:** current playback continues while the page asks which to use, then fades gradually to the target point:
+  1. Replay my changes
+  2. Keep current settings
+  3. Go back to the settings from then, and hold them
+- Touching a control during replay stops the replay of that control only.
+- **Tab hidden (media keys):** the page replays the changes without asking. When the listener returns, it offers the other two choices and "Return to where I was", until playback catches up to the point the seek started from.
+- Noise is logged and rewinds like any other control. Master volume does neither.
+- After a seek and a change, the earlier timeline is kept so that "Return to where I was" works.
+
+## Recording
+
+- Record, stop, download. The recording contains what was heard, including seeks, but not master volume.
+- **Save something already heard:** select a stretch of the timeline and export it.
+- Long recordings are written to browser storage as they go, not held in memory.
+
+## Running in the background
+
+- Audio does not depend on the tab being visible. Drawing stops when the tab is hidden and slows when nobody interacts.
+- Media keys: play/pause; Previous goes back 30 seconds; Next changes to the next scene. Previous during a scene crossfade cancels that scene change.
+- Playback pauses when headphones disconnect, and resumes only when the listener presses play.
+- Seed, settings, change log and latest state are saved locally about once a minute, so a closed tab or restart can resume.
+- Playback starts quietly and fades in.
+
+## Visuals
+
+The timeline is the main visual. It shows levels, events, harmony and control changes over time, and it is also the seek bar. An optional 3D view may follow in a later version. Nothing flashes or pulses with the sound, and reduced-motion settings are respected.
+
+## Delivery
+
+- The repository is private. A CI build publishes the page to GitHub Pages as a standalone static site: no server, no external requests, and paths that work under a project subfolder. The published page is public even though the source is not.
+- GitHub Pages cannot send custom response headers, so the page must not need shared memory between threads (cross-origin isolation).
+- A command-line renderer that writes audio files may be run from a checkout. It is not published.
+
+## Left out
+
+- Voices, choir sounds and vowel-like filtering, which attract attention the way speech does. For the same reason, the noise and pads do not pulse at 2 to 8 times per second.
+- Binaural beats: the evidence is contradictory.
+- Microphone use, accounts, statistics, streaks and social features.
+
+## First version and later
+
+The first version contains everything above except the elements and views marked as later.
+
+Build order:
+
+1. Rust engine with an offline renderer that writes audio files, so sound and exact replay can be judged and tested without a page.
+2. Noise, drone, pads and bass on the shared harmonic plan.
+3. Bells, leads, drifting and changing instruments, temperature.
+4. The page: playback, controls, scenes, background behaviour.
+5. Timeline, seeking, recording and export.
+6. Muted percussion and the remaining scenes.
+
+## To prove early
+
+| Question | Why it matters |
+|---|---|
+| Is the sound pleasant for a full work session? | No other feature makes up for it, and no study found covers hours of listening |
+| Is replay exact, including reverb tails, instrument changes and a second seek? | Seeking and export depend on it |
+| How long does a seek take, and how much memory does an hour need? | Desk estimates: up to 15 seconds for the oldest points on a slow machine, and about 136 MB |
+| Can the page detect disconnected headphones without microphone permission? | Otherwise the sound could play aloud |
+| Do media keys work reliably with generated audio in a hidden tab? | They are the main controls while working |
