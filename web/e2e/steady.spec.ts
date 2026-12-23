@@ -126,16 +126,18 @@ for (const [room, viewport] of Object.entries(SIZES)) {
             }),
           });
           const frames = [look()];
+          const from = frames[0]?.names[0]?.left ?? 0;
           const start = performance.now();
           let hasTurned = !isReversed;
           press();
           while (performance.now() - start < 1500) {
             await new Promise(requestAnimationFrame);
-            if (!hasTurned && performance.now() - start > 220) {
+            const frame = look();
+            frames.push(frame);
+            if (!hasTurned && Math.abs((frame.names[0]?.left ?? from) - from) > 20) {
               hasTurned = true;
               press();
             }
-            frames.push(look());
           }
           return frames;
         }, isReversed);
