@@ -26,11 +26,13 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 ![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
 (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
-The routing is fixed. Any effect fits any slot on a track, an element bus, an effect bus or the master. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded.
+The routing is fixed. Any effect fits any slot on a track, an element bus, an effect bus or the master. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+
+A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the values from before the change.
 
 **Session.** It owns the engine and everything about time: the control log, branches, snapshots, seeking, recording and export. For a seek it runs a second engine in the background until that one reaches the target, then fades between the two. Playback always comes first; seeks and exports use the time left over.
 
-**Hosts.** In the browser, the session runs in a Web Worker about 200 ms ahead of the listener. The audio thread only plays finished blocks. Master volume and pause come after that buffer and act at once; other controls are heard about 200 ms later.
+**Hosts.** In the browser, the session runs in a Web Worker about 200 ms ahead of the listener, or further ahead while the tab is hidden if the first build step shows a need. The audio thread only plays finished blocks. Master volume and pause come after that buffer and act at once; other controls are heard about 200 ms later.
 
 ### Structure
 
@@ -51,7 +53,7 @@ The routing is fixed. Any effect fits any slot on a track, an element bus, an ef
 | Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
 | Effect | Stereo in, stereo out, with the same state and memory rules. |
 | Page to session | One command per listener action in the feature set. An invalid command is refused with a reason and changes nothing. |
-| Session to page | Notes (including the next 15 seconds), chords, element levels, control values, current temperature, the seek question, progress and errors. |
+| Session to page | Notes, planned notes for the next 15 seconds (sent again when a control changes them), chords, element levels, control values, current temperature, the seek question, progress and errors. |
 | Session to player | Audio blocks in order. If none is ready, the player outputs silence and reports the gap. |
 
 The control log stores results, not button presses: "Less of that" is stored as the new level of the element it chose.
@@ -64,28 +66,31 @@ Stems have the same start and length as the mix. MIDI files follow a gliding tem
 
 ### History
 
-Snapshots are taken every 10 seconds for the last 5 minutes and every minute for the last hour, on the current branch and the one before it. A snapshot is about 0.7 MB and never more than 1 MB, so history needs 120 to 170 MB. That limit is what bounds long delays in effect slots: a scene that exceeds it fails the build's tests, never playback. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo. At the target speed, the slowest seek takes about 9 seconds, or 13 with "Keep current settings"; most take under 2.
+Snapshots are taken every 10 seconds and kept in memory for 5 minutes. One a minute is also saved in browser storage with the log up to that point, and kept for an hour. Both cover the current branch and the one before it. If storage is unavailable, seeking reaches back 5 minutes and the page says so.
 
-Each one-minute snapshot is also saved in the browser with the log up to that point, so a reopened page keeps its timeline. If the engine has been updated since, exact replay is impossible: the page keeps the scene and settings and starts a new timeline.
+A snapshot is about 0.7 MB and never more than 1 MB, so history takes up to 60 MB of memory and 120 MB of storage. The largest combination of instruments and effects must fit that limit, which tests check; it is what bounds long delays in effect slots. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo. At the target speed the slowest seek takes about 9 seconds, and most take under 2.
+
+A reopened page continues from its saved timeline. If the engine has been updated since, exact replay is impossible: the page keeps the scene and settings and starts a new timeline.
 
 ## Critical procedures
 
 **Exact replay** (protects seeking, recording and export).
 
 - Every musical decision is computed from the seed, element, time slot and purpose, never from a running random sequence. Moving one slider therefore does not reshuffle other elements.
-- Mathematical functions are compiled into the engine, not taken from the browser or operating system.
-- Generated wavetables are a cache. Audio that needs a missing table waits for it, so timing cannot change the result.
+- The engine is built without Rust's standard library, so mathematical functions can only come from its own code, never from the browser, operating system or processor.
+- Generated wavetables are a cache. An instrument the listener picks starts once its tables are ready, and the log records that moment. Automatic changes are planned early enough to prepare them. A seek waits for the tables it needs.
 - The next 15 seconds of harmony are fixed. Later harmony is planned again when a harmony control, the scene or the tempo changes.
 
 **Seeking** (protects the promise that each choice sounds as labelled).
 
 1. Fix the target when the listener asks, and keep playing.
 2. If a control changed between the target and now, or a logged change is still waiting to be replayed, obtain a choice: from the listener, or "Replay my changes" when the tab is hidden.
-3. Restore the last snapshot before the target. For "Keep current settings", use one at least 30 seconds before it and apply today's values there at once, so that old echoes and reverb have faded by the target.
-4. Run silently to the target, then fade over at most 4 seconds.
-5. After a hidden-tab seek, offer the other two choices until playback catches up with the point the seek started from. A late choice takes effect where playback is, without another jump. It uses the settings saved at the seek or at the target, except for controls changed since.
+3. Restore the last snapshot before the target.
+4. Run silently to the target. For "Keep current settings", apply today's values there at once and release the instruments they exclude.
+5. Fade over at most 4 seconds.
+6. After a hidden-tab seek, offer the other two choices until playback catches up with the point the seek started from. A late choice takes effect where playback is, without another jump. It uses the settings saved at the seek or at the target, except for controls changed since.
 
-The second and third choices start a new branch where they take effect. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control.
+The second and third choices start a new branch where they take effect. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control. Further changes stay on the same branch until the next seek, so "Return to where I was" keeps working.
 
 An export renders the timeline as shown, which is always one branch. A live recording captures what was heard, jumps included.
 
@@ -99,6 +104,7 @@ An export renders the timeline as shown, which is always one branch. A live reco
 | Fixed routing with open slots | General node graph | Gives effects at every level, with a known order and state size |
 | Reverb and echo shared by default | One per track | A second of stereo delay adds 375 KB to every snapshot |
 | Snapshots plus control log | Keeping the audio | An hour of audio needs 1.4 GB and cannot be continued differently |
+| "Keep current settings" takes effect at the target | Applying it 30 seconds earlier | Every branch then replays exactly, and one procedure serves all three choices. Echoes of the old settings fade within seconds. |
 | Tuning is a replaceable table | Fixing equal or pure tuning now | Best judged by ear |
 
 ## Test plan
@@ -118,16 +124,17 @@ An export renders the timeline as shown, which is always one branch. A live reco
 | Restore at random moments, during instrument changes and after a second seek; compare samples | Exact replay |
 | Render the same session natively and in WASM; compare samples | One engine everywhere |
 | Raise and mute each element; compare other elements' notes | Elements are independent |
+| Change scene during an instrument change, then cancel | Scene changes and track limits |
 | Sum stems; compare with the mix before the master | Stems are complete |
 | Drive every page command in Chromium, Firefox and WebKit; close during a save; reopen after an engine update | Page, player and storage contracts |
-| Run the slowest seek and an export together during live playback; the player reports no gap | Playback comes first |
+| Run the slowest seek, an export and a recording together during live playback; the player reports no gap | Playback comes first |
 | Measure speed and slowest seek on every change | Performance targets |
 
 **Manual checks:** the hidden-tab hour, and listening through whole work sessions.
 
 ## Build order
 
-As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs early; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
+As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs, media keys and headphone detection in each browser; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
 
 ## Out of scope
 

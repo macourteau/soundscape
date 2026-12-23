@@ -4,9 +4,8 @@ flowchart LR
     T1["Track: instrument, effect slots"] --> EB["Element bus: level, effect slots"]
     T2["Track: incoming instrument"] --> EB
   end
+  T1 & T2 -- "sends, scaled by element level" --> Rev["Reverb bus"] & Echo["Echo bus"]
   EB --> Mix["Mix"]
-  EB -- send --> Rev["Reverb bus"]
-  EB -- send --> Echo["Echo bus"]
   Echo -- send --> Rev
   Rev --> Mix
   Echo --> Mix

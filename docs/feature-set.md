@@ -151,6 +151,6 @@ Build order:
 |---|---|
 | Is the sound pleasant for a full work session? | No other feature makes up for it, and no study found covers hours of listening |
 | Is replay exact, including reverb tails, instrument changes and a second seek? | Seeking and export depend on it |
-| How long does a seek take, and how much memory does an hour need? | Desk estimates: up to 15 seconds for the oldest points on a slow machine, and about 136 MB |
+| How long does a seek take, and how much memory does an hour need? | Desk estimates: up to 9 seconds for the oldest points on a slow machine, 60 MB of memory and 120 MB of browser storage |
 | Can the page detect disconnected headphones without microphone permission? | Otherwise the sound could play aloud |
 | Do media keys work reliably with generated audio in a hidden tab? | They are the main controls while working |
