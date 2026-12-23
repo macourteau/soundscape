@@ -8,6 +8,7 @@ use common::{
 use soundscape_engine::{
     audio::{Gain, StereoBlock},
     element::Element,
+    scenes::ControlChange,
     time::SampleTime,
 };
 use soundscape_session::{Command, CommandError, Offer, SeekChoice, Update, Work};
@@ -225,6 +226,10 @@ fn return_goes_back_to_where_the_seek_started() {
 #[test]
 fn seek_in_a_hidden_tab_replays_and_can_be_chosen_differently() {
     let drone_off = level(Element::Drone, DRONE_OFF);
+    let drone_on = ControlChange::Level {
+        element: Element::Drone,
+        range: sparse().levels[Element::Drone],
+    };
     for (choice, expected) in [
         // The settings from before the seek, except the brightness that was changed since.
         (
@@ -233,10 +238,7 @@ fn seek_in_a_hidden_tab_replays_and_can_be_chosen_differently() {
         ),
         (
             SeekChoice::RestoreEarlier,
-            vec![
-                (seconds(13), brightness(900)),
-                (seconds(14), level(Element::Drone, 600)),
-            ],
+            vec![(seconds(13), brightness(900)), (seconds(14), drone_on)],
         ),
         (
             SeekChoice::ReplayChanges,

@@ -27,6 +27,7 @@ use crate::{
     music::Music,
     scenes::Controls,
     time::SampleTime,
+    transport::Transport,
 };
 use bus::Buses;
 pub(crate) use level::wander;
@@ -83,14 +84,14 @@ impl Mixer {
         }
     }
 
-    /// Renders the block that starts at `start`. `events` are those of this block, in the order
-    /// they apply.
-    pub fn render(&mut self, start: SampleTime, events: &[TimedEvent], controls: &Controls) {
+    /// Renders the block that starts now. `events` are those of this block, in the order they
+    /// apply.
+    pub fn render(&mut self, now: Transport, events: &[TimedEvent], controls: &Controls) {
         let brightness = self.brightness.towards(controls.brightness.fraction()).to;
-        self.render_tracks(start, events, brightness);
+        self.render_tracks(now, events, brightness);
 
-        self.music.time = start;
-        let end = start + BLOCK as u64;
+        self.music.transport = now;
+        let end = now.after_block().time();
         let levels =
             PerBus::from_fn(|id| self.levels[id].towards(level_of(id, controls, self.chance, end)));
         self.buses.start_block();
@@ -150,33 +151,26 @@ impl Mixer {
     }
 
     /// Renders every instrument, applying each event exactly on its sample.
-    fn render_tracks(&mut self, start: SampleTime, events: &[TimedEvent], brightness: f32) {
+    fn render_tracks(&mut self, now: Transport, events: &[TimedEvent], brightness: f32) {
         for (_, tracks) in self.tracks.iter_mut() {
             tracks.start_block();
         }
         let mut rendered = 0;
         for timed in events {
-            let at = (timed.time - start) as usize;
+            let at = (timed.time - now.time()) as usize;
             debug_assert!(at >= rendered && at < BLOCK, "events are out of order");
-            self.render_until(at, &mut rendered, start, brightness);
-            self.music.time = timed.time;
-            self.music.follow(&timed.event);
+            self.render_until(at, &mut rendered, now, brightness);
+            self.music.transport = now.at(timed.time);
             self.apply(timed.event, brightness);
         }
-        self.render_until(BLOCK, &mut rendered, start, brightness);
+        self.render_until(BLOCK, &mut rendered, now, brightness);
     }
 
-    fn render_until(
-        &mut self,
-        end: usize,
-        rendered: &mut usize,
-        start: SampleTime,
-        brightness: f32,
-    ) {
+    fn render_until(&mut self, end: usize, rendered: &mut usize, now: Transport, brightness: f32) {
         if end == *rendered {
             return;
         }
-        self.music.time = start + *rendered as u64;
+        self.music.transport = now.at(now.time() + *rendered as u64);
         for (_, tracks) in self.tracks.iter_mut() {
             for track in &mut tracks.0 {
                 track.render(*rendered..end, brightness, &self.music);
@@ -187,7 +181,9 @@ impl Mixer {
 
     fn apply(&mut self, event: Event, brightness: f32) {
         match event {
-            Event::Tempo(_) | Event::Harmony(_) => {}
+            // The transport already has the tempo.
+            Event::Tempo(_) => {}
+            Event::Harmony(plan) => self.music.harmony = plan,
             Event::Instrument {
                 element,
                 instrument,
@@ -223,6 +219,10 @@ fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) ->
 struct Tracks(Vec<Track>);
 
 impl Tracks {
+    /// Tracks that have room without allocating memory: one that plays, one that is outgoing and
+    /// two that fade out quickly. More need several changes of instrument within half a second.
+    const ROOM: usize = 4;
+
     /// Gives later notes to this instrument. The previous one becomes the outgoing track, and a
     /// track that was still outgoing has to make room for it.
     fn start_instrument(&mut self, instrument: InstrumentId) {
@@ -232,7 +232,8 @@ impl Tracks {
         self.0.push(Track::new(instrument));
     }
 
-    /// Removes outgoing tracks that are over and empties the others for a new block.
+    /// Removes outgoing tracks that are over, empties the others for a new block and makes room for
+    /// new ones, which only the first block of an engine has to do.
     fn start_block(&mut self) {
         let mut remaining = self.0.len();
         self.0.retain(|track| {
@@ -242,6 +243,7 @@ impl Tracks {
         for track in &mut self.0 {
             track.out.clear();
         }
+        self.0.reserve(Self::ROOM.saturating_sub(self.0.len()));
     }
 }
 
@@ -258,7 +260,7 @@ mod tests {
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
         scenes::{Amount, ControlChange, LevelRange, Scene},
-        test_sound::{level_at, noise, run_chain, scaled, sine, steepest_step},
+        test_sound::{level_at, noise, peak, run_chain, scaled, sine, steepest_step},
     };
 
     const DRONE: BusId = BusId::Element(Element::Drone);
@@ -266,7 +268,7 @@ mod tests {
     struct Desk {
         mixer: Mixer,
         controls: Controls,
-        time: SampleTime,
+        now: Transport,
     }
 
     impl Desk {
@@ -276,20 +278,20 @@ mod tests {
             controls.apply(drone_level(level)).expect("a valid level");
             Self {
                 mixer: Mixer::new(Chance::new(1), &controls, SampleTime(0)),
+                now: Transport::start(controls.tempo),
                 controls,
-                time: SampleTime(0),
             }
         }
 
         /// Renders one block with events at these offsets.
         fn block(&mut self, events: &[(u64, Event)]) {
             let timed = |&(offset, event): &(u64, Event)| TimedEvent {
-                time: self.time + offset,
+                time: self.now.time() + offset,
                 event,
             };
             let events: Vec<_> = events.iter().map(timed).collect();
-            self.mixer.render(self.time, &events, &self.controls);
-            self.time = self.time + BLOCK as u64;
+            self.mixer.render(self.now, &events, &self.controls);
+            self.now = self.now.after_block();
         }
 
         /// Renders this many seconds and returns the peak of one stem.
@@ -341,6 +343,33 @@ mod tests {
         desk.block(&[(0, instrument), (37, note_on(1))]);
         let heard = desk.mixer.stem(DRONE).left;
         assert_eq!(heard.iter().position(|&s| s != 0.0), Some(37));
+    }
+
+    #[test]
+    fn events_within_a_block_leave_other_sound_alone() {
+        let noise = Event::Instrument {
+            element: Element::Noise,
+            instrument: InstrumentId::Brown,
+        };
+        let note = Event::NoteOn(Note {
+            id: NoteId(1),
+            element: Element::Noise,
+            pitch: Pitch(60),
+            velocity: Velocity(100),
+        });
+        let [whole, divided] = [&[][..], &[(37, note_off(9)), (90, note_off(9))]].map(|events| {
+            let mut desk = Desk::new(1000);
+            desk.block(&[(0, noise), (0, note)]);
+            let mut heard = Vec::new();
+            for _ in 0..1000 {
+                desk.block(events);
+                heard.extend(desk.mixer.stem(BusId::Element(Element::Noise)).left);
+            }
+            heard
+        });
+        let apart: Vec<_> = whole.iter().zip(&divided).map(|(a, b)| a - b).collect();
+        assert!(peak(&whole) > 1e-3);
+        assert!(peak(&apart) < 0.01 * peak(&whole), "{}", peak(&apart));
     }
 
     #[test]

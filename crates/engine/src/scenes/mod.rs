@@ -31,9 +31,10 @@ impl Scene {
         match self {
             Self::Everyday => Controls {
                 levels: PerElement::from_fn(|element| match element {
-                    Element::Noise => LevelRange::between(250, 350),
+                    Element::Noise => LevelRange::between(150, 340),
                     Element::TunedNoise => LevelRange::between(200, 450),
-                    Element::Drone | Element::Bass => LevelRange::between(600, 600),
+                    Element::Drone => LevelRange::between(450, 680),
+                    Element::Bass => LevelRange::between(600, 600),
                     Element::Pads => LevelRange::between(550, 800),
                     Element::Bells => LevelRange::between(450, 700),
                     Element::Leads => LevelRange::between(350, 600),

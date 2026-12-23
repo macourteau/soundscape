@@ -4,10 +4,9 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    clock::{BAR, TICK},
     held::LOW_RANGE_ENDS,
     line::{
-        Figure, Line, Moment, Planned,
+        Figure, Line, Moment, Planned, TICK,
         Tone::{self, Color, Fifth, Octave, Root},
     },
     stage::Stage,
@@ -17,11 +16,13 @@ use crate::{
     element::Element,
     event::Velocity,
     harmony::Pitch,
+    instruments::InstrumentId,
     scenes::{Amount, BassStyle},
+    transport::Transport,
 };
 
 /// Patterns are two bars long.
-const PATTERN: u64 = 2 * BAR;
+const PATTERN: u64 = 2 * Transport::BAR;
 
 /// Repeats before another pattern is chosen: about four minutes at the default tempo.
 const SECTION: u64 = 32;
@@ -116,15 +117,24 @@ pub(super) struct Bass {
 impl Bass {
     pub(super) fn play(&mut self, stage: &mut Stage<'_>) {
         let style = stage.controls.bass_style();
-        let now = (stage.clock.stretch(PATTERN), style);
-        if self.written.replace(now) != Some(now) {
-            let (repeat, style) = now;
+        let repeat = stage.now.stretch(PATTERN);
+        if self.written.replace((repeat, style)) != Some((repeat, style)) {
             self.line
                 .set(write(repeat, style, stage.controls.pulse(), stage.chance));
         }
         self.line.play(stage, Element::Bass, |stage, moment| {
             Some(pitch(stage, moment))
         });
+    }
+}
+
+/// Whether an instrument is made for a style: plucked patterns need notes that fade by themselves,
+/// long notes need the opposite.
+pub(super) fn suits(instrument: InstrumentId, style: BassStyle) -> bool {
+    let fades = instrument.definition().profile.sustain <= 0.0;
+    match style {
+        BassStyle::Long => !fades,
+        BassStyle::Plucked => fades,
     }
 }
 
@@ -178,7 +188,9 @@ fn write(repeat: u64, style: BassStyle, pulse: Amount, chance: Chance) -> Figure
 /// Plucked notes between the bar lines are weaker, more so with a clear pulse.
 fn strength(style: BassStyle, start: u64, pulse: Amount, variation: u8) -> Velocity {
     let accent = match style {
-        BassStyle::Plucked if !(start * TICK).is_multiple_of(BAR) => 6 + pulse.thousandths() / 50,
+        BassStyle::Plucked if !(start * TICK).is_multiple_of(Transport::BAR) => {
+            6 + pulse.thousandths() / 50
+        }
         _ => 0,
     };
     Velocity(100 + variation - 4 - accent as u8)
