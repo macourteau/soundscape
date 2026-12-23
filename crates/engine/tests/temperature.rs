@@ -13,7 +13,7 @@ use soundscape_engine::{
     element::{Element, PerElement},
     event::{Event, TimedEvent},
     harmony::{HarmonicPlan, Mode, PitchClass},
-    instruments::InstrumentId,
+    instruments::{InstrumentId, InstrumentSet},
     scenes::{Change, ControlChange, Controls, Course, Moment, Scene},
     time::SampleTime,
 };
@@ -253,6 +253,37 @@ fn staying_brings_back_what_has_changed_since_the_moment() {
                 .all(|pair| pair[1].0 - pair[0].0 >= 4 * MINUTE)
         );
     }
+}
+
+#[test]
+fn staying_does_without_an_instrument_that_is_no_longer_allowed() {
+    let mut music = Music::new(1, controls(420));
+    music.play(5 * MINUTE);
+    let now = music.moment(music.end);
+    let of = |moment: Moment, element| {
+        let theirs = InstrumentSet::all_for(element).common(moment.instruments);
+        theirs.iter().next().expect("an instrument")
+    };
+    let other = |element| {
+        let others = InstrumentSet::all_for(element).without(of(now, element));
+        others.iter().next().expect("another instrument")
+    };
+    // The tuned noise may not have the instrument of the moment, the bells may.
+    let elements = [Element::TunedNoise, Element::Bells];
+    let mut then = now;
+    for element in elements {
+        let others = then.instruments.without(of(now, element)).iter();
+        then.instruments = others.chain([other(element)]).collect();
+    }
+    let element = Element::TunedNoise;
+    let allowed = [of(now, element)].into_iter().collect();
+    music
+        .apply(ControlChange::Instruments { element, allowed })
+        .apply(Change::Course(Course::Stay(then)))
+        .play(10 * MINUTE);
+    let end = music.moment(music.end);
+    assert_eq!(of(end, Element::TunedNoise), of(now, Element::TunedNoise));
+    assert_eq!(of(end, Element::Bells), other(Element::Bells));
 }
 
 #[test]

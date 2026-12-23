@@ -177,7 +177,8 @@ fn scene_change_and_its_cancelling_are_smooth() {
         let playing = engine.moment().expect("music").instruments;
         let mut scene = vec![level(Element::Noise, 0, 0), ControlChange::Echo(amount(0))];
         scene.extend(elements.map(|element| {
-            let allowed = before[element].without_all(playing);
+            let others = before[element].iter().filter(|&id| !playing.contains(id));
+            let allowed = others.collect();
             ControlChange::Instruments { element, allowed }
         }));
         for &change in &scene {

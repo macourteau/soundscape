@@ -273,8 +273,9 @@ mod tests {
     use super::*;
     use crate::{
         audio::{BLOCK, SAMPLE_RATE},
+        element::Element,
         event::Event,
-        scenes::{ControlChange, Scene},
+        scenes::{Amount, Change, ControlChange, LevelRange, Scene},
         time::Tempo,
     };
 
@@ -355,5 +356,51 @@ mod tests {
             assert_eq!(restored.output(), engine.output());
             engine.ring_out();
         }
+    }
+
+    #[test]
+    fn level_wanders_within_its_range_and_glides_with_a_scene_change() {
+        let noise = Element::Noise;
+        let mut engine = part_way();
+        let range = engine.steering().set().controls.levels[noise];
+        let [low, high] = [range.low(), range.high()].map(Amount::fraction);
+        assert!((low..=high).contains(&engine.level(noise)));
+
+        let most = Amount::try_from(1000).expect("a valid amount");
+        let loud = LevelRange::new(most, most).expect("a valid range");
+        let change = ControlChange::Level {
+            element: noise,
+            range: loud,
+        };
+        let before = engine.level(noise);
+        engine.apply(Change::Glide(change)).expect("a valid change");
+        assert!((engine.level(noise) - before).abs() < 0.01);
+        play(&mut engine, 12 * SECOND);
+        assert!((high..0.95).contains(&engine.level(noise)));
+        play(&mut engine, 14 * SECOND);
+        assert!((engine.level(noise) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn moment_describes_what_is_heard() {
+        assert_eq!(Engine::new(5, Scene::Everyday.controls()).moment(), None);
+        let mut engine = Engine::new(5, Scene::Everyday.controls());
+        let events = play(&mut engine, 100 * SECOND);
+        let moment = engine.moment().expect("the music has begun");
+        assert_eq!(moment.time, engine.time());
+        let plans = events.iter().filter_map(|timed| match timed.event {
+            Event::Harmony(plan) => Some(plan),
+            _ => None,
+        });
+        let plan = plans.last().expect("a plan");
+        assert_eq!((moment.key, moment.mode), (plan.key, plan.mode));
+        assert_eq!(moment.chord, plan.chord);
+        // Nothing has changed its instrument in so short a time.
+        let instruments = events.iter().filter_map(|timed| match timed.event {
+            Event::Instrument { instrument, .. } => Some(instrument),
+            _ => None,
+        });
+        assert_eq!(moment.instruments, instruments.collect());
+        assert_eq!(moment.instruments.iter().count(), 7);
     }
 }

@@ -221,7 +221,8 @@ impl Cast {
         (!others.is_empty()).then_some(others)
     }
 
-    /// An element that no longer has its instrument of a moment, and that instrument.
+    /// An element that no longer has its instrument of a moment, and that instrument. A moment has
+    /// one for each element.
     fn astray(
         &self,
         controls: MusicalControls<'_>,
@@ -229,22 +230,20 @@ impl Cast {
     ) -> Option<(Element, InstrumentSet)> {
         Element::ALL.into_iter().find_map(|element| {
             let theirs = self.others(element, controls)?.common(then);
-            let is_astray = !then.contains(self.part(element)?.instrument);
-            (is_astray && !theirs.is_empty()).then_some((element, theirs))
+            (!theirs.is_empty()).then_some((element, theirs))
         })
     }
 
-    /// An element that still has its instrument of a moment, and others that it did not have.
-    /// The ones that make the most difference come first.
+    /// An element that still has its instrument of a moment, and its others. The elements that make
+    /// the most difference come first.
     fn stale(
         &self,
         controls: MusicalControls<'_>,
         then: InstrumentSet,
     ) -> Option<(Element, InstrumentSet)> {
         LEAVING_FIRST.into_iter().find_map(|element| {
-            let others = self.others(element, controls)?.without_all(then);
             let is_stale = then.contains(self.part(element)?.instrument);
-            (is_stale && !others.is_empty()).then_some((element, others))
+            is_stale.then_some((element, self.others(element, controls)?))
         })
     }
 

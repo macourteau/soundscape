@@ -577,6 +577,8 @@ fn elements_change_their_instrument_one_at_a_time() {
             assert!(pair[1].0 - pair[0].0 >= 240, "{pair:?}");
             assert_ne!(pair[1].1, pair[0].1, "another element's turn");
         }
+        let waits = changes.windows(2).map(|pair| pair[1].0 - pair[0].0);
+        assert!(waits.collect::<HashSet<_>>().len() > changes.len() / 2);
         for (_, element, instrument, _) in changes {
             assert!(
                 desk.controls.instruments[element]
@@ -645,6 +647,25 @@ fn pads_hand_over_one_voice_at_a_time() {
     // Voices that move with a chord may come close to one that is due.
     let together = ends.windows(2).filter(|pair| pair[1] == pair[0]);
     assert_eq!(together.count(), 0);
+}
+
+/// The mixer keeps one outgoing instrument and fades out any before it.
+#[test]
+fn pads_wait_on_the_previous_instrument_only() {
+    let element = Element::Pads;
+    let mut desk = Desk::new(1, full_cast());
+    let mut changes = Vec::new();
+    for id in [InstrumentId::Round, InstrumentId::Sub, InstrumentId::Rubber] {
+        desk.controls.instruments[element] = [id].into_iter().collect();
+        changes.push(desk.transport.time().0);
+        desk.play(6);
+    }
+    let voices = notes(&desk, element);
+    let (second, third) = (changes[1], changes[2]);
+    let since_the_first = voices.iter().filter(|note| note.start < second);
+    let still_held = since_the_first.clone().filter(|note| note.end > second);
+    assert_eq!(still_held.count(), 3, "they wait for their turn");
+    assert!(since_the_first.clone().all(|note| note.end <= third));
 }
 
 #[test]
