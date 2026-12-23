@@ -35,9 +35,6 @@ export class ControlSender {
 
   /** Sends what is waiting at once, so that the next command comes after it. */
   flush(): void {
-    for (const [name, next] of this.#recent) {
-      this.#recent.set(name, undefined);
-      next?.();
-    }
+    for (const next of this.#recent.values()) next?.();
   }
 }
