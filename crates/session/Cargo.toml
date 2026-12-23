@@ -1,0 +1,23 @@
+[package]
+name = "soundscape-session"
+description = "Plays the engine and carries out the listener's commands"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+# TypeScript declarations for the types that reach the page.
+typescript = ["dep:tsify", "dep:wasm-bindgen", "soundscape-engine/typescript"]
+
+[dependencies]
+serde.workspace = true
+soundscape-engine.workspace = true
+thiserror.workspace = true
+tsify = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+[target.wasm32-unknown-unknown]
+# Relaxed SIMD stays off: its results differ between processors.
+rustflags = ["-Ctarget-feature=+simd128,-relaxed-simd"]

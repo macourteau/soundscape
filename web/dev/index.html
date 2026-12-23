@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Playback checks</title>
+    <link rel="icon" href="data:," />
+    <style>
+      body { font: 15px/1.5 system-ui; max-width: 46rem; margin: 2rem auto; padding: 0 1rem }
+      dl { display: grid; grid-template-columns: 16rem 1fr; margin: 1rem 0 }
+      dt { color: #555 }
+      dd { margin: 0; font-variant-numeric: tabular-nums }
+      label { display: block }
+      pre { height: 18rem; overflow: auto; background: #f3f3f3; padding: .5rem }
+    </style>
+    <script type="module" src="./main.ts"></script>
+  </head>
+  <body>
+    <h1>Playback checks</h1>
+    <p>
+      <button id="play">Play</button>
+      <button id="reset">Reset the measurements</button>
+    </p>
+    <label><input id="drone" autocomplete="off" type="checkbox" checked /> Tone on</label>
+    <label><input id="tempo" autocomplete="off" type="range" min="30" max="120" value="60" /> Tempo: a new note every 16 beats</label>
+    <label><input id="volume" autocomplete="off" type="range" min="0" max="1" step="0.01" value="1" /> Volume</label>
+    <label><input id="load" autocomplete="off" type="checkbox" /> Fill the Worker's spare time by rendering a second session</label>
+    <label><input id="companion" autocomplete="off" type="checkbox" checked /> Nearly silent audio element alongside, for the media keys</label>
+
+    <dl>
+      <dt>Audio context</dt><dd id="context">not started</dd>
+      <dt>Played</dt><dd id="played">0 s</dd>
+      <dt>Gaps</dt><dd id="gaps">0</dd>
+      <dt>Silence in gaps</dt><dd id="missing">0 ms</dd>
+      <dt>Reserve now</dt><dd id="reserve"></dd>
+      <dt>Lowest reserve</dt><dd id="lowest"></dd>
+      <dt>Output peak</dt><dd id="peak">0</dd>
+      <dt>Time hidden</dt><dd id="hidden">0 s</dd>
+      <dt>Gaps while hidden</dt><dd id="hidden-gaps">0</dd>
+      <dt>Rendered in the background</dt><dd id="background">0 s</dd>
+      <dt>Audio outputs the page can see</dt><dd id="outputs"></dd>
+    </dl>
+    <pre id="log" aria-label="Log"></pre>
+
+    <h2>To check by hand</h2>
+    <ul>
+      <li>Hidden tab: play, reset, switch to another tab for an hour, then come back. The gaps must still be 0.</li>
+      <li>Media keys: play, switch to another app, press play/pause, previous and next. Each one that arrives appears in the log. Repeat without the audio element.</li>
+      <li>Headphones: play, unplug or disconnect them. See whether the log shows it without the browser asking for permission.</li>
+    </ul>
+  </body>
+</html>
