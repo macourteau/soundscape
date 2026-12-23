@@ -1,0 +1,157 @@
+use std::{
+    io::{self, BufWriter},
+    mem,
+};
+
+use hound::{SampleFormat, WavSpec, WavWriter};
+use soundscape_engine::audio::{BLOCK, SAMPLE_RATE, StereoBlock};
+
+use crate::storage::Storage;
+
+const SPEC: WavSpec = WavSpec {
+    channels: 2,
+    sample_rate: SAMPLE_RATE,
+    bits_per_sample: 24,
+    sample_format: SampleFormat::Int,
+};
+
+/// One more than the largest 24-bit sample.
+const FULL_SCALE: f32 = 8_388_608.0;
+
+/// The most blocks a file can hold, about four hours: WAV counts its bytes in 32 bits. The last
+/// kilobyte is left for the header.
+const MOST_BLOCKS: u32 = (u32::MAX - 1024) / (BLOCK as u32 * 2 * 3);
+
+/// A 24-bit stereo WAV file that continues in another file when it is full.
+pub(crate) struct WavFiles<S: Storage> {
+    name: String,
+    /// Counts the files, from 1.
+    part: u32,
+    writer: WavWriter<BufWriter<S::File>>,
+    /// Blocks written to the current file.
+    blocks: u32,
+    most_blocks: u32,
+}
+
+impl<S: Storage> WavFiles<S> {
+    /// Creates the first file, `name.wav`. Later ones are `name-2.wav` and so on.
+    pub(crate) fn create(name: String, storage: &mut S) -> io::Result<Self> {
+        Ok(Self {
+            writer: open(&format!("{name}.wav"), storage)?,
+            name,
+            part: 1,
+            blocks: 0,
+            most_blocks: MOST_BLOCKS,
+        })
+    }
+
+    /// Adds a block, with a gain for each sample. What lies beyond full scale is clipped.
+    pub(crate) fn write(
+        &mut self,
+        block: &StereoBlock,
+        gains: &[f32; BLOCK],
+        storage: &mut S,
+    ) -> io::Result<()> {
+        if self.blocks == self.most_blocks {
+            self.part += 1;
+            self.blocks = 0;
+            let next = open(&format!("{}-{}.wav", self.name, self.part), storage)?;
+            let full = mem::replace(&mut self.writer, next);
+            full.finalize().map_err(into_io)?;
+        }
+        for ((left, right), gain) in block.left.iter().zip(&block.right).zip(gains) {
+            for sample in [left, right] {
+                let sample = (sample * gain * FULL_SCALE).round();
+                let sample = sample.clamp(-FULL_SCALE, FULL_SCALE - 1.0) as i32;
+                self.writer.write_sample(sample).map_err(into_io)?;
+            }
+        }
+        self.blocks += 1;
+        Ok(())
+    }
+
+    /// Completes the last file.
+    pub(crate) fn finish(self) -> io::Result<()> {
+        self.writer.finalize().map_err(into_io)
+    }
+}
+
+fn open<S: Storage>(name: &str, storage: &mut S) -> io::Result<WavWriter<BufWriter<S::File>>> {
+    let file = BufWriter::new(storage.create(name)?);
+    WavWriter::new(file, SPEC).map_err(into_io)
+}
+
+fn into_io(error: hound::Error) -> io::Error {
+    match error {
+        hound::Error::IoError(error) => error,
+        other => io::Error::other(other),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::Memory;
+
+    const FULL: [f32; BLOCK] = [1.0; BLOCK];
+
+    fn constant(left: f32, right: f32) -> StereoBlock {
+        StereoBlock {
+            left: [left; BLOCK],
+            right: [right; BLOCK],
+        }
+    }
+
+    fn samples(memory: &Memory, name: &str) -> Vec<i32> {
+        let file = memory.file(name);
+        let reader = hound::WavReader::new(&*file).expect("a WAV file");
+        assert_eq!(reader.spec(), SPEC);
+        let samples = reader.into_samples();
+        samples.map(|sample| sample.expect("a sample")).collect()
+    }
+
+    #[test]
+    fn samples_are_scaled_and_clipped() {
+        let mut memory = Memory::default();
+        let mut wav = WavFiles::create("mix".into(), &mut memory).expect("a file");
+        let mut gains = FULL;
+        gains[1] = 0.5;
+        for (left, right) in [(0.5, -0.25), (1.5, -1.5)] {
+            wav.write(&constant(left, right), &gains, &mut memory)
+                .expect("a written block");
+        }
+        wav.finish().expect("a finished file");
+        let samples = samples(&memory, "mix.wav");
+        assert_eq!(samples.len(), 4 * BLOCK);
+        assert_eq!(samples[..4], [1 << 22, -(1 << 21), 1 << 21, -(1 << 20)]);
+        assert_eq!(samples[2 * BLOCK..][..2], [(1 << 23) - 1, -(1 << 23)]);
+    }
+
+    #[test]
+    fn full_file_continues_in_the_next_one_without_a_gap() {
+        let mut memory = Memory::default();
+        let mut wav = WavFiles::create("mix".into(), &mut memory).expect("a file");
+        wav.most_blocks = 2;
+        for index in 0..5 {
+            let level = index as f32 / 8.0;
+            wav.write(&constant(level, level), &FULL, &mut memory)
+                .expect("a written block");
+        }
+        wav.finish().expect("a finished file");
+        let first_of_blocks = |name| -> Vec<i32> {
+            let samples = samples(&memory, name).into_iter();
+            samples.step_by(2 * BLOCK).map(|s| s >> 20).collect()
+        };
+        assert_eq!(memory.names(), ["mix-2.wav", "mix-3.wav", "mix.wav"]);
+        assert_eq!(first_of_blocks("mix.wav"), [0, 1]);
+        assert_eq!(first_of_blocks("mix-2.wav"), [2, 3]);
+        assert_eq!(first_of_blocks("mix-3.wav"), [4]);
+    }
+
+    #[test]
+    fn full_file_fits_in_the_size_limit_and_holds_four_hours() {
+        let bytes = u64::from(MOST_BLOCKS) * BLOCK as u64 * 2 * 3;
+        assert!(u32::try_from(bytes + 1024).is_ok());
+        assert!(u64::from(MOST_BLOCKS) * BLOCK as u64 > 4 * 3600 * u64::from(SAMPLE_RATE));
+    }
+}

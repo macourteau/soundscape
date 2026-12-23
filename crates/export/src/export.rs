@@ -1,0 +1,276 @@
+use std::{
+    array,
+    io::{self, BufWriter},
+};
+
+use soundscape_engine::{
+    Engine,
+    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    event::TimedEvent,
+    mixer::Stem,
+    scenes::{ControlChange, ControlError},
+    time::SampleTime,
+};
+
+use crate::{midi::MidiFile, storage::Storage, wav::WavFiles, words};
+
+const SECOND: u64 = SAMPLE_RATE as u64;
+
+/// Length of the fades of a stretch that began or ended in the middle of the music.
+const FADE: u64 = 2 * SECOND;
+
+/// Output below this peak, 80 dB under full scale, is nearly silent.
+const NEARLY_SILENT: f32 = 1e-4;
+
+/// How long the output must stay nearly silent before a finished piece ends. Longer than the
+/// longest echo, which could still bring back a sound.
+const SILENCE: u64 = 3 * SECOND;
+
+/// The longest that a finished piece rings out. It fades away if it is still heard by then.
+const LONGEST_RING_OUT: u64 = 180 * SECOND;
+
+/// How a stretch begins and ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Manner {
+    /// Exactly what played, with a short fade at each end. In MIDI, a note already sounding starts
+    /// with the file, and one still sounding at the end stops there.
+    AsHeard,
+    /// Starts from silence, with long notes started again. At the end every note is released, no
+    /// new ones begin and the sound rings out, so the files are longer than the stretch.
+    FinishedPiece,
+}
+
+/// Which files to write. All of them start and end together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Contents {
+    /// The finished mix, in `mix.wav`.
+    pub mix: bool,
+    /// One file per element, reverb and echo, such as `tuned-noise.wav`. They add up to the mix
+    /// before the master's effects.
+    pub stems: bool,
+    /// The notes, in `notes.mid`.
+    pub midi: bool,
+}
+
+/// An export in progress.
+///
+/// Call [`render`](Self::render) until [`is_done`](Self::is_done), applying the control changes
+/// that belong to the stretch as their time comes, then [`finish`](Self::finish).
+pub struct Export<S: Storage> {
+    engine: Engine,
+    end: SampleTime,
+    envelope: Envelope,
+    /// Samples since the end of the stretch that were nearly silent, up to now.
+    silence: u64,
+    audio: Vec<(Source, WavFiles<S>)>,
+    midi: Option<MidiFile>,
+    storage: S,
+}
+
+/// What an audio file holds.
+#[derive(Clone, Copy)]
+enum Source {
+    Mix,
+    Stem(Stem),
+}
+
+impl Source {
+    fn name(self) -> String {
+        match self {
+            Self::Mix => "mix".into(),
+            Self::Stem(Stem::Element(element)) => words(element).replace(' ', "-"),
+            Self::Stem(Stem::Reverb) => "reverb".into(),
+            Self::Stem(Stem::Echo) => "echo".into(),
+        }
+    }
+
+    fn block(self, engine: &Engine) -> &StereoBlock {
+        match self {
+            Self::Mix => engine.output(),
+            Self::Stem(stem) => engine.stem(stem),
+        }
+    }
+}
+
+impl<S: Storage> Export<S> {
+    /// Starts an export of the stretch that begins where `engine` is.
+    ///
+    /// The length is in samples and is rounded up to a whole block.
+    ///
+    /// # Errors
+    ///
+    /// When a file cannot be created.
+    pub fn new(
+        engine: Engine,
+        length: u64,
+        manner: Manner,
+        contents: Contents,
+        mut storage: S,
+    ) -> io::Result<Self> {
+        let start = engine.time();
+        let end = start + length.next_multiple_of(BLOCK as u64);
+        let mut midi = contents.midi.then(|| MidiFile::new(start));
+        let (engine, envelope) = match manner {
+            Manner::AsHeard => {
+                if let Some(midi) = &mut midi {
+                    for event in engine.playing().events() {
+                        midi.add(&TimedEvent { time: start, event });
+                    }
+                }
+                let fade = FADE.min((end - start) / 2);
+                (engine, Envelope::new(start, fade, fade, end))
+            }
+            Manner::FinishedPiece => (
+                engine.from_silence(),
+                Envelope::new(start, 0, FADE, end + LONGEST_RING_OUT),
+            ),
+        };
+
+        let mix = contents.mix.then_some(Source::Mix);
+        let stems = Stem::all().filter(|_| contents.stems).map(Source::Stem);
+        let audio = mix
+            .into_iter()
+            .chain(stems)
+            .map(|source| Ok((source, WavFiles::create(source.name(), &mut storage)?)))
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
+            engine,
+            end,
+            envelope,
+            silence: 0,
+            audio,
+            midi,
+            storage,
+        })
+    }
+
+    /// Time of the first sample of the next block.
+    #[must_use]
+    pub const fn time(&self) -> SampleTime {
+        self.engine.time()
+    }
+
+    /// Whether everything is written that belongs in the files.
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        self.time() >= self.envelope.end || self.silence >= SILENCE
+    }
+
+    /// Changes one control from the next block on. Once the stretch is over, and only rings out,
+    /// changes no longer belong to it and have no effect.
+    ///
+    /// # Errors
+    ///
+    /// When the change is invalid. Nothing changes then.
+    pub fn apply(&mut self, change: ControlChange) -> Result<(), ControlError> {
+        if self.time() < self.end {
+            self.engine.apply(change)?;
+        }
+        Ok(())
+    }
+
+    /// Renders the next block and writes it.
+    ///
+    /// # Errors
+    ///
+    /// When a file cannot be written.
+    pub fn render(&mut self) -> io::Result<()> {
+        let start = self.time();
+        let is_over = start >= self.end;
+        if is_over {
+            self.engine.ring_out();
+        }
+        self.engine.render();
+        if is_over && self.engine.output().peak() < NEARLY_SILENT {
+            self.silence += BLOCK as u64;
+        } else {
+            self.silence = 0;
+        }
+
+        let gains = array::from_fn(|index| self.envelope.gain(start + index as u64));
+        for (source, files) in &mut self.audio {
+            files.write(source.block(&self.engine), &gains, &mut self.storage)?;
+        }
+        if let Some(midi) = &mut self.midi {
+            for timed in self.engine.events() {
+                midi.add(timed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Completes the files, which end here even if the stretch does not, and gives back the
+    /// storage.
+    ///
+    /// # Errors
+    ///
+    /// When a file cannot be written.
+    pub fn finish(mut self) -> io::Result<S> {
+        let end = self.time();
+        for (_, files) in self.audio {
+            files.finish()?;
+        }
+        if let Some(midi) = self.midi {
+            midi.finish(end, BufWriter::new(self.storage.create("notes.mid")?))?;
+        }
+        Ok(self.storage)
+    }
+}
+
+/// The fades at the ends of the files.
+struct Envelope {
+    start: SampleTime,
+    /// Samples that the fade at the start lasts, or 0 for none.
+    fade_in: u64,
+    fade_out: u64,
+    /// When the fade at the end reaches silence, at the latest possible end of the files.
+    end: SampleTime,
+}
+
+impl Envelope {
+    const fn new(start: SampleTime, fade_in: u64, fade_out: u64, end: SampleTime) -> Self {
+        Self {
+            start,
+            fade_in,
+            fade_out,
+            end,
+        }
+    }
+
+    /// The gain of one sample.
+    fn gain(&self, time: SampleTime) -> f32 {
+        let last = self.end - (time + 1);
+        rise(time - self.start, self.fade_in) * rise(last, self.fade_out)
+    }
+}
+
+/// A smooth rise from 0 to 1 over `length` samples.
+fn rise(position: u64, length: u64) -> f32 {
+    if position >= length {
+        return 1.0;
+    }
+    let share = position as f32 / length as f32;
+    share * share * (3.0 - 2.0 * share)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn envelope_is_silent_at_both_ends_and_full_between_the_fades() {
+        let envelope = Envelope::new(SampleTime(100), 10, 20, SampleTime(200));
+        let gains: Vec<_> = (100..200).map(|t| envelope.gain(SampleTime(t))).collect();
+        assert!(gains[0] <= 0.0 && gains[99] <= 0.0);
+        assert!(gains[..=10].is_sorted());
+        assert!(gains[10..80].iter().all(|&gain| gain >= 1.0));
+        assert!(gains[79..].iter().rev().is_sorted());
+        assert!((gains[5] - 0.5).abs() < 1e-6 && (gains[89] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn envelope_without_a_fade_starts_at_once() {
+        let envelope = Envelope::new(SampleTime(100), 0, 20, SampleTime(200));
+        assert!(envelope.gain(SampleTime(100)) >= 1.0);
+    }
+}
