@@ -388,11 +388,11 @@ mod tests {
         let events = play(&mut engine, 100 * SECOND);
         let moment = engine.moment().expect("the music has begun");
         assert_eq!(moment.time, engine.time());
-        let plans = events.iter().filter_map(|timed| match timed.event {
+        let mut plans = events.iter().filter_map(|timed| match timed.event {
             Event::Harmony(plan) => Some(plan),
             _ => None,
         });
-        let plan = plans.last().expect("a plan");
+        let plan = plans.next_back().expect("a plan");
         assert_eq!((moment.key, moment.mode), (plan.key, plan.mode));
         assert_eq!(moment.chord, plan.chord);
         // Nothing has changed its instrument in so short a time.
