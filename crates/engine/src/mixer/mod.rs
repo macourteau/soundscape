@@ -253,7 +253,7 @@ mod tests {
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
         scenes::{Amount, ControlChange, LevelRange, Scene},
-        test_sound::{level_at, noise, run_chain, scaled, sine, steepest_step},
+        test_sound::{level_at, noise, peak, run_chain, scaled, sine, steepest_step},
     };
 
     const DRONE: BusId = BusId::Element(Element::Drone);
@@ -336,6 +336,33 @@ mod tests {
         desk.block(&[(0, instrument), (37, note_on(1))]);
         let heard = desk.mixer.stem(DRONE).left;
         assert_eq!(heard.iter().position(|&s| s != 0.0), Some(37));
+    }
+
+    #[test]
+    fn events_within_a_block_leave_other_sound_alone() {
+        let noise = Event::Instrument {
+            element: Element::Noise,
+            instrument: InstrumentId::Brown,
+        };
+        let note = Event::NoteOn(Note {
+            id: NoteId(1),
+            element: Element::Noise,
+            pitch: Pitch(60),
+            velocity: Velocity(100),
+        });
+        let [whole, divided] = [&[][..], &[(37, note_off(9)), (90, note_off(9))]].map(|events| {
+            let mut desk = Desk::new(1000);
+            desk.block(&[(0, noise), (0, note)]);
+            let mut heard = Vec::new();
+            for _ in 0..1000 {
+                desk.block(events);
+                heard.extend(desk.mixer.stem(BusId::Element(Element::Noise)).left);
+            }
+            heard
+        });
+        let apart: Vec<_> = whole.iter().zip(&divided).map(|(a, b)| a - b).collect();
+        assert!(peak(&whole) > 1e-3);
+        assert!(peak(&apart) < 0.01 * peak(&whole), "{}", peak(&apart));
     }
 
     #[test]

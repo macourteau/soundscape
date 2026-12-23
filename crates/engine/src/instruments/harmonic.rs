@@ -64,14 +64,15 @@ impl Instrument for Harmonic {
         }
     }
 
-    fn render(&mut self, profile: &Profile, _music: &Music, out: StereoMut<'_>) {
+    fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
         let samples = out.left.len();
         self.swells.advance(profile.motion_time, samples);
+        let tide = profile.tide(music.transport);
         let mut sides = [[0.0; BLOCK]; 2];
         for (index, voice) in self.voices.iter_mut().enumerate() {
             if !voice.note.is_silent() {
                 let motion = |partial| self.swells.gain(index * PARTIALS + partial, profile.motion);
-                voice.render(profile, motion, &mut sides, samples);
+                voice.render(profile, tide, motion, &mut sides, samples);
             }
         }
         let [near, far] = spread(profile.width);
@@ -119,13 +120,14 @@ impl Voice {
     fn render(
         &mut self,
         profile: &Profile,
+        tide: f32,
         motion: impl Fn(usize) -> f32,
         sides: &mut [[f32; BLOCK]; 2],
         samples: usize,
     ) {
         let seconds = samples as f32 / SAMPLE_RATE as f32;
         self.sweep = flush(self.sweep * (-4.6 * seconds / profile.sweep_time).exp());
-        let filter = profile.filter(profile.sweep * self.sweep);
+        let filter = profile.filter(profile.sweep * self.sweep + tide);
         // The first partial keeps its level, so that a darker sound is not a quieter one and high
         // notes are as strong as low ones.
         let makeup = filter.gain(self.groups[0].hertz[0]).recip();
@@ -165,15 +167,15 @@ mod tests {
     use crate::instruments::{InstrumentId, harmonics, testing::Player};
 
     /// A plain player of this method, with only the changes given.
-    fn player(profile: Profile) -> Player {
+    fn player(profile: &Profile) -> Player {
         let mut player = Player::new(InstrumentId::SlowOrgan);
-        player.profile = profile;
+        player.profile = *profile;
         player
     }
 
     #[test]
     fn plays_the_partials_of_the_profile_at_their_pitch() {
-        let mut player = player(Profile {
+        let mut player = player(&Profile {
             partials: harmonics(&[1.0, 0.0, 0.5]),
             ..Profile::PLAIN
         });
@@ -191,7 +193,7 @@ mod tests {
 
     #[test]
     fn sounding_note_keeps_its_partials_and_envelope() {
-        let mut player = player(Profile {
+        let mut player = player(&Profile {
             sustain: 0.5,
             ..Profile::PLAIN
         });
@@ -208,7 +210,7 @@ mod tests {
 
     #[test]
     fn brightness_opens_the_filter_of_a_sounding_note() {
-        let mut player = player(Profile {
+        let mut player = player(&Profile {
             partials: harmonics(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
             cutoff: 800.0,
             ..Profile::PLAIN
@@ -228,7 +230,7 @@ mod tests {
     #[test]
     fn sweep_closes_the_filter_and_damping_removes_partials() {
         let upper = |profile| {
-            let mut player = player(Profile {
+            let mut player = player(&Profile {
                 partials: harmonics(&[1.0, 1.0]),
                 cutoff: 300.0,
                 ..profile
@@ -245,7 +247,7 @@ mod tests {
         assert!(early > late * 1.5, "sweep: {early} {late}");
         let mut damped = harmonics(&[1.0, 1.0]);
         damped[1].damping = 2.0;
-        let mut player = player(Profile {
+        let mut player = player(&Profile {
             partials: damped,
             ..Profile::PLAIN
         });
@@ -259,7 +261,7 @@ mod tests {
 
     #[test]
     fn taking_over_a_voice_does_not_click() {
-        let mut player = player(Profile::PLAIN);
+        let mut player = player(&Profile::PLAIN);
         for pitch in 40..40 + VOICES as u8 {
             player.press(pitch);
         }
@@ -273,7 +275,7 @@ mod tests {
 
     #[test]
     fn partials_too_high_for_the_sample_rate_are_left_out() {
-        let mut player = player(Profile {
+        let mut player = player(&Profile {
             partials: harmonics(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
             ..Profile::PLAIN
         });
@@ -284,7 +286,7 @@ mod tests {
 
     #[test]
     fn new_note_takes_a_released_voice_before_a_held_one() {
-        let mut player = player(Profile {
+        let mut player = player(&Profile {
             release: 5.0,
             ..Profile::PLAIN
         });
@@ -306,7 +308,7 @@ mod tests {
     #[test]
     fn width_and_detune_set_the_sides_apart() {
         let sides = |width| {
-            let mut player = player(Profile {
+            let mut player = player(&Profile {
                 width,
                 detune: 0.5,
                 ..Profile::PLAIN
