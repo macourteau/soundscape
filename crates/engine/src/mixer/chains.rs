@@ -1,7 +1,7 @@
 //! Which effects each bus has, and how they are set.
 
 use crate::{
-    dsp::state_variable::FLAT,
+    dsp::FLAT,
     effects::{
         EchoSettings, EffectSettings, FilterSettings, FilterShape, LimiterSettings, NoteValue,
         ReverbSettings, SaturationSettings, SlotSettings,

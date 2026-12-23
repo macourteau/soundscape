@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::Effect;
 use crate::{
     audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
-    dsp::fixed_delay::FixedDelay,
+    dsp::FixedDelay,
     music::Music,
 };
 

@@ -1,8 +1,37 @@
 //! Building blocks for sound, shared by instruments and effects.
 //!
-//! They work on numbers alone and know nothing of music, controls, instruments or the mixer.
-//! Their state can be written to a snapshot, and they allocate no memory while running.
+//! Each block is a plain struct whose state can be serialized, or a function without state. None
+//! allocates memory, and none knows about notes, harmony, controls or the mixer. Where a kind of
+//! block has several implementations, each says what is particular about its sound and its cost.
+//!
+//! Blocks that compute several values side by side do so in fixed arrays, so that the compiler can
+//! use vector instructions.
 
-pub(crate) mod fixed_delay;
-pub(crate) mod half_rate;
-pub(crate) mod state_variable;
+mod envelope;
+mod fixed_delay;
+mod glide;
+mod half_rate;
+mod low_pass_response;
+mod noise;
+mod resonators;
+mod sines;
+mod state_variable;
+mod stereo;
+mod swells;
+
+pub(crate) use envelope::{Adsr, Envelope};
+pub(crate) use fixed_delay::FixedDelay;
+pub(crate) use glide::Glide;
+pub(crate) use half_rate::{HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate};
+pub(crate) use low_pass_response::LowPassResponse;
+pub(crate) use noise::white;
+pub(crate) use resonators::{BANDS, Resonators, Tuning};
+pub(crate) use sines::{LANES, SinePairs};
+pub(crate) use state_variable::{FLAT, StateVariable};
+pub(crate) use stereo::spread;
+pub(crate) use swells::Swells;
+
+/// Adds four lanes, in an order that suits vector instructions.
+fn sum(lanes: [f32; 4]) -> f32 {
+    (lanes[0] + lanes[2]) + (lanes[1] + lanes[3])
+}

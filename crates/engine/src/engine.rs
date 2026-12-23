@@ -236,13 +236,13 @@ mod tests {
     }
 
     #[test]
-    fn joining_from_silence_leaves_earlier_echoes_behind() {
+    fn joining_from_silence_leaves_earlier_reverb_behind() {
         let mut original = part_way();
         let mut joined = original.from_silence();
         original.render();
         joined.render();
-        assert!(original.stem(Stem::Echo).peak() > 0.0);
-        assert!(joined.stem(Stem::Echo).peak() <= 0.0);
+        assert!(original.stem(Stem::Reverb).peak() > 1e-3);
+        assert!(joined.stem(Stem::Reverb).peak() <= 0.0);
     }
 
     #[test]

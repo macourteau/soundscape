@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::Effect;
 use crate::{
     audio::StereoBlock,
-    dsp::state_variable::{FLAT, StateVariable},
+    dsp::{FLAT, StateVariable},
     music::Music,
 };
 

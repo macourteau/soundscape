@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::Effect;
-use crate::{audio::StereoBlock, dsp::state_variable::StateVariable, music::Music};
+use crate::{audio::StereoBlock, dsp::StateVariable, music::Music};
 
 /// Settings of [`EffectSettings::Filter`](super::EffectSettings::Filter).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -63,7 +63,7 @@ impl Effect for Filter {
 mod tests {
     use super::*;
     use crate::{
-        dsp::state_variable::FLAT,
+        dsp::FLAT,
         effects::EffectSettings,
         test_sound::{level_at, noise, run, sine},
     };

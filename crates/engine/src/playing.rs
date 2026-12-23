@@ -131,19 +131,19 @@ mod tests {
 
     #[test]
     fn gives_back_only_what_is_still_in_force() {
-        let tone = Event::Instrument {
+        let organ = Event::Instrument {
             element: Element::Drone,
-            instrument: InstrumentId::Tone,
+            instrument: InstrumentId::SlowOrgan,
         };
         let playing = after(&[
             Event::Tempo(Tempo::MIN),
-            tone,
+            organ,
             note_on(1, Element::Drone),
             Event::Tempo(Tempo::MAX),
             note_on(2, Element::Drone),
             note_off(1, Element::Drone),
         ]);
-        let expected = [Event::Tempo(Tempo::MAX), tone, note_on(2, Element::Drone)];
+        let expected = [Event::Tempo(Tempo::MAX), organ, note_on(2, Element::Drone)];
         assert_eq!(playing.events(), expected);
         let releases: Vec<_> = playing.releases().collect();
         assert_eq!(releases, [note_off(2, Element::Drone)]);

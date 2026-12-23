@@ -16,10 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::Effect;
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoBlock, flush},
-    dsp::{
-        fixed_delay::FixedDelay,
-        half_rate::{HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate},
-    },
+    dsp::{FixedDelay, HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate},
     music::Music,
 };
 
