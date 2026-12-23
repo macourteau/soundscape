@@ -276,13 +276,37 @@ fn every_element_keeps_to_its_register() {
             let width = pitches().max().unwrap_or(0) - pitches().min().unwrap_or(0);
             assert!(width > (range.end() - range.start()) / 2, "{element:?}");
         }
-        let root_or_fifth = music.of(Element::Bass).filter(|note| {
-            let root = music.plan_at(note.start).chord.root;
-            matches!(note.pitch.class().above(root), 0 | 7)
-        });
-        let share = root_or_fifth.count() as f64 / music.of(Element::Bass).count() as f64;
-        assert_within("share of roots and fifths in the bass", share, 0.75..=1.0);
     }
+}
+
+#[test]
+fn bass_is_mostly_root_and_fifth() {
+    let mut most_others: f64 = 0.0;
+    for (controls, seed) in settings().into_iter().zip(SEEDS) {
+        let music = play(seed, controls, HOURS);
+        let mut roles = [0; 4];
+        for note in music.of(Element::Bass) {
+            let above = note
+                .pitch
+                .class()
+                .above(music.plan_at(note.start).chord.root);
+            let role = match above {
+                0 if note.pitch.0 < 43 => 0,
+                0 => 1,
+                7 => 2,
+                _ => 3,
+            };
+            roles[role] += 1;
+        }
+        let all: i32 = roles.iter().sum();
+        let [root, octave, fifth, other] = roles.map(|count| f64::from(count) / f64::from(all));
+        assert_within("bass: root", root, 0.4..=0.85);
+        assert_within("bass: fifth", fifth, 0.1..=0.45);
+        assert_within("bass: octave", octave, 0.005..=0.3);
+        assert_within("bass: another note", other, 0.0..=0.15);
+        most_others = most_others.max(other);
+    }
+    assert!(most_others > 0.02, "the bass knows more than two notes");
 }
 
 #[test]

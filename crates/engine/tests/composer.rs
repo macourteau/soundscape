@@ -106,6 +106,9 @@ fn preview_shows_exactly_what_is_played() {
     let mut desk = Desk::new(3, everyday());
     let mut engine = Engine::new(3, desk.controls);
     let blocks = |seconds: usize| seconds * 375;
+    let mut opening = Vec::new();
+    engine.preview().advance(engine.time(), &mut opening);
+    assert_eq!(opening, [], "no block starts before the first");
     for _ in 0..blocks(20) {
         engine.render();
     }
@@ -403,4 +406,25 @@ fn composing_allocates_nothing() {
         desk.play(600).apply(tempo(90_000)).play(10);
     });
     assert_eq!(allocations.count_total, 0);
+}
+
+#[test]
+fn stored_composer_continues_exactly() {
+    let mut desk = Desk::new(8, everyday());
+    for moment in 0..12 {
+        desk.play(20 + moment);
+        if moment == 6 {
+            desk.apply(tempo(45_000))
+                .apply(ControlChange::Key(PitchClass::C));
+            desk.play(2);
+        }
+        let stored = postcard::to_allocvec(&desk.composer).expect("a composer can be stored");
+        assert!(stored.len() < 2000, "{} bytes", stored.len());
+        let mut original = desk.clone();
+        let mut restored = desk.clone();
+        restored.composer = postcard::from_bytes(&stored).expect("a readable composer");
+        original.play(120);
+        restored.play(120);
+        assert!(original.events == restored.events, "moment {moment}");
+    }
 }

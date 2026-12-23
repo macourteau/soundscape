@@ -308,5 +308,6 @@ mod tests {
         let chord = Chord::new(PitchClass(9), &[3, 7]);
         let tones: Vec<_> = chord.tones.iter().map(|class| class.0).collect();
         assert_eq!(tones, [0, 4, 9]);
+        assert_eq!(PitchClassSet::from(Vec::from(chord.tones)), chord.tones);
     }
 }

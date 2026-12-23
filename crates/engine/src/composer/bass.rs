@@ -205,3 +205,95 @@ fn pitch(stage: &Stage<'_>, moment: Moment) -> Pitch {
     };
     other.unwrap_or(root)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REPEATS: u64 = 40 * SECTION;
+
+    /// The notes of one repeat: start in ticks from its first beat, note and strength.
+    fn notes(style: BassStyle, pulse: u16, repeat: u64) -> Vec<(u64, Tone, u8)> {
+        let pulse = Amount::try_from(pulse).expect("a valid amount");
+        let figure = write(repeat, style, pulse, Chance::new(1));
+        let relative = |note: Planned| {
+            assert!(note.start < note.end && note.end <= (repeat + 1) * PATTERN);
+            let start = (note.start - repeat * PATTERN) / TICK;
+            (start, note.tone, note.velocity.0)
+        };
+        figure.into_iter().flatten().map(relative).collect()
+    }
+
+    fn rhythm(style: BassStyle, pulse: u16, repeat: u64) -> Vec<(u64, Tone)> {
+        let notes = notes(style, pulse, repeat).into_iter();
+        notes.map(|(start, tone, _)| (start, tone)).collect()
+    }
+
+    #[test]
+    fn pattern_stays_for_a_section_with_small_variations() {
+        for section in 0..40 {
+            let repeats: Vec<_> = (section * SECTION..(section + 1) * SECTION)
+                .map(|repeat| rhythm(BassStyle::Plucked, 500, repeat))
+                .collect();
+            let home = PLUCKED.iter().find(|pattern| {
+                repeats.iter().all(|repeat| {
+                    let kept = pattern
+                        .iter()
+                        .filter(|&&(start, _, tone)| repeat.contains(&(start, tone)));
+                    repeat.len() == 1 || kept.count() + 1 >= pattern.len()
+                })
+            });
+            assert!(home.is_some(), "section {section} has no single pattern");
+            for four in repeats.chunks(VARIATION as usize) {
+                let mut full = four.iter().filter(|repeat| repeat.len() > 1);
+                let first = full.next();
+                assert!(full.all(|repeat| Some(repeat) == first));
+            }
+        }
+    }
+
+    #[test]
+    fn patterns_vary_and_rest() {
+        let all: Vec<_> = (0..REPEATS)
+            .map(|repeat| rhythm(BassStyle::Plucked, 500, repeat))
+            .collect();
+        let rests = all.iter().filter(|repeat| repeat.len() == 1).count() as u64;
+        assert!((REPEATS / 8..REPEATS / 5).contains(&rests), "{rests}");
+        let mut distinct: Vec<_> = Vec::new();
+        for repeat in all.iter().filter(|repeat| repeat.len() > 1) {
+            if !distinct.contains(&repeat) {
+                distinct.push(repeat);
+            }
+        }
+        // Four patterns, each with its three variations.
+        assert!((12..=16).contains(&distinct.len()), "{}", distinct.len());
+    }
+
+    #[test]
+    fn clearer_pulse_means_more_notes() {
+        for style in [BassStyle::Long, BassStyle::Plucked] {
+            let count = |pulse| {
+                let repeats = 0..REPEATS;
+                repeats.map(|r| notes(style, pulse, r).len()).sum::<usize>() as f64
+            };
+            assert!(count(1000) > count(0) * 1.2, "{style:?}");
+        }
+    }
+
+    #[test]
+    fn plucked_notes_are_strongest_on_the_bar_line() {
+        let strengths = |pulse, on_bar_line| {
+            let notes = (0..REPEATS).flat_map(|repeat| notes(BassStyle::Plucked, pulse, repeat));
+            let chosen: Vec<_> = notes
+                .filter(|(start, ..)| (start % 48 == 0) == on_bar_line)
+                .map(|(.., strength)| strength)
+                .collect();
+            (chosen.iter().min().copied(), chosen.iter().max().copied())
+        };
+        for pulse in [0, 1000] {
+            assert_eq!(strengths(pulse, true), (Some(96), Some(104)));
+        }
+        assert_eq!(strengths(0, false), (Some(90), Some(98)));
+        assert_eq!(strengths(1000, false), (Some(70), Some(78)));
+    }
+}

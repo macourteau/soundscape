@@ -50,9 +50,15 @@ pub(super) struct Aim {
 }
 
 impl Voicing {
-    /// The key note's own chord. `third` is the third of the scale.
-    pub(super) fn home(key: PitchClass, third: PitchClass) -> Self {
+    /// The key note's own chord.
+    pub(super) fn home(key: PitchClass, scale: PitchClassSet) -> Self {
         let fifth = key.up(7);
+        let major = key.up(4);
+        let third = if scale.contains(major) {
+            major
+        } else {
+            key.up(3)
+        };
         let frame = |floor| {
             let [a, b] = [key, fifth].map(|class| class.at_or_above(floor));
             a.min(b)
@@ -214,16 +220,10 @@ mod tests {
         })
     }
 
-    fn home(key: PitchClass, scale: PitchClassSet) -> Voicing {
-        let thirds = [key.up(3), key.up(4)];
-        let third = thirds.into_iter().find(|&third| scale.contains(third));
-        Voicing::home(key, third.expect("every mode has a third"))
-    }
-
     #[test]
     fn every_key_and_mode_starts_on_a_clean_chord() {
         for (key, scale) in everywhere() {
-            let voicing = home(key, scale);
+            let voicing = Voicing::home(key, scale);
             assert!(voicing.is_clean(scale), "{voicing:?}");
             assert_eq!(voicing.chord().tones.len(), 3);
         }
@@ -237,7 +237,7 @@ mod tests {
                 scale,
                 leaving: PitchClassSet::default(),
             };
-            let mut voicing = home(key, scale);
+            let mut voicing = Voicing::home(key, scale);
             for step in 0..300 {
                 let draw = Chance::new(1).draw(Element::Pads, step, "test");
                 let next = voicing.next(aim, draw).expect("there is always a chord");
@@ -288,7 +288,7 @@ mod tests {
         };
         let given_up = (0..200).filter(|&slot| {
             let draw = Chance::new(2).draw(Element::Pads, slot, "test");
-            let next = home(key, scale).next(aim, draw).expect("a chord");
+            let next = Voicing::home(key, scale).next(aim, draw).expect("a chord");
             next.chord().tones.common(third).is_empty()
         });
         assert!(given_up.count() > 180);

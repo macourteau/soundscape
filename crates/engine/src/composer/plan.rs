@@ -10,7 +10,7 @@ use super::{
 use crate::{
     chance::Chance,
     element::Element,
-    harmony::{HarmonicPlan, Mode, PitchClassSet},
+    harmony::{HarmonicPlan, PitchClassSet},
     scenes::MusicalControls,
     time::{SampleTime, Tempo},
 };
@@ -89,15 +89,10 @@ pub(super) struct Step {
 
 impl Step {
     fn first(start: SampleTime, wishes: Wishes, chance: Chance) -> Self {
-        let Tonality { key, mode } = wishes.home;
-        let third = match mode {
-            Mode::Lydian | Mode::Major | Mode::Mixolydian => key.up(4),
-            Mode::Dorian | Mode::Minor | Mode::Phrygian => key.up(3),
-        };
         Self {
             index: 0,
             start,
-            voicing: Voicing::home(key, third),
+            voicing: Voicing::home(wishes.home.key, wishes.home.scale()),
             tonality: wishes.home,
             returning: false,
             occasions: 0,
@@ -119,15 +114,7 @@ impl Step {
         let move_to = if returning {
             Some(self.tonality.towards(wishes.home))
         } else if start >= self.next_occasion {
-            let whim = |purpose, one_in| {
-                chance.choose(Element::Pads, self.occasions, purpose, one_in) == 0
-            };
-            let whim = Whim {
-                key: whim("key", 3),
-                up: whim("up", 2),
-                keep_notes: whim("keep notes", 2),
-            };
-            let to = self.tonality.wander(whim, wishes);
+            let to = self.tonality.wander(self.whim(chance), wishes);
             if to.is_none() {
                 next.finish_occasion(chance);
             }
@@ -166,6 +153,16 @@ impl Step {
             next.voicing = voicing;
         }
         next
+    }
+
+    fn whim(&self, chance: Chance) -> Whim {
+        let one_in =
+            |count, purpose| chance.choose(Element::Pads, self.occasions, purpose, count) == 0;
+        Whim {
+            key: one_in(3, "key"),
+            up: one_in(2, "up"),
+            keep_notes: one_in(2, "keep notes"),
+        }
     }
 
     /// Whether the tonality still has to go where the listener wants it.
