@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{Instrument, PARTIALS, Partial, Profile};
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
-    dsp::resonators::{LANES, Resonators},
+    dsp::DecayingSines,
     event::{Note, NoteId},
     harmony::{Pitch, PitchClass},
     music::Music,
@@ -30,7 +30,7 @@ const FADE: f32 = 0.1;
 const PLAYED: usize = 8;
 
 /// How many of them, again the first ones, have a companion tone to beat with.
-const PAIRS: usize = LANES;
+const PAIRS: usize = DecayingSines::COUNT;
 
 /// Distance of each companion as a multiple of the profile's detune. All are different, so that
 /// the partials do not sway together.
@@ -77,8 +77,8 @@ pub struct Struck {
 /// One ringing note.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Voice {
-    partials: [Resonators; PLAYED / LANES],
-    companions: Resonators,
+    partials: [DecayingSines; PLAYED / DecayingSines::COUNT],
+    companions: DecayingSines,
     /// Position in the attack, from 0 to 1, or in the fade back to 0.
     rise: f32,
     /// Change of `rise` per sample. Negative while the voice makes room for another.
@@ -147,7 +147,12 @@ impl Voice {
             // Measured against the note itself, so that neither high nor dark notes are quieter.
             let excited = (excitation(frequency as f32) / excitation(main)).min(1.0);
             let level = level * partial.level * excited;
-            voice.partials[index / LANES].start(index % LANES, frequency, level, damping);
+            voice.partials[index / DecayingSines::COUNT].start(
+                index % DecayingSines::COUNT,
+                frequency,
+                level,
+                damping,
+            );
             if let Some(spread) = SPREAD.get(index) {
                 let companion = frequency + f64::from(profile.detune * spread);
                 let level = level * COMPANION;
@@ -177,13 +182,13 @@ impl Voice {
             }
             // The companions are a quarter turn apart in the two ears, so that each ear hears the
             // beating at another moment.
-            let main = sum(low.sines()) + sum(high.sines());
-            *left += (main + sum(companions.sines())) * level * left_gain;
-            *right += (main + sum(companions.cosines())) * level * right_gain;
+            let main = low.sample() + high.sample();
+            *left += (main + companions.sample()) * level * left_gain;
+            *right += (main + companions.sample_ahead()) * level * right_gain;
         }
         self.partials = [low, high];
         self.companions = companions;
-        self.partials.iter_mut().for_each(Resonators::settle);
+        self.partials.iter_mut().for_each(DecayingSines::settle);
         self.companions.settle();
         self.rise = rise;
         if self.is_silent() || rise <= 0.0 {
@@ -193,7 +198,7 @@ impl Voice {
 
     /// How strongly the note rings, without its attack or fade: a new note counts in full.
     fn energy(&self) -> f32 {
-        let partials: f32 = self.partials.iter().map(Resonators::energy).sum();
+        let partials: f32 = self.partials.iter().map(DecayingSines::energy).sum();
         partials + self.companions.energy()
     }
 
@@ -249,11 +254,6 @@ fn settled_ratio(
 fn place(pitch: Pitch, width: f32) -> (f32, f32) {
     let place = f32::from(pitch.0 % 12 * 5 % 12) / 5.5 - 1.0;
     ((1.0 - place * width).sqrt(), (1.0 + place * width).sqrt())
-}
-
-/// Adds in an order that suits vector instructions.
-fn sum(lanes: [f32; LANES]) -> f32 {
-    (lanes[0] + lanes[2]) + (lanes[1] + lanes[3])
 }
 
 #[cfg(test)]

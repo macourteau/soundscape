@@ -1,6 +1,10 @@
 //! Building blocks for sound, shared by instruments and effects.
-//!
-//! They work on numbers alone and know nothing of music, controls, instruments or the mixer.
-//! Their state can be written to a snapshot, and they allocate no memory.
 
-pub(crate) mod resonators;
+mod decaying_sines;
+
+pub(crate) use decaying_sines::DecayingSines;
+
+/// Adds four lanes, in an order that suits vector instructions.
+fn sum(lanes: [f32; 4]) -> f32 {
+    (lanes[0] + lanes[2]) + (lanes[1] + lanes[3])
+}
