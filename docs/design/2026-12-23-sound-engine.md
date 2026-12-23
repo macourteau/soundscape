@@ -79,7 +79,6 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 - Every musical decision is computed from the seed, element, time slot and purpose, never from a running random sequence. Moving one slider therefore does not reshuffle other elements.
 - Musical decisions use whole-number arithmetic, so small rounding differences between processors never change a note.
-- Generated wavetables are a cache. An instrument the listener picks starts once its tables are ready, and the log records that moment. Automatic changes are planned early enough to prepare them. A seek waits for the tables it needs.
 - The next 15 seconds of harmony are fixed. Later harmony is planned again when a harmony control, the scene or the tempo changes.
 
 **Seeking** (protects the promise that each choice sounds as labelled).

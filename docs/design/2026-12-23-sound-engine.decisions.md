@@ -2,7 +2,7 @@
 
 | # | Decision | By | Why |
 |---|----------|----|-----|
-| 1 | Libraries: `realfft`, `hound` (WAV), `midly` (MIDI), `wasm-bindgen` | design | Established, and each covers one narrow job |
+| 1 | Libraries: `hound` (WAV), `midly` (MIDI), `wasm-bindgen` | design | Established, and each covers one narrow job |
 | 2 | One Worker runs live playback and background work in short slices, instead of two Workers | design | No snapshots to pass between threads; live audio always goes first |
 | 3 | A single WASM build with SIMD, no scalar variant | design | Current browsers all support it, and one build is simpler to test |
 | 4 | Relaxed SIMD is not used | design | Its results differ between processors, for a small gain |
@@ -35,3 +35,5 @@
 | 31 | The reverb moves by mixing its delay lines, not by changing their lengths | implement, step 3 | Held notes are not bent |
 | 32 | The shared echo repeats every beat | implement, step 3 | A beat is never longer than the echo's memory, so the shorter value of decision 16 serves longer intervals only |
 | 33 | The limiter delays the output by 256 samples | implement, step 3 | It has to see a peak before it arrives; exports must line the mix up with stems and notes |
+| 34 | Pads, drones and basses are sums of sines, not generated wavetables | implement, step 3 | Upper partials of a detuned table beat 2 to 8 times a second; sines detuned in hertz do not. Nothing has to be prepared, so an instrument can start at once |
+| 35 | Darkening an instrument keeps the level of its lowest partial | implement, step 3 | Brightness should not act as a volume control |
