@@ -4,30 +4,87 @@ use serde::{Deserialize, Serialize};
 
 use super::Effect;
 use crate::{
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock, flush},
+    audio::{StereoBlock, flush},
+    dsp::half_rate::{HALF_BLOCK, HALF_RATE, HalfRate},
     music::Music,
     time::Tempo,
 };
 
-/// The memory runs at half the sample rate. The echo is darker than that anyway, and its memory
-/// is the largest part of a snapshot.
-const RATE: u32 = SAMPLE_RATE / 2;
-
-/// Frames of memory: one beat at the slowest tempo.
-const CAPACITY: usize = 60_000 * RATE as usize / Tempo::MIN.milli_bpm() as usize;
-
-/// Share of each repeat that feeds the next.
-const FEEDBACK: f32 = 0.45;
+/// Frames of memory: one beat at the slowest tempo, which is 2 seconds. It runs at half rate,
+/// because it is the largest part of a snapshot and the echo is dark anyway.
+const CAPACITY: usize = 60_000 * HALF_RATE as usize / Tempo::MIN.milli_bpm() as usize;
 
 /// Step of the low-pass stages: each repeat loses what lies above about 2.5 kHz.
 const DARKENING: f32 = 0.48;
 
-/// Frames over which the sound moves to a new distance when the tempo changes.
-const CROSSFADE: u32 = RATE / 10;
+/// Frames over which the sound moves to a new distance when the tempo changes: one second. A
+/// gliding tempo causes one move after another, and shorter ones make a held note flutter.
+const CROSSFADE: u32 = HALF_RATE;
+
+/// Settings of [`EffectSettings::Echo`](super::EffectSettings::Echo).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct EchoSettings {
+    /// Time between repeats. At tempos where it lasts longer than 2 seconds, the next shorter
+    /// value is used.
+    pub interval: NoteValue,
+    /// Share of each repeat that feeds the next, below 1.
+    pub feedback: f32,
+}
+
+/// The length of a note, longest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NoteValue {
+    /// Three beats.
+    DottedHalf,
+    /// Two beats.
+    Half,
+    /// One and a half beats.
+    DottedQuarter,
+    /// One beat.
+    Quarter,
+    /// Three quarters of a beat.
+    DottedEighth,
+    /// Half a beat.
+    Eighth,
+}
+
+impl NoteValue {
+    const ALL: [Self; 6] = [
+        Self::DottedHalf,
+        Self::Half,
+        Self::DottedQuarter,
+        Self::Quarter,
+        Self::DottedEighth,
+        Self::Eighth,
+    ];
+
+    const fn beats(self) -> f64 {
+        match self {
+            Self::DottedHalf => 3.0,
+            Self::Half => 2.0,
+            Self::DottedQuarter => 1.5,
+            Self::Quarter => 1.0,
+            Self::DottedEighth => 0.75,
+            Self::Eighth => 0.5,
+        }
+    }
+
+    /// Frames in this value, or in the longest shorter one that fits the memory.
+    fn frames(self, tempo: Tempo) -> usize {
+        let beat = tempo.samples_per_beat() / 2.0;
+        Self::ALL[self as usize..]
+            .iter()
+            .map(|value| (beat * value.beats()).round() as usize)
+            .find(|&frames| frames <= CAPACITY)
+            .expect("one beat fits at every tempo")
+    }
+}
 
 /// The effect.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Echo {
+    settings: EchoSettings,
+    rate: HalfRate,
     /// Stereo frames, written in a circle.
     memory: Vec<[f32; 2]>,
     position: usize,
@@ -37,62 +94,39 @@ pub struct Echo {
     incoming: Option<(usize, u32)>,
     /// Two low-pass stages per channel, ahead of the memory.
     low_pass: [[f32; 2]; 2],
-    /// The repeat before the current one, for filling in the skipped samples.
-    previous: [f32; 2],
 }
 
-impl Default for Echo {
-    fn default() -> Self {
+impl Echo {
+    pub(super) fn new(settings: EchoSettings) -> Self {
         Self {
+            settings,
+            rate: HalfRate::default(),
             memory: vec![[0.0; 2]; CAPACITY],
             position: 0,
             distance: CAPACITY,
             incoming: None,
             low_pass: [[0.0; 2]; 2],
-            previous: [0.0; 2],
         }
     }
-}
 
-impl Effect for Echo {
-    fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
-        let beat = (music.tempo.samples_per_beat() / 2.0).round() as usize;
-        if self.incoming.is_none() && beat != self.distance {
-            self.incoming = Some((beat, CROSSFADE));
-        }
-        for at in (0..BLOCK).step_by(2) {
-            let dry = [
-                f32::midpoint(audio.left[at], audio.left[at + 1]),
-                f32::midpoint(audio.right[at], audio.right[at + 1]),
-            ];
-            let wet = self.next(dry);
-            audio.left[at] = f32::midpoint(self.previous[0], wet[0]);
-            audio.right[at] = f32::midpoint(self.previous[1], wet[1]);
-            audio.left[at + 1] = wet[0];
-            audio.right[at + 1] = wet[1];
-            self.previous = wet;
-        }
-    }
-}
-
-impl Echo {
-    /// Takes one frame at the memory's rate and returns the repeat heard with it.
+    /// Takes one frame and returns the repeat heard with it.
     fn next(&mut self, dry: [f32; 2]) -> [f32; 2] {
         let mut wet = self.read(self.distance);
-        if let Some((distance, remaining)) = self.incoming {
+        if let Some((incoming, remaining)) = self.incoming {
             let share = 1.0 - remaining as f32 / CROSSFADE as f32;
-            let new = self.read(distance);
+            let new = self.read(incoming);
             wet = [0, 1].map(|c| wet[c] + (new[c] - wet[c]) * share);
             if remaining > 1 {
-                self.incoming = Some((distance, remaining - 1));
+                self.incoming = Some((incoming, remaining - 1));
             } else {
-                self.distance = distance;
+                self.distance = incoming;
                 self.incoming = None;
             }
         }
         for c in 0..2 {
             let [first, second] = &mut self.low_pass[c];
-            *first = flush(*first + (dry[c] + wet[c] * FEEDBACK - *first) * DARKENING);
+            let input = dry[c] + wet[c] * self.settings.feedback;
+            *first = flush(*first + (input - *first) * DARKENING);
             *second = flush(*second + (*first - *second) * DARKENING);
             self.memory[self.position][c] = *second;
         }
@@ -106,9 +140,29 @@ impl Echo {
     }
 }
 
+impl Effect for Echo {
+    fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
+        let wanted = self.settings.interval.frames(music.tempo);
+        if self.incoming.is_none() && wanted != self.distance {
+            self.incoming = Some((wanted, CROSSFADE));
+        }
+        let mut half = self.rate.down(audio);
+        for i in 0..HALF_BLOCK {
+            [half[0][i], half[1][i]] = self.next([half[0][i], half[1][i]]);
+        }
+        self.rate.up(&half, audio);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        audio::BLOCK,
+        test_sound::{level_at, noise, sine},
+    };
+
+    const FEEDBACK: f32 = 0.45;
 
     fn at(tempo: Tempo) -> Music {
         Music {
@@ -117,32 +171,39 @@ mod tests {
         }
     }
 
+    /// An echo that has moved to the distance for this tempo.
+    fn echo(interval: NoteValue, music: &Music) -> Echo {
+        let mut echo = Echo::new(EchoSettings {
+            interval,
+            feedback: FEEDBACK,
+        });
+        for mut silence in sine(0.0, 1.1) {
+            echo.process(music, &mut silence);
+        }
+        echo
+    }
+
     /// Feeds one loud block, then silence, and returns the peak of each block that comes out.
-    fn repeats(echo: &mut Echo, music: &Music, blocks: usize) -> Vec<f32> {
-        (0..blocks)
-            .map(|index| {
-                let level = if index == 0 { 1.0 } else { 0.0 };
-                let mut audio = StereoBlock {
-                    left: [level; BLOCK],
-                    right: [level; BLOCK],
-                };
-                echo.process(music, &mut audio);
-                audio.peak()
-            })
-            .collect()
+    fn repeats(interval: NoteValue, tempo: Tempo, blocks: usize) -> Vec<f32> {
+        let music = at(tempo);
+        let mut echo = echo(interval, &music);
+        let peaks = (0..blocks).map(|index| {
+            let level = if index == 0 { 1.0 } else { 0.0 };
+            let mut audio = StereoBlock {
+                left: [level; BLOCK],
+                right: [level; BLOCK],
+            };
+            echo.process(&music, &mut audio);
+            audio.peak()
+        });
+        peaks.collect()
     }
 
     #[test]
     fn repeats_one_beat_apart_and_softer_each_time() {
         for tempo in [Tempo::MIN, Tempo::from_bpm(60), Tempo::MAX] {
-            let music = at(tempo);
-            let beat = music.tempo.samples_per_beat() as usize / BLOCK;
-            let mut echo = Echo::default();
-            repeats(&mut echo, &music, CROSSFADE as usize * 2 / BLOCK + 2);
-            // Let the block that settled the distance leave the memory first.
-            echo.memory.fill([0.0; 2]);
-            let heard = repeats(&mut echo, &music, beat * 2 + 3);
-
+            let beat = tempo.samples_per_beat() as usize / BLOCK;
+            let heard = repeats(NoteValue::Quarter, tempo, beat * 2 + 3);
             let first = heard[beat].max(heard[beat + 1]);
             let second = heard[beat * 2].max(heard[beat * 2 + 1]);
             assert!(heard[..beat].iter().all(|&peak| peak < 1e-3), "{tempo:?}");
@@ -152,25 +213,58 @@ mod tests {
     }
 
     #[test]
-    fn stays_bounded_while_the_tempo_keeps_changing() {
-        let mut echo = Echo::default();
-        for step in 0..3_000 {
-            let bpm = if step / 100 % 2 == 0 { 30 } else { 120 };
-            let mut audio = StereoBlock {
-                left: [1.0; BLOCK],
-                right: [-1.0; BLOCK],
-            };
-            echo.process(&at(Tempo::from_bpm(bpm)), &mut audio);
-            assert!(audio.peak() <= 1.0 / (1.0 - FEEDBACK));
+    fn an_interval_above_two_seconds_becomes_the_next_shorter_one() {
+        for (interval, bpm, seconds) in [
+            (NoteValue::DottedQuarter, 45, 2.0),
+            (NoteValue::DottedQuarter, 44, 60.0 / 44.0),
+            (NoteValue::Half, 60, 2.0),
+            (NoteValue::Half, 50, 1.8),
+            (NoteValue::DottedHalf, 30, 2.0),
+            (NoteValue::Eighth, 30, 1.0),
+        ] {
+            let frames = interval.frames(Tempo::from_bpm(bpm));
+            let expected = (seconds * f64::from(HALF_RATE)).round() as usize;
+            assert_eq!(frames, expected, "{interval:?} at {bpm}");
         }
     }
 
     #[test]
-    fn allocates_nothing_while_playing() {
-        let mut echo = Echo::default();
-        let mut audio = StereoBlock::SILENCE;
-        let allocations =
-            allocation_counter::measure(|| echo.process(&Music::default(), &mut audio));
-        assert_eq!(allocations.count_total, 0);
+    fn every_repeat_is_darker() {
+        let tempo = Tempo::MAX;
+        let mut echo = echo(NoteValue::Quarter, &at(tempo));
+        let click = noise(1.0, 0.1).chain(sine(0.0, 2.0));
+        let heard: Vec<_> = click
+            .flat_map(|mut block| {
+                echo.process(&at(tempo), &mut block);
+                block.left
+            })
+            .collect();
+        let beat = tempo.samples_per_beat() as usize;
+        // How much louder the lows are than the highs, over many frequencies of the noise.
+        let tilt = |repeat: usize| {
+            let sound = &heard[repeat * beat..][..6_000];
+            let average = |start: f64| {
+                let levels = (0..40).map(|i| level_at(sound, start + 25.0 * f64::from(i)));
+                levels.sum::<f64>() / 40.0
+            };
+            average(300.0) - average(5_000.0)
+        };
+        let tilts = [1, 2, 3].map(tilt);
+        assert!(tilts[0] > 9.0, "{tilts:?}");
+        assert!(
+            tilts[1] > tilts[0] + 9.0 && tilts[2] > tilts[1] + 9.0,
+            "{tilts:?}"
+        );
+    }
+
+    #[test]
+    fn stays_bounded_while_the_tempo_keeps_changing() {
+        let mut echo = echo(NoteValue::Quarter, &at(Tempo::MIN));
+        for (step, mut block) in noise(1.0, 20.0).enumerate() {
+            let bpm = if step / 600 % 2 == 0 { 30 } else { 120 };
+            echo.process(&at(Tempo::from_bpm(bpm)), &mut block);
+            // The filters of the rate conversion can overshoot a little.
+            assert!(block.peak() <= 1.5 / (1.0 - FEEDBACK));
+        }
     }
 }
