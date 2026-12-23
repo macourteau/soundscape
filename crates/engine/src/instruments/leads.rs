@@ -1,0 +1,47 @@
+//! Leads: quiet and dark, for short phrases.
+
+use super::{Definition, Profile, harmonics, struck::ringing};
+use crate::element::Element;
+
+/// A string plucked with a soft finger.
+pub(super) const SOFT_PLUCK: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.2,
+        attack: 0.016,
+        partials: ringing(&[
+            (1.0, 1.0, 2.0),
+            (2.0, 0.42, 3.7),
+            (3.0, 0.33, 5.9),
+            (4.0, 0.2, 8.2),
+            (5.0, 0.12, 11.0),
+            (6.0, 0.08, 14.0),
+        ]),
+        detune: 0.45,
+        cutoff: 1200.0,
+        width: 0.2,
+        reverb_send: 0.45,
+        echo_send: 0.5,
+        ..Profile::PLAIN
+    },
+    effects: &[],
+};
+
+/// Almost a sine, which connects the notes of a phrase.
+pub(super) const GLIDING_SINE: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.14,
+        attack: 0.35,
+        decay: 4.0,
+        sustain: 0.6,
+        release: 1.8,
+        partials: harmonics(&[1.0, 0.12, 0.05]),
+        detune: 0.19,
+        width: 0.15,
+        reverb_send: 0.5,
+        echo_send: 0.35,
+        ..Profile::PLAIN
+    },
+    effects: &[],
+};

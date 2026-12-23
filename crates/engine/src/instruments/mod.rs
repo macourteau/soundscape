@@ -3,7 +3,13 @@
 //! To add one: write its module with a type that implements [`Instrument`], then add it to
 //! [`InstrumentId`] and [`AnyInstrument`]. The compiler points at every place that needs it.
 
+mod bells;
+mod gliding;
+mod leads;
+#[cfg(test)]
+mod listen;
 mod profile;
+mod struck;
 mod tone;
 
 use serde::{Deserialize, Serialize};
@@ -15,7 +21,9 @@ use crate::{
     event::{Note, NoteId},
     music::Music,
 };
+use gliding::Gliding;
 pub use profile::{PARTIALS, Partial, Profile, harmonics};
+use struck::Struck;
 use tone::Tone;
 
 /// A synthesis method that is playing.
@@ -58,17 +66,35 @@ pub struct Definition {
 pub enum InstrumentId {
     /// A plain tone for the drone.
     Tone,
+    /// Struck glass bowls.
+    SmallGlass,
+    /// Small cast bells.
+    Bronze,
+    /// A dark, plucked string.
+    SoftPluck,
+    /// A sine that glides from note to note.
+    GlidingSine,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 1] = [Self::Tone];
+    pub const ALL: [Self; 5] = [
+        Self::Tone,
+        Self::SmallGlass,
+        Self::Bronze,
+        Self::SoftPluck,
+        Self::GlidingSine,
+    ];
 
     /// What the instrument is made of.
     #[must_use]
     pub const fn definition(self) -> &'static Definition {
         match self {
             Self::Tone => &tone::DEFINITION,
+            Self::SmallGlass => &bells::SMALL_GLASS,
+            Self::Bronze => &bells::BRONZE,
+            Self::SoftPluck => &leads::SOFT_PLUCK,
+            Self::GlidingSine => &leads::GLIDING_SINE,
         }
     }
 
@@ -77,6 +103,10 @@ impl InstrumentId {
     pub fn build(self) -> AnyInstrument {
         match self {
             Self::Tone => AnyInstrument::Tone(Tone::default()),
+            Self::SmallGlass | Self::Bronze | Self::SoftPluck => {
+                AnyInstrument::Struck(Struck::default())
+            }
+            Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
         }
     }
 }
@@ -86,6 +116,10 @@ impl InstrumentId {
 pub enum AnyInstrument {
     /// See [`InstrumentId::Tone`].
     Tone(Tone),
+    /// Sounds that ring on after a strike.
+    Struck(Struck),
+    /// One tone that glides from note to note.
+    Gliding(Gliding),
 }
 
 impl AnyInstrument {
@@ -94,6 +128,8 @@ impl AnyInstrument {
     pub fn get(&self) -> &dyn Instrument {
         match self {
             Self::Tone(tone) => tone,
+            Self::Struck(struck) => struck,
+            Self::Gliding(gliding) => gliding,
         }
     }
 
@@ -101,6 +137,8 @@ impl AnyInstrument {
     pub fn get_mut(&mut self) -> &mut dyn Instrument {
         match self {
             Self::Tone(tone) => tone,
+            Self::Struck(struck) => struck,
+            Self::Gliding(gliding) => gliding,
         }
     }
 }
