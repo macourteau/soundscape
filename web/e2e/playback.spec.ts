@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
 
 test('plays without a gap while background work fills the spare time', async ({ page }) => {
   await page.getByLabel(/spare time/).check();
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(() => measured(page, 'played'), { timeout: 15_000 }).toBeGreaterThanOrEqual(6);
 
   expect(await measured(page, 'gaps')).toBe(0);
@@ -25,9 +25,9 @@ test('plays without a gap while background work fills the spare time', async ({ 
 
 test('background work goes on while playback is paused', async ({ page }) => {
   await page.getByLabel(/spare time/).check();
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(() => measured(page, 'played')).toBeGreaterThanOrEqual(1);
-  await page.getByRole('button', { name: 'Pause' }).click();
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(page.locator('#context')).toContainText('suspended');
 
   const played = await measured(page, 'played');
@@ -36,13 +36,13 @@ test('background work goes on while playback is paused', async ({ page }) => {
   expect(await measured(page, 'played')).toBe(played);
   expect(await measured(page, 'background')).toBeGreaterThan(background + 10);
 
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(() => measured(page, 'played')).toBeGreaterThan(played);
   expect(await measured(page, 'gaps')).toBe(0);
 });
 
 test('volume and commands change what is heard', async ({ page }) => {
-  await page.getByRole('button', { name: 'Play' }).click();
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(() => measured(page, 'peak')).toBeGreaterThan(0.01);
   await page.getByLabel('Volume').fill('0');
   await expect.poll(() => measured(page, 'peak')).toBe(0);

@@ -25,7 +25,7 @@ pub(super) fn gain(level: f32) -> f32 {
 /// Where in its range the level of an element is at a moment.
 ///
 /// It depends on nothing but the arguments, so it needs no state and replays exactly.
-pub(super) fn wander(range: LevelRange, element: Element, chance: Chance, time: SampleTime) -> f32 {
+pub(crate) fn wander(range: LevelRange, element: Element, chance: Chance, time: SampleTime) -> f32 {
     let (low, high) = (range.low().fraction(), range.high().fraction());
     let point = |slot| chance.choose(element, slot, "level", 1 << 16) as f32 / 65_535.0;
     let slot = time.0 / WANDER_SLOT;

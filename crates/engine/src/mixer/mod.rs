@@ -30,7 +30,8 @@ use crate::{
     transport::Transport,
 };
 use bus::Buses;
-use level::{Smooth, gain, wander};
+pub(crate) use level::wander;
+use level::{Smooth, gain};
 pub use routing::BusId;
 use routing::{PerBus, Routing};
 use track::Track;

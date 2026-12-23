@@ -1,0 +1,479 @@
+//! What is heard after each kind of seek, sample by sample.
+
+mod common;
+
+use common::{
+    FADED, Host, SECOND, brightness, engine_at, level, play_block, seconds, sparse, tempo,
+};
+use soundscape_engine::{
+    audio::{Gain, StereoBlock},
+    element::Element,
+    scenes::ControlChange,
+    time::SampleTime,
+};
+use soundscape_session::{Command, CommandError, Offer, SeekChoice, Update, Work};
+
+const DRONE_OFF: u16 = 0;
+
+/// Plays 30 seconds. The drone goes off at 12 seconds and the tempo rises at 20.
+fn host_with_changes() -> Host {
+    let mut host = Host::new(sparse());
+    host.play(12);
+    host.set(level(Element::Drone, DRONE_OFF));
+    host.play(8);
+    host.set(tempo(90));
+    host.play(10);
+    host
+}
+
+fn offer(host: &Host) -> Option<Offer> {
+    host.last(|update| match update {
+        Update::Offer(offer) => Some(*offer),
+        _ => None,
+    })
+}
+
+fn cuts(host: &Host) -> Vec<SampleTime> {
+    let cut = |update: &Update| match update {
+        Update::Cut(time) => Some(*time),
+        _ => None,
+    };
+    host.updates.iter().filter_map(cut).collect()
+}
+
+#[test]
+fn seek_without_changes_starts_at_once_and_repeats_what_was_heard() {
+    let mut host = Host::new(sparse());
+    host.play(25);
+    host.updates.clear();
+    host.seek(7);
+    host.work();
+    host.play_blocks(1);
+    assert_eq!(host.session.time().0, seconds(7).0 + 128, "there at once");
+    host.play(1);
+    host.assert_sounds_like(sparse(), &[], 20);
+    assert_eq!(cuts(&host), []);
+    // Everything up to the point the seek started from was known to the page.
+    let events = |update: &Update| match update {
+        Update::Event(event) => Some(event.time),
+        _ => None,
+    };
+    assert!(
+        host.updates
+            .iter()
+            .filter_map(events)
+            .all(|time| time >= seconds(25))
+    );
+}
+
+#[test]
+fn playback_goes_on_unchanged_until_the_seek_is_ready() {
+    let mut host = host_with_changes();
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    let mut expected = engine_at(sparse(), &changes, seconds(30));
+    let mut check = |host: &mut Host, blocks| {
+        for heard in host.play_blocks(blocks) {
+            assert_eq!(heard, play_block(&mut expected, &changes).0);
+        }
+    };
+    host.seek(8);
+    // The question is open, and the target is prepared meanwhile.
+    host.work();
+    check(&mut host, SECOND);
+    // Nothing is prepared after a new seek.
+    host.seek(5);
+    host.choose(SeekChoice::ReplayChanges);
+    check(&mut host, SECOND);
+    host.step();
+    check(&mut host, 1);
+}
+
+#[test]
+fn replay_makes_the_same_changes_at_the_same_moments() {
+    let mut host = host_with_changes();
+    host.seek(8);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(FADED);
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 25);
+    assert_eq!(cuts(&host), [], "a replay stays on its branch");
+}
+
+#[test]
+fn keeping_the_current_settings_applies_them_at_the_target() {
+    let mut host = host_with_changes();
+    host.seek(8);
+    host.choose(SeekChoice::KeepCurrent);
+    host.play(FADED);
+    let changes = [
+        (seconds(8), level(Element::Drone, DRONE_OFF)),
+        (seconds(8), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 15);
+    assert_eq!(cuts(&host), [seconds(8)]);
+}
+
+#[test]
+fn earlier_settings_are_restored_and_held() {
+    let mut host = host_with_changes();
+    host.seek(15);
+    host.choose(SeekChoice::RestoreEarlier);
+    host.play(FADED);
+    let changes = [(seconds(12), level(Element::Drone, DRONE_OFF))];
+    host.assert_sounds_like(sparse(), &changes, 15);
+    assert_eq!(cuts(&host), [seconds(15)]);
+}
+
+#[test]
+fn control_changed_during_a_replay_stops_only_its_own_replay() {
+    let mut host = host_with_changes();
+    host.seek(8);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(2);
+    host.set(tempo(45));
+    host.play(2);
+    let changes = [
+        (seconds(10), tempo(45)),
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 14);
+    assert_eq!(cuts(&host), [seconds(10)], "one branch for one seek");
+}
+
+#[test]
+fn second_seek_after_a_change_during_replay_goes_along_the_newer_branch() {
+    let mut host = host_with_changes();
+    host.seek(8);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(2);
+    host.set(tempo(45));
+    host.play(5);
+    host.seek(9);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(FADED);
+    let changes = [
+        (seconds(10), tempo(45)),
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 10);
+}
+
+#[test]
+fn change_after_the_choice_holds_at_the_target() {
+    for (choice, others) in [
+        (
+            SeekChoice::ReplayChanges,
+            vec![(seconds(12), level(Element::Drone, DRONE_OFF))],
+        ),
+        (SeekChoice::RestoreEarlier, vec![]),
+        (
+            SeekChoice::KeepCurrent,
+            vec![(seconds(8), level(Element::Drone, DRONE_OFF))],
+        ),
+    ] {
+        let mut host = host_with_changes();
+        host.seek(8);
+        host.choose(choice);
+        host.set(tempo(45));
+        host.play(FADED);
+        let changes = [&[(seconds(8), tempo(45))], &others[..]].concat();
+        host.assert_sounds_like(sparse(), &changes, 6);
+        assert_eq!(cuts(&host), [seconds(8)]);
+    }
+}
+
+#[test]
+fn return_goes_back_to_where_the_seek_started() {
+    let original = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    for depart in [false, true] {
+        let mut host = host_with_changes();
+        host.seek(8);
+        host.choose(SeekChoice::ReplayChanges);
+        host.play(3);
+        if depart {
+            host.set(tempo(45));
+        }
+        host.play(FADED);
+        let origin = seconds(30);
+        let expected = Offer {
+            origin,
+            choices: false,
+        };
+        assert_eq!(offer(&host), Some(expected));
+        host.tell(Command::Return);
+        host.work();
+        host.play_blocks(1);
+        assert_eq!(host.session.time().0, origin.0 + 128);
+        host.play(FADED);
+        host.assert_sounds_like(sparse(), &original, 8);
+        assert_eq!(offer(&host), None);
+        assert_eq!(
+            host.session.execute(Command::Return),
+            Err(CommandError::NoReturn)
+        );
+    }
+}
+
+#[test]
+fn seek_in_a_hidden_tab_replays_and_can_be_chosen_differently() {
+    let drone_off = level(Element::Drone, DRONE_OFF);
+    let drone_on = ControlChange::Level {
+        element: Element::Drone,
+        range: sparse().levels[Element::Drone],
+    };
+    for (choice, expected) in [
+        // The settings from before the seek, except the brightness that was changed since.
+        (
+            SeekChoice::KeepCurrent,
+            vec![(seconds(13), brightness(900)), (seconds(14), tempo(90))],
+        ),
+        (
+            SeekChoice::RestoreEarlier,
+            vec![(seconds(13), brightness(900)), (seconds(14), drone_on)],
+        ),
+        (
+            SeekChoice::ReplayChanges,
+            vec![(seconds(13), brightness(900)), (seconds(20), tempo(90))],
+        ),
+    ] {
+        let mut host = host_with_changes();
+        host.seek_hidden(8);
+        host.play(5);
+        assert!(offer(&host).is_some_and(|offer| offer.choices));
+        host.set(brightness(900));
+        host.play(1);
+        host.choose(choice);
+        assert!(offer(&host).is_some_and(|offer| !offer.choices));
+        let changes = [&[(seconds(12), drone_off)], &expected[..]].concat();
+        host.assert_sounds_like(sparse(), &changes, 10);
+        assert_eq!(cuts(&host), [seconds(13)], "one branch for one seek");
+    }
+}
+
+#[test]
+fn offers_end_when_playback_catches_up() {
+    let mut host = host_with_changes();
+    host.seek_hidden(26);
+    host.play(1);
+    let only_return = Offer {
+        origin: seconds(30),
+        choices: false,
+    };
+    assert_eq!(offer(&host), Some(only_return), "no change to choose about");
+    host.seek_hidden(18);
+    host.play(6);
+    assert!(offer(&host).is_some_and(|offer| offer.choices));
+    host.play(8);
+    assert_eq!(offer(&host), None);
+    for command in [
+        Command::Choose(SeekChoice::KeepCurrent),
+        Command::Return,
+        Command::CancelSeek,
+    ] {
+        assert!(host.session.execute(command).is_err());
+    }
+}
+
+#[test]
+fn going_back_twice_keeps_the_first_starting_point() {
+    let mut host = host_with_changes();
+    host.seek_hidden(18);
+    host.play(4);
+    host.seek_hidden(6);
+    host.play(4);
+    let expected = Offer {
+        origin: seconds(30),
+        choices: true,
+    };
+    assert_eq!(offer(&host), Some(expected));
+    host.choose(SeekChoice::KeepCurrent);
+    let changes = [
+        (seconds(10), level(Element::Drone, DRONE_OFF)),
+        (seconds(10), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 5);
+}
+
+#[test]
+fn seek_while_paused_waits_at_the_target() {
+    let mut host = host_with_changes();
+    host.tell(Command::SetPaused(true));
+    host.set(brightness(100));
+    host.seek(8);
+    host.work();
+    assert_eq!(host.session.time(), seconds(30), "the question is open");
+    host.choose(SeekChoice::KeepCurrent);
+    assert!(host.session.has_work());
+    host.work();
+    assert_eq!(host.session.time(), seconds(8));
+    let dropped = host.last(|update| match update {
+        Update::Moved { dropped, .. } => Some(*dropped),
+        _ => None,
+    });
+    assert!(dropped);
+    host.tell(Command::SetPaused(false));
+    // No fade: nothing was heard.
+    let changes = [
+        (seconds(8), level(Element::Drone, DRONE_OFF)),
+        (seconds(8), tempo(90)),
+        (seconds(8), brightness(100)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 5);
+}
+
+#[test]
+fn fade_passes_evenly_from_the_old_sound_to_the_new() {
+    let mut host = host_with_changes();
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    let mut old = engine_at(sparse(), &changes, seconds(30));
+    let mut new = engine_at(sparse(), &changes, seconds(8));
+    host.seek(8);
+    host.choose(SeekChoice::ReplayChanges);
+    host.work();
+    let distance = |a: &StereoBlock, b: &StereoBlock| {
+        let mut difference = a.clone();
+        difference.add(b, Gain::constant(-1.0));
+        difference.peak()
+    };
+    for (index, heard) in host.play_blocks(FADED * SECOND).iter().enumerate() {
+        let (old, _) = play_block(&mut old, &changes);
+        let (new, _) = play_block(&mut new, &changes);
+        if index == 0 {
+            assert!(distance(heard, &old) < 1e-4, "it begins with the old sound");
+        }
+        if index == FADED * SECOND / 2 {
+            let mut both = StereoBlock::SILENCE;
+            both.add(&old, Gain::constant(0.5));
+            both.add(&new, Gain::constant(0.5));
+            assert!(both.peak() > 0.001);
+            assert!(distance(heard, &both) < 1e-4, "both are heard half way");
+        }
+    }
+}
+
+#[test]
+fn seek_during_a_seek_replaces_it_and_waits_for_a_fade() {
+    let mut host = host_with_changes();
+    host.seek(8);
+    host.choose(SeekChoice::RestoreEarlier);
+    host.step();
+    host.seek(4);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(1);
+    assert_eq!(host.session.time(), seconds(5), "the first one was dropped");
+    host.seek(2);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(3);
+    assert_eq!(host.session.time(), seconds(8), "the fade goes on");
+    host.play_blocks(1);
+    assert_eq!(host.session.time().0, seconds(2).0 + 128);
+    host.play(FADED);
+    let changes = [(seconds(12), level(Element::Drone, DRONE_OFF))];
+    host.assert_sounds_like(sparse(), &changes, 8);
+}
+
+#[test]
+fn change_during_a_seek_forward_starts_from_the_branch_it_went_to() {
+    let mut host = host_with_changes();
+    host.seek(2);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(FADED);
+    // On to a moment in the recorded future, past the first logged change.
+    host.seek(16);
+    host.choose(SeekChoice::ReplayChanges);
+    host.set(brightness(900));
+    host.play(FADED);
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(16), brightness(900)),
+        (seconds(20), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 8);
+    // The stretch before it is that branch as well, without the change that was heard meanwhile.
+    host.seek(9);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(FADED);
+    host.assert_sounds_like(sparse(), &changes, 5);
+}
+
+#[test]
+fn return_works_even_if_playback_passes_its_target_before_it_is_ready() {
+    let mut host = host_with_changes();
+    host.seek(25);
+    host.play(3);
+    host.set(brightness(900));
+    host.play(1);
+    host.tell(Command::Return);
+    host.play_blocks(2 * SECOND);
+    assert_eq!(host.session.time(), seconds(31));
+    host.work();
+    host.play(FADED);
+    assert_eq!(host.session.time(), seconds(34));
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 5);
+    // The whole branch is back, not only its sound.
+    host.seek(26);
+    host.play(FADED);
+    assert_eq!(host.session.time(), seconds(30), "nothing changed since");
+    host.assert_sounds_like(sparse(), &changes, 3);
+}
+
+#[test]
+fn cancelled_seek_leaves_playback_alone() {
+    let mut host = host_with_changes();
+    host.seek(8);
+    host.work();
+    host.tell(Command::CancelSeek);
+    host.play(1);
+    assert_eq!(host.session.time(), seconds(31));
+    let seek = host.last(|update| match update {
+        Update::Seek(seek) => Some(*seek),
+        _ => None,
+    });
+    assert_eq!(seek, None);
+}
+
+#[test]
+fn seek_outside_the_timeline_goes_to_its_closest_moment() {
+    let mut host = Host::new(sparse());
+    host.play(3);
+    host.seek(500);
+    host.work();
+    host.play_blocks(1);
+    assert_eq!(host.session.time().0, seconds(3).0 + 128);
+    let to = SampleTime(1);
+    let hidden = false;
+    host.play(1);
+    host.tell(Command::Seek { to, hidden });
+    host.work();
+    host.play_blocks(1);
+    assert_eq!(host.session.time(), SampleTime(128));
+}
+
+#[test]
+fn work_is_done_in_small_steps() {
+    let mut host = Host::new(sparse());
+    host.play(9);
+    host.seek(6);
+    let mut steps = 0;
+    while host.step() == Work::More {
+        steps += 1;
+    }
+    assert!(steps >= 6 * SECOND, "{steps} steps");
+    assert!(!host.session.has_work());
+}
