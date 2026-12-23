@@ -18,8 +18,10 @@ pub mod harmony;
 pub mod instruments;
 pub mod mixer;
 mod music;
+mod playing;
 pub mod scenes;
 pub mod time;
 
 pub use engine::{Engine, Snapshot, SnapshotError};
 pub use music::Music;
+pub use playing::Playing;
