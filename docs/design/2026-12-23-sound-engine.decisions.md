@@ -25,3 +25,4 @@
 | 21 | Levels wander as a function of seed and time | implement, step 1 | Needs no stored state, so it replays exactly |
 | 22 | Continuous elements, noise included, play long held notes | implement, step 1 | One kind of event for every element |
 | 23 | When the tempo changes, the echo fades between the two delay times | implement, step 1 | Moving a delay bends its pitch |
+| 24 | Instruments and effects receive the transport: tempo, bar and beat position, computed in one place | owner's suggestion | Movement can follow the beat, and the composer and MIDI export stop doing the same sum separately |
