@@ -21,7 +21,7 @@ pub use approach::{Approach, Step};
 pub use branch::SnapshotId;
 pub use history::Save;
 pub use message::{
-    Command, CommandError, Levels, LoggedChange, Offer, Reach, SeekChoice, SeekProgress, Timeline,
-    Update,
+    Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState, SeekChoice,
+    SeekProgress, Timeline, Update,
 };
 pub use session::{OpenError, Session, Work};

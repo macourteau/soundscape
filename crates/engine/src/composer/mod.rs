@@ -170,10 +170,11 @@ impl Preview {
     /// Adds the events of every block that starts before `end` and has not been given yet.
     pub fn advance(&mut self, end: SampleTime, events: &mut Vec<TimedEvent>) {
         while self.transport.time() < end {
-            self.steering.advance(self.transport.time());
-            let controls = self.steering.current();
+            let time = self.transport.time();
+            self.steering.advance(time);
+            let controls = self.steering.current(time);
             let now = self.transport.steer(controls.tempo);
-            let controls = controls.musical(self.steering.course());
+            let controls = controls.musical(self.steering.set().course);
             self.composer.compose(now, controls, events);
             self.transport = now.after_block();
         }

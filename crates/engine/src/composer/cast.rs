@@ -19,6 +19,10 @@ const SPACING: u64 = seconds(4 * 60);
 /// the temperature halves it.
 const BETWEEN: (u32, u32) = (blocks(400), blocks(800));
 
+/// How long an instrument that had to go comes back if the listener allows it again, such as by
+/// cancelling a scene change. Pads take about as long to change over.
+const COMES_BACK: u64 = seconds(60);
+
 /// The elements in the order in which they leave a moment behind.
 const LEAVING_FIRST: [Element; 6] = [
     Element::Pads,
@@ -57,6 +61,8 @@ pub(super) struct Part {
     grown_from: Option<InstrumentId>,
     /// The instrument that handed over to this one. It may still hold notes.
     previous: Option<InstrumentId>,
+    /// Whether the previous instrument had to go because of the listener.
+    was_displaced: bool,
     /// When it took over.
     pub(super) since: SampleTime,
     /// Counts the instruments that the element has had.
@@ -79,9 +85,16 @@ impl Part {
             instrument,
             grown_from: gradual.then_some(before),
             previous: if gradual { None } else { Some(before) },
+            was_displaced: false,
             since: now,
             turn: self.turn + 1,
         };
+    }
+
+    /// The instrument before this one, if the listener's changes made it go a short while ago.
+    fn displaced(&self, now: SampleTime) -> Option<InstrumentId> {
+        self.previous
+            .filter(|_| self.was_displaced && now - self.since < COMES_BACK)
     }
 
     /// Whether a note that started on `instrument` sounds on this one.
@@ -136,18 +149,26 @@ impl Cast {
             return None;
         }
         let part = &mut self.parts[element];
-        if part.is_some_and(|part| suitable.contains(part.instrument)) {
+        let returning = part
+            .as_ref()
+            .and_then(|part| part.displaced(now))
+            .filter(|&id| suitable.contains(id));
+        if returning.is_none() && part.is_some_and(|part| suitable.contains(part.instrument)) {
             return None;
         }
         let turn = part.map_or(0, |part| part.turn + 1);
-        let instrument = pick(suitable, chance, element, turn)?;
+        let instrument = returning.or_else(|| pick(suitable, chance, element, turn))?;
         match part {
-            Some(part) => part.turn_to(instrument, false, now),
+            Some(part) => {
+                part.turn_to(instrument, false, now);
+                part.was_displaced = returning.is_none();
+            }
             None => {
                 *part = Some(Part {
                     instrument,
                     grown_from: None,
                     previous: None,
+                    was_displaced: false,
                     since: now,
                     turn,
                 });

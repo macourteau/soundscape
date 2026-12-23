@@ -30,10 +30,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = env::args_os().nth(1).ok_or("name the audio file")?;
     let mut audio = BufWriter::new(File::create(path)?);
 
-    let mut session = Session::new(script.seed, Scene::Everyday.controls(), false);
+    let scene = Scene::Everyday;
+    let name = Some(scene.name().to_owned());
+    let mut session = Session::new(script.seed, scene.controls(), name, false);
     for block in 0..script.blocks {
         for (_, command) in script.commands.iter().filter(|(at, _)| *at == block) {
-            session.execute(*command)?;
+            session.execute(command.clone())?;
         }
         while session.work() != Work::Done {}
         let output = session.render();

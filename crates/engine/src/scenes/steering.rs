@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{ControlChange, ControlError, Controls, Course, Temperature, course::Thermometer};
-use crate::time::SampleTime;
+use crate::time::{SampleTime, seconds};
 
 /// Something the listener did, from one block on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +12,12 @@ use crate::time::SampleTime;
 pub enum Change {
     /// Sets one control.
     Set(ControlChange),
+    /// Sets one control as part of a scene change, which takes 25 seconds. All of these that are
+    /// made at the same time are one scene change.
+    ///
+    /// Amounts and levels glide to their values. An element that enters or leaves plays all the
+    /// while. Everything else starts to go to its value at once.
+    Glide(ControlChange),
     /// Sets where harmony and instruments are heading. A moment that has not come yet, because the
     /// listener went back since, counts as the present one.
     Course(Course),
@@ -23,42 +29,86 @@ impl From<ControlChange> for Change {
     }
 }
 
+/// How long a scene change takes.
+const SCENE_CHANGE: u64 = seconds(25);
+
+/// A scene change that is under way.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct SceneChange {
+    start: SampleTime,
+    /// The controls that were in force at its start.
+    from: Controls,
+    /// What the listener had set until then.
+    before: Setting,
+    /// What the listener had set before the scene change that this one interrupted.
+    interrupted: Option<Setting>,
+}
+
+/// Everything that the listener sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Setting {
+    /// The value of every control.
+    pub controls: Controls,
+    /// Where harmony and instruments are heading.
+    pub course: Course,
+}
+
 /// The controls as the listener has set them, and everything that moves by itself towards that.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Steering {
-    set: Controls,
-    course: Course,
+pub struct Steering {
+    set: Setting,
     thermometer: Thermometer,
+    scene_change: Option<SceneChange>,
 }
 
 impl Steering {
-    pub(crate) fn new(controls: Controls) -> Self {
+    /// Everything at the value that these controls have.
+    #[must_use]
+    pub fn new(controls: Controls) -> Self {
         Self {
-            set: controls,
-            course: Course::Free,
+            set: Setting {
+                controls,
+                course: Course::Free,
+            },
             thermometer: Thermometer::at(controls.temperature),
+            scene_change: None,
         }
     }
 
     /// Applies a change from the block on that starts now.
-    pub(crate) fn apply(&mut self, change: Change, now: SampleTime) -> Result<(), ControlError> {
+    ///
+    /// # Errors
+    ///
+    /// When the change is invalid. Nothing changes then.
+    pub fn apply(&mut self, change: Change, now: SampleTime) -> Result<(), ControlError> {
         match change {
             Change::Set(change) => {
                 self.set.apply(change)?;
-                // A key or mode chosen now is where the music should stay.
-                if let Some(moment) = self.course.moment_mut() {
-                    match change {
-                        ControlChange::Key(key) => moment.key = key,
-                        ControlChange::Mode(mode) => moment.mode = mode,
-                        _ => {}
-                    }
+                // The listener's own choice takes effect at once, and outlives the cancelling of a
+                // scene change.
+                if let Some(scene_change) = &mut self.scene_change {
+                    scene_change.from.apply(change)?;
+                    scene_change.before.apply(change)?;
                 }
+            }
+            Change::Glide(change) => {
+                let mut set = self.set;
+                set.apply(change)?;
+                if self.scene_change.is_none_or(|running| running.start != now) {
+                    self.scene_change = Some(SceneChange {
+                        start: now,
+                        from: self.current(now),
+                        before: self.set,
+                        interrupted: self.scene_change.map(|running| running.before),
+                    });
+                }
+                self.set = set;
             }
             Change::Course(mut course) => {
                 if let Some(moment) = course.moment_mut() {
                     moment.time = moment.time.min(now);
                 }
-                self.course = course;
+                self.set.course = course;
             }
         }
         Ok(())
@@ -66,35 +116,75 @@ impl Steering {
 
     /// Lets everything that moves by itself take its step to the block that starts now.
     pub(crate) fn advance(&mut self, now: SampleTime) {
-        if self.course.is_over(now) {
-            self.course = Course::Free;
+        if self.set.course.is_over(now) {
+            self.set.course = Course::Free;
         }
-        self.thermometer
-            .follow(self.course, self.set.temperature, now);
+        self.scene_change
+            .take_if(|scene_change| now - scene_change.start >= SCENE_CHANGE);
+        let Setting { controls, course } = self.set;
+        self.thermometer.follow(course, controls.temperature, now);
     }
 
-    /// The controls as the listener has set them.
-    pub(crate) const fn set(&self) -> &Controls {
+    /// What the listener has set. The music may still be on its way there.
+    #[must_use]
+    pub const fn set(&self) -> &Setting {
         &self.set
     }
 
-    pub(crate) const fn course(&self) -> Course {
-        self.course
+    /// What cancelling the scene change that is under way goes back to. None if there is none, or
+    /// if it has been cancelled.
+    #[must_use]
+    pub fn before_scene_change(&self) -> Option<&Setting> {
+        let scene_change = self.scene_change.as_ref()?;
+        let returns_to = scene_change.interrupted.map(|setting| setting.controls);
+        let is_cancelled = returns_to == Some(self.set.controls);
+        (!is_cancelled).then_some(&scene_change.before)
     }
 
-    /// The controls that are in force at this moment.
-    pub(crate) fn current(&self) -> Controls {
+    /// The controls that are in force at a moment.
+    #[must_use]
+    pub fn current(&self, now: SampleTime) -> Controls {
+        let to = self.set.controls;
+        let on_the_way = match &self.scene_change {
+            Some(SceneChange { start, from, .. }) if now - *start < SCENE_CHANGE => {
+                from.blend(&to, eased(now - *start, SCENE_CHANGE))
+            }
+            _ => to,
+        };
         Controls {
             temperature: self.thermometer.reading(),
-            ..self.set
+            ..on_the_way
         }
     }
 
-    pub(crate) fn temperature(&self, now: SampleTime) -> Temperature {
+    /// The temperature as it is.
+    #[must_use]
+    pub fn temperature(&self, now: SampleTime) -> Temperature {
         Temperature {
             now: self.thermometer.reading(),
-            holds_until: self.course.holds_until(now),
+            holds_until: self.set.course.holds_until(now),
         }
+    }
+}
+
+/// Progress that starts and ends gently, in whole thousandths because music follows it.
+const fn eased(past: u64, length: u64) -> u32 {
+    let even = 1000 * past / length;
+    (even * even * (3000 - 2 * even) / 1_000_000) as u32
+}
+
+impl Setting {
+    fn apply(&mut self, change: ControlChange) -> Result<(), ControlError> {
+        self.controls.apply(change)?;
+        // A key or mode chosen now is where the music should stay.
+        if let Some(moment) = self.course.moment_mut() {
+            match change {
+                ControlChange::Key(key) => moment.key = key,
+                ControlChange::Mode(mode) => moment.mode = mode,
+                _ => {}
+            }
+        }
+        Ok(())
     }
 }
 
@@ -103,10 +193,11 @@ mod tests {
     use super::*;
     use crate::{
         audio::BLOCK,
+        element::Element,
         harmony::{Chord, Mode, PitchClass},
-        instruments::InstrumentSet,
-        scenes::{Amount, Moment, Scene},
-        time::seconds,
+        instruments::{InstrumentId, InstrumentSet},
+        scenes::{Amount, BassStyle, LevelRange, Moment, Scene},
+        time::Tempo,
     };
 
     fn moment(time: u64) -> Moment {
@@ -128,7 +219,7 @@ mod tests {
                 *now += BLOCK as u64;
             }
             let reading = steering.temperature(SampleTime(*now)).now;
-            assert_eq!(steering.current().temperature, reading);
+            assert_eq!(steering.current(SampleTime(*now)).temperature, reading);
             readings.push(reading.thousandths());
         }
         readings
@@ -169,8 +260,8 @@ mod tests {
         );
         pass(&mut steering, &mut now, 901);
         assert_eq!(steering.temperature(SampleTime(now)).now.thousandths(), 420);
-        assert_eq!(steering.course(), Course::Free);
-        assert_eq!(steering.set().temperature.thousandths(), 420);
+        assert_eq!(steering.set().course, Course::Free);
+        assert_eq!(steering.set().controls.temperature.thousandths(), 420);
     }
 
     #[test]
@@ -192,7 +283,7 @@ mod tests {
             assert!(peak_at < Some(12));
             assert_eq!(readings[239], set);
             pass(&mut steering, &mut now, 481);
-            assert_eq!(steering.course(), Course::Free);
+            assert_eq!(steering.set().course, Course::Free);
         }
     }
 
@@ -214,7 +305,182 @@ mod tests {
             steering
                 .apply(stay, SampleTime(50))
                 .expect("a valid change");
-            assert_eq!(steering.course(), Course::Stay(moment(expected)));
+            assert_eq!(steering.set().course, Course::Stay(moment(expected)));
         }
+    }
+
+    /// A scene that differs from Everyday in everything.
+    fn other_scene() -> Vec<ControlChange> {
+        let level = |element, low, high| ControlChange::Level {
+            element,
+            range: LevelRange::between(low, high),
+        };
+        vec![
+            level(Element::Drone, 0, 0),
+            level(Element::Percussion, 200, 400),
+            level(Element::Noise, 700, 900),
+            ControlChange::Instruments {
+                element: Element::Drone,
+                allowed: [InstrumentId::SoftReed].into_iter().collect(),
+            },
+            ControlChange::Instruments {
+                element: Element::Pads,
+                allowed: [InstrumentId::BowedMetal].into_iter().collect(),
+            },
+            ControlChange::Brightness(Amount::permille(1000)),
+            ControlChange::Tempo(Tempo::MAX),
+            ControlChange::Eventfulness(Amount::permille(0)),
+            ControlChange::Temperature(Amount::permille(900)),
+            ControlChange::Pulse(Amount::permille(1000)),
+            ControlChange::BassStyle(BassStyle::Plucked),
+            ControlChange::Key(PitchClass::D.up(3)),
+            ControlChange::Mode(Mode::Minor),
+            ControlChange::Reverb(Amount::permille(100)),
+            ControlChange::Echo(Amount::permille(900)),
+        ]
+    }
+
+    fn change_scene(steering: &mut Steering, changes: &[ControlChange], now: u64) {
+        for &change in changes {
+            let change = Change::Glide(change);
+            steering
+                .apply(change, SampleTime(now))
+                .expect("a valid change");
+        }
+    }
+
+    #[test]
+    fn scene_change_glides_and_then_everything_is_at_its_value() {
+        let everyday = Scene::Everyday.controls();
+        let mut steering = Steering::new(everyday);
+        let mut now = seconds(10);
+        change_scene(&mut steering, &other_scene(), now);
+        assert_eq!(
+            steering.before_scene_change().map(|set| set.controls),
+            Some(everyday)
+        );
+        let scene = steering.set().controls;
+        assert_ne!(scene, everyday);
+
+        let first = steering.current(SampleTime(now));
+        assert_eq!(
+            (first.brightness, first.echo),
+            (everyday.brightness, everyday.echo)
+        );
+        // What cannot glide begins at once, but nothing changes about an element that leaves.
+        assert_eq!((first.key, first.tempo), (scene.key, scene.tempo));
+        assert_eq!(
+            first.instruments[Element::Pads],
+            scene.instruments[Element::Pads]
+        );
+        assert_eq!(
+            first.instruments[Element::Drone],
+            everyday.instruments[Element::Drone]
+        );
+        let mut last = first;
+        for _ in 0..25 {
+            assert!(steering.before_scene_change().is_some());
+            pass(&mut steering, &mut now, 1);
+            let current = steering.current(SampleTime(now));
+            assert!(current.brightness >= last.brightness && current.echo >= last.echo);
+            assert!(current.eventfulness <= last.eventfulness);
+            assert!(current.brightness.thousandths() - last.brightness.thousandths() < 40);
+            last = current;
+            if now < seconds(35) {
+                assert!(current.musical(Course::Free).is_on(Element::Drone));
+                assert!(current.musical(Course::Free).is_on(Element::Percussion));
+            }
+        }
+        let halfway = last;
+        pass(&mut steering, &mut now, 1);
+        assert_eq!(steering.current(SampleTime(now)), scene, "{halfway:?}");
+        assert_eq!(steering.before_scene_change(), None);
+        assert!(
+            !steering
+                .current(SampleTime(now))
+                .musical(Course::Free)
+                .is_on(Element::Drone)
+        );
+    }
+
+    #[test]
+    fn cancelled_scene_change_glides_back_from_where_it_was() {
+        let everyday = Scene::Everyday.controls();
+        let mut steering = Steering::new(everyday);
+        let mut now = 0;
+        pass(&mut steering, &mut now, 1);
+        change_scene(&mut steering, &other_scene(), now);
+        pass(&mut steering, &mut now, 10);
+        // The listener's own change outlives the scene change.
+        let reverb = ControlChange::Reverb(Amount::permille(777));
+        steering
+            .apply(reverb.into(), SampleTime(now))
+            .expect("a valid change");
+        let middle = steering.current(SampleTime(now));
+        assert_eq!(middle.reverb.thousandths(), 777);
+        assert!(middle.brightness > everyday.brightness);
+
+        let back = steering
+            .before_scene_change()
+            .expect("a scene change")
+            .controls;
+        let mut expected = everyday;
+        expected.reverb = middle.reverb;
+        assert_eq!(back, expected);
+        change_scene(&mut steering, &everything(&back), now);
+        assert_eq!(steering.before_scene_change(), None, "it is cancelled");
+        let turning = steering.current(SampleTime(now));
+        assert_eq!(turning.brightness, middle.brightness);
+        assert_eq!(
+            turning.levels[Element::Noise],
+            middle.levels[Element::Noise]
+        );
+        pass(&mut steering, &mut now, 26);
+        assert_eq!(steering.current(SampleTime(now)), expected);
+    }
+
+    /// The changes that set what [`other_scene`] sets.
+    fn everything(controls: &Controls) -> Vec<ControlChange> {
+        let changes = other_scene().into_iter();
+        changes
+            .map(|change| match change {
+                ControlChange::Level { element, .. } => ControlChange::Level {
+                    element,
+                    range: controls.levels[element],
+                },
+                ControlChange::Instruments { element, .. } => ControlChange::Instruments {
+                    element,
+                    allowed: controls.instruments[element],
+                },
+                ControlChange::Tempo(_) => ControlChange::Tempo(controls.tempo),
+                ControlChange::Eventfulness(_) => {
+                    ControlChange::Eventfulness(controls.eventfulness)
+                }
+                ControlChange::Temperature(_) => ControlChange::Temperature(controls.temperature),
+                ControlChange::Pulse(_) => ControlChange::Pulse(controls.pulse),
+                ControlChange::BassStyle(_) => ControlChange::BassStyle(controls.bass_style),
+                ControlChange::Key(_) => ControlChange::Key(controls.key),
+                ControlChange::Mode(_) => ControlChange::Mode(controls.mode),
+                ControlChange::Reverb(_) => ControlChange::Reverb(controls.reverb),
+                ControlChange::Echo(_) => ControlChange::Echo(controls.echo),
+                ControlChange::Brightness(_) => ControlChange::Brightness(controls.brightness),
+                change => change,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn refused_change_begins_no_scene_change() {
+        let mut steering = Steering::new(Scene::Everyday.controls());
+        let nothing = ControlChange::Instruments {
+            element: Element::Pads,
+            allowed: InstrumentSet::default(),
+        };
+        assert!(
+            steering
+                .apply(Change::Glide(nothing), SampleTime(0))
+                .is_err()
+        );
+        assert_eq!(steering.before_scene_change(), None);
     }
 }

@@ -30,6 +30,13 @@ impl Amount {
         self.0
     }
 
+    /// The amount on the way from this one to another, after some thousandths of it.
+    fn towards(self, to: Self, progress: u32) -> Self {
+        let max = u32::from(Self::MAX);
+        let sum = u32::from(self.0) * (max - progress) + u32::from(to.0) * progress;
+        Self((sum / max) as u16)
+    }
+
     /// The amount from 0 to 1, for sound.
     #[must_use]
     pub fn fraction(self) -> f32 {
@@ -245,6 +252,43 @@ impl Controls {
             ControlChange::Echo(amount) => self.echo = amount,
         }
         Ok(())
+    }
+
+    /// The controls on the way from these to others, after some thousandths of it.
+    pub(super) fn blend(&self, to: &Self, progress: u32) -> Self {
+        let amount = |from: Amount, to: Amount| from.towards(to, progress);
+        let leaves = |element: Element| self.levels[element].is_on() && !to.levels[element].is_on();
+        let levels = PerElement::from_fn(|element| {
+            let (from, to) = (self.levels[element], to.levels[element]);
+            let high = amount(from.high, to.high);
+            LevelRange {
+                low: amount(from.low, to.low),
+                // An element that enters or leaves plays all the while, so that its level alone
+                // decides nothing about the notes.
+                high: high.max(Amount(u16::from(from.is_on() || to.is_on()))),
+            }
+        });
+        Self {
+            levels,
+            instruments: PerElement::from_fn(|element| {
+                if leaves(element) {
+                    self.instruments[element]
+                } else {
+                    to.instruments[element]
+                }
+            }),
+            brightness: amount(self.brightness, to.brightness),
+            eventfulness: amount(self.eventfulness, to.eventfulness),
+            pulse: amount(self.pulse, to.pulse),
+            bass_style: if leaves(Element::Bass) {
+                self.bass_style
+            } else {
+                to.bass_style
+            },
+            reverb: amount(self.reverb, to.reverb),
+            echo: amount(self.echo, to.echo),
+            ..*to
+        }
     }
 
     /// What the composer may see of these controls.

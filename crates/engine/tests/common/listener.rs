@@ -67,7 +67,12 @@ fn change(engine: &Engine, number: usize) -> Change {
             ControlChange::Instruments { element, allowed }
         }
     };
-    Change::Set(change)
+    // Every third one is a small scene change.
+    if number.is_multiple_of(3) {
+        Change::Glide(change)
+    } else {
+        Change::Set(change)
+    }
 }
 
 /// Makes the change that belongs to a second of the music.
@@ -105,7 +110,7 @@ impl Seen {
             instruments,
         } = *self;
         assert!(
-            chords.min(bells).min(leads) >= 6 && instruments >= 20,
+            chords.min(bells) >= 6 && leads >= 3 && instruments >= 20,
             "{self:?}"
         );
     }

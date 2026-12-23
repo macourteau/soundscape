@@ -2,9 +2,10 @@
 
 use std::mem::discriminant;
 
+use serde::{Deserialize, Serialize};
 use soundscape_engine::{
     element::Element,
-    scenes::{ControlChange, Controls},
+    scenes::{Change, ControlChange, Controls, Course, Setting},
 };
 
 /// The changes that set every control to its value.
@@ -57,9 +58,15 @@ pub(crate) fn between(from: &Controls, to: &Controls) -> Vec<ControlChange> {
     pairs.filter_map(|(a, b)| (a != b).then_some(b)).collect()
 }
 
-/// Whether both changes set the same control.
-pub(crate) fn same_control(a: &ControlChange, b: &ControlChange) -> bool {
-    discriminant(a) == discriminant(b) && element(a) == element(b)
+/// Whether both changes set the same thing, at once or gradually.
+pub(crate) fn same_target(a: &Change, b: &Change) -> bool {
+    match (a, b) {
+        (Change::Course(_), Change::Course(_)) => true,
+        (Change::Set(a) | Change::Glide(a), Change::Set(b) | Change::Glide(b)) => {
+            discriminant(a) == discriminant(b) && element(a) == element(b)
+        }
+        _ => false,
+    }
 }
 
 const fn element(change: &ControlChange) -> Option<Element> {
@@ -69,4 +76,58 @@ const fn element(change: &ControlChange) -> Option<Element> {
         }
         _ => None,
     }
+}
+
+/// Everything that the listener has set, with the name of the scene it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Settings {
+    pub(crate) set: Setting,
+    pub(crate) scene: Option<String>,
+}
+
+/// Something the listener did, with all that is needed to do it again at another moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Action {
+    Control(ControlChange),
+    Course(Course),
+    /// Changes to a scene, or back from it.
+    Scene(Settings),
+}
+
+impl Settings {
+    /// These settings after some more actions.
+    pub(crate) fn after(self, actions: Vec<Action>) -> Self {
+        actions.into_iter().fold(self, |settings, action| {
+            let Self { mut set, scene } = settings;
+            match action {
+                Action::Control(change) => {
+                    let applied = set.controls.apply(change);
+                    applied.expect("only valid changes are remembered");
+                }
+                Action::Course(course) => set.course = course,
+                Action::Scene(settings) => return settings,
+            }
+            Self { set, scene }
+        })
+    }
+
+    /// These settings for another moment. The music moves on from one place only, while staying
+    /// near a chord is possible everywhere.
+    pub(crate) fn elsewhere(mut self) -> Self {
+        if let Course::MoveOn(_) = self.set.course {
+            self.set.course = Course::Free;
+        }
+        self
+    }
+}
+
+/// The changes that lead from one setting to another. `wrap` says how each control gets there.
+pub(crate) fn changes(
+    from: &Setting,
+    to: &Setting,
+    wrap: fn(ControlChange) -> Change,
+) -> Vec<Change> {
+    let controls = between(&from.controls, &to.controls).into_iter().map(wrap);
+    let course = (from.course != to.course).then_some(Change::Course(to.course));
+    controls.chain(course).collect()
 }

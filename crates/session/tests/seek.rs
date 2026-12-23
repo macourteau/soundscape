@@ -3,7 +3,8 @@
 mod common;
 
 use common::{
-    FADED, Host, SECOND, brightness, engine_at, level, play_block, seconds, sparse, tempo,
+    FADED, Host, SECOND, UNCHANGED, brightness, engine_at, level, play_block, seconds, sparse,
+    tempo,
 };
 use soundscape_engine::{
     audio::{Gain, StereoBlock},
@@ -51,7 +52,7 @@ fn seek_without_changes_starts_at_once_and_repeats_what_was_heard() {
     host.play_blocks(1);
     assert_eq!(host.session.time().0, seconds(7).0 + 128, "there at once");
     host.play(1);
-    host.assert_sounds_like(sparse(), &[], 20);
+    host.assert_sounds_like(sparse(), UNCHANGED, 20);
     assert_eq!(cuts(&host), []);
     // Everything up to the point the seek started from was known to the page.
     let events = |update: &Update| match update {

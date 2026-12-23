@@ -10,8 +10,7 @@ pub use controls::{
 };
 pub use course::{Course, Moment, Temperature};
 pub(crate) use course::{HARMONY_LEAVES, INSTRUMENTS_LEAVE, Pull};
-pub use steering::Change;
-pub(crate) use steering::Steering;
+pub use steering::{Change, Setting, Steering};
 
 use crate::{
     element::{Element, PerElement},
@@ -30,6 +29,20 @@ pub enum Scene {
 impl Scene {
     /// Every scene.
     pub const ALL: [Self; 1] = [Self::Everyday];
+
+    /// What the listener knows it by.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Everyday => "Everyday",
+        }
+    }
+
+    /// The scene of this name, if there is one.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|scene| scene.name() == name)
+    }
 
     /// The value of every control in this scene.
     #[must_use]

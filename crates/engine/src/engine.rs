@@ -8,7 +8,7 @@ use crate::{
     event::TimedEvent,
     mixer::{BusId, Mixer, wander},
     playing::Playing,
-    scenes::{Change, ControlError, Controls, Course, Moment, Steering, Temperature},
+    scenes::{Change, ControlError, Controls, Moment, Steering},
     time::SampleTime,
     transport::Transport,
 };
@@ -59,7 +59,11 @@ impl Engine {
     #[must_use]
     pub fn from_silence(&self) -> Self {
         Self {
-            mixer: Mixer::new(self.chance, &self.steering.current(), self.time()),
+            mixer: Mixer::new(
+                self.chance,
+                &self.steering.current(self.time()),
+                self.time(),
+            ),
             playing: Playing::default(),
             opening: Some(self.playing().clone().without_short_notes()),
             ..self.clone()
@@ -87,22 +91,10 @@ impl Engine {
         self.transport
     }
 
-    /// The controls as the listener has set them.
+    /// What the listener has set, and how far the music has followed.
     #[must_use]
-    pub const fn controls(&self) -> &Controls {
-        self.steering.set()
-    }
-
-    /// Where the listener has sent harmony and instruments.
-    #[must_use]
-    pub const fn course(&self) -> Course {
-        self.steering.course()
-    }
-
-    /// The temperature as it is.
-    #[must_use]
-    pub fn temperature(&self) -> Temperature {
-        self.steering.temperature(self.time())
+    pub const fn steering(&self) -> &Steering {
+        &self.steering
     }
 
     /// What the music sounds like at the start of the next block. None before the first one.
@@ -123,7 +115,7 @@ impl Engine {
     #[must_use]
     pub fn level(&self, element: Element) -> f32 {
         wander(
-            self.steering.current().levels[element],
+            self.steering.current(self.time()).levels[element],
             element,
             self.chance,
             self.time(),
@@ -145,7 +137,7 @@ impl Engine {
     /// restored or cloned.
     pub fn render(&mut self) -> &StereoBlock {
         self.steering.advance(self.time());
-        let controls = self.steering.current();
+        let controls = self.steering.current(self.time());
         let now = self.transport.steer(controls.tempo);
         self.compose(now, &controls);
         self.mixer.render(now, &self.events, &controls);
@@ -166,7 +158,7 @@ impl Engine {
         if self.ringing_out {
             self.events.extend(self.playing.releases().map(at_once));
         } else {
-            let controls = controls.musical(self.steering.course());
+            let controls = controls.musical(self.steering.set().course);
             self.composer.compose(now, controls, &mut self.events);
         }
         // The composer also releases notes that this engine left out.
