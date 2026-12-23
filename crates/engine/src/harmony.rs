@@ -13,6 +13,12 @@ use crate::time::SampleTime;
 pub struct Pitch(pub u8);
 
 impl Pitch {
+    /// The pitch this many semitones higher.
+    #[must_use]
+    pub const fn up(self, semitones: u8) -> Self {
+        Self(self.0 + semitones)
+    }
+
     /// The pitch without its octave.
     #[must_use]
     pub const fn class(self) -> PitchClass {
@@ -27,6 +33,8 @@ impl Pitch {
 pub struct PitchClass(u8);
 
 impl PitchClass {
+    /// C, where counting starts.
+    pub const C: Self = Self(0);
     /// D, the key of the default scene.
     pub const D: Self = Self(2);
 
@@ -85,6 +93,29 @@ pub enum Mode {
     Phrygian,
 }
 
+impl Mode {
+    /// Every mode, from the brightest to the darkest.
+    pub const ALL: [Self; 6] = [
+        Self::Lydian,
+        Self::Major,
+        Self::Mixolydian,
+        Self::Dorian,
+        Self::Minor,
+        Self::Phrygian,
+    ];
+
+    /// The seven notes of this mode on a key note.
+    #[must_use]
+    pub fn scale(self, key: PitchClass) -> PitchClassSet {
+        // The notes of a mode are neighbours in the circle of fifths. The brightest mode starts
+        // on the key note, and each darker one reaches one fifth further below it.
+        let lowest = 12 - self as u8;
+        (lowest..lowest + 7)
+            .map(|fifths| key.up(fifths * 7 % 12))
+            .collect()
+    }
+}
+
 /// A chord: its root and every pitch class in it, root included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
@@ -118,6 +149,30 @@ impl PitchClassSet {
     #[must_use]
     pub const fn contains(self, class: PitchClass) -> bool {
         self.0 & (1 << class.0) != 0
+    }
+
+    /// The pitch classes that are in both sets.
+    #[must_use]
+    pub const fn common(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// The pitch classes of this set that are not in `other`.
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// The number of pitch classes in the set.
+    #[must_use]
+    pub const fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    /// Whether the set holds nothing.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
     }
 
     /// The pitch classes in the set, from C up.
@@ -225,6 +280,27 @@ mod tests {
         assert_eq!(PitchClass(1).at_or_above(Pitch(35)), Pitch(37));
         assert_eq!(b.at_or_above(Pitch(35)), Pitch(35));
         assert!(PitchClass::try_from(12).is_err());
+    }
+
+    #[test]
+    fn modes_have_their_notes_and_neighbours_differ_by_one() {
+        let c = PitchClass(0);
+        let steps = |mode: Mode| {
+            Vec::from(mode.scale(c))
+                .iter()
+                .map(|n| n.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(steps(Mode::Lydian), [0, 2, 4, 6, 7, 9, 11]);
+        assert_eq!(steps(Mode::Major), [0, 2, 4, 5, 7, 9, 11]);
+        assert_eq!(steps(Mode::Mixolydian), [0, 2, 4, 5, 7, 9, 10]);
+        assert_eq!(steps(Mode::Dorian), [0, 2, 3, 5, 7, 9, 10]);
+        assert_eq!(steps(Mode::Minor), [0, 2, 3, 5, 7, 8, 10]);
+        assert_eq!(steps(Mode::Phrygian), [0, 1, 3, 5, 7, 8, 10]);
+        for pair in Mode::ALL.windows(2) {
+            let (brighter, darker) = (pair[0].scale(c), pair[1].scale(c));
+            assert_eq!(brighter.without(darker).len(), 1);
+        }
     }
 
     #[test]

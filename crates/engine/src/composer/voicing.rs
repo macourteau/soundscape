@@ -1,0 +1,296 @@
+//! Which chord may follow which: one pad voice moves, and nothing in the chord clashes.
+
+use serde::{Deserialize, Serialize};
+
+use super::held::LOW_RANGE_ENDS;
+use crate::harmony::{Chord, Pitch, PitchClass, PitchClassSet};
+
+/// Number of notes the pads hold.
+pub(super) const VOICES: usize = 4;
+
+/// The range of the pads: D3, 147 Hz, to E5, 659 Hz.
+const LOWEST: Pitch = Pitch(50);
+const HIGHEST: Pitch = Pitch(76);
+
+/// Below this pitch, close notes sound muddy.
+const CLOSE_FROM: Pitch = Pitch(55);
+
+/// The farthest a voice moves, in semitones.
+const LEAP: u8 = 5;
+
+/// Chords a root stays for at least.
+const ROOT_STAYS: u64 = 3;
+
+/// Whether a chord can stand on this root: its fifth must be in the scale too.
+const fn carries(root: PitchClass, scale: PitchClassSet) -> bool {
+    scale.contains(root) && scale.contains(root.up(7))
+}
+
+/// A chord as the pads and the bass play it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Voicing {
+    /// The notes of the pads, from the lowest.
+    pub(super) voices: [Pitch; VOICES],
+    pub(super) root: PitchClass,
+    /// How many chords the root has stayed for.
+    root_age: u64,
+    /// The voice that moved last, and the note it left.
+    moved: Option<(usize, PitchClass)>,
+}
+
+/// What the next chord must and should be.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Aim {
+    /// The key note.
+    pub(super) key: PitchClass,
+    /// The notes the chord may use.
+    pub(super) scale: PitchClassSet,
+    /// Notes the chord should give up, because they are about to leave the scale.
+    pub(super) leaving: PitchClassSet,
+}
+
+impl Voicing {
+    /// The key note's own chord. `third` is the third of the scale.
+    pub(super) fn home(key: PitchClass, third: PitchClass) -> Self {
+        let fifth = key.up(7);
+        let frame = |floor| {
+            let [a, b] = [key, fifth].map(|class| class.at_or_above(floor));
+            a.min(b)
+        };
+        let first = frame(LOWEST);
+        let second = frame(first.up(1));
+        let middle = third.at_or_above(second);
+        Self {
+            voices: [first, second, middle, frame(middle)],
+            root: key,
+            root_age: 0,
+            moved: None,
+        }
+    }
+
+    pub(super) fn chord(&self) -> Chord {
+        let voices = self.voices.iter().map(|pitch| pitch.class());
+        Chord {
+            root: self.root,
+            tones: voices.chain([self.root]).collect(),
+        }
+    }
+
+    /// The notes of the chord that every element may play in every octave: those without another
+    /// note of the chord a semitone away. The root is always safe below the pads as well.
+    pub(super) fn open_tones(&self) -> PitchClassSet {
+        let tones = self.chord().tones;
+        let neighbours = |class: PitchClass| [class.up(1), class.up(11)];
+        let alone = |&class: &PitchClass| neighbours(class).iter().all(|&n| !tones.contains(n));
+        tones.iter().filter(alone).collect()
+    }
+
+    /// A chord that differs by one pad voice, and sometimes also by its root. `draw` picks one of
+    /// the possible chords, where smoother ones are likelier. None when there is no such chord.
+    pub(super) fn next(&self, aim: Aim, draw: u64) -> Option<Self> {
+        let total: u64 = self.successors(aim).map(|(_, weight)| weight).sum();
+        let mut target = ((u128::from(draw) * u128::from(total)) >> 64) as u64;
+        self.successors(aim).find_map(|(next, weight)| {
+            if target < weight {
+                return Some(next);
+            }
+            target -= weight;
+            None
+        })
+    }
+
+    /// Every possible next chord with its weight.
+    fn successors(&self, aim: Aim) -> impl Iterator<Item = (Self, u64)> {
+        let roots = aim.scale.iter().filter(move |&root| {
+            let may_change = self.root_age >= ROOT_STAYS || !carries(self.root, aim.scale);
+            carries(root, aim.scale) && (root == self.root || may_change)
+        });
+        roots
+            .flat_map(move |root| (0..VOICES).map(move |voice| (root, voice)))
+            .flat_map(move |(root, voice)| {
+                let from = self.voices[voice].0;
+                (from - LEAP..=from + LEAP).map(move |to| self.moved(root, voice, Pitch(to)))
+            })
+            .filter(move |next| next.voices != self.voices && next.is_clean(aim.scale))
+            .map(move |next| (next, 4096 >> self.cost(&next, aim).min(12)))
+    }
+
+    fn moved(&self, root: PitchClass, voice: usize, to: Pitch) -> Self {
+        let mut voices = self.voices;
+        voices[voice] = to;
+        Self {
+            voices,
+            root,
+            root_age: if root == self.root {
+                self.root_age + 1
+            } else {
+                0
+            },
+            moved: Some((voice, self.voices[voice].class())),
+        }
+    }
+
+    /// Whether the chord stays in the scale and the register, without mud and without clashes.
+    fn is_clean(&self, scale: PitchClassSet) -> bool {
+        let [lowest, .., highest] = self.voices;
+        if lowest < LOWEST || highest > HIGHEST {
+            return false;
+        }
+        let spaced = self.voices.windows(2).all(|pair| {
+            let closest = if pair[0] < CLOSE_FROM { 5 } else { 3 };
+            (pair[0].0 + closest..=pair[0].0 + 12).contains(&pair[1].0)
+        });
+        // A semitone against a lower note clashes in any octave, and a tritone between two held
+        // notes asks for a resolution that never comes.
+        let agreeable = self.voices.iter().enumerate().all(|(index, &upper)| {
+            let class = upper.class();
+            let voices_agree = self.voices[..index]
+                .iter()
+                .all(|lower| !matches!(class.above(lower.class()), 1 | 6));
+            let agrees_with_root = match class.above(self.root) {
+                1 => false,
+                // The root of the drone must stay below.
+                11 => upper > self.root.at_or_above(LOW_RANGE_ENDS),
+                _ => true,
+            };
+            voices_agree && agrees_with_root
+        });
+        let tones = self.chord().tones;
+        spaced && agreeable && tones.len() >= 3 && tones.without(scale).is_empty()
+    }
+
+    /// How rough the way to `next` is. One more makes it half as likely.
+    fn cost(&self, next: &Self, aim: Aim) -> u32 {
+        let tones = next.chord().tones;
+        let mut cost = 0;
+        let mut add = |applies: bool, amount: u32| cost += if applies { amount } else { 0 };
+
+        if let Some((voice, left)) = next.moved {
+            let distance = self.voices[voice].0.abs_diff(next.voices[voice].0);
+            add(distance > 2, 2);
+            add(distance > 4, 2);
+            let undone = |(_, previous)| next.voices[voice].class() == previous && previous != left;
+            add(self.moved.is_some_and(|(last, _)| last == voice), 4);
+            add(self.moved.is_some_and(undone), 4);
+        }
+        // Keeps the chord in the middle of the register.
+        add(next.voices[0] > Pitch(59), 2);
+        add(next.voices[VOICES - 1] < Pitch(66), 2);
+        add(tones.len() < 4, 1);
+
+        let root = next.root;
+        add(!tones.contains(root.up(7)), 2);
+        add(!tones.contains(aim.key), 2);
+        add(tones.contains(root.up(6)), 3);
+        let third = [root.up(3), root.up(4)];
+        add(!third.into_iter().any(|third| tones.contains(third)), 1);
+        add(
+            root != aim.key,
+            match root.above(aim.key) {
+                5 | 7 => 2,
+                3 | 4 | 8 | 9 => 3,
+                _ => 4,
+            },
+        );
+        // A root grows tired, so that harmony never settles for good.
+        if root == self.root {
+            add(true, (next.root_age / 3).min(4) as u32);
+        } else {
+            add(true, 1);
+        }
+        cost + 6 * aim.leaving.common(tones).len() as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{chance::Chance, element::Element, harmony::Mode};
+
+    fn everywhere() -> impl Iterator<Item = (PitchClass, PitchClassSet)> {
+        (0..12).flat_map(|semitones| {
+            let key = PitchClass::C.up(semitones);
+            Mode::ALL.map(|mode| (key, mode.scale(key)))
+        })
+    }
+
+    fn home(key: PitchClass, scale: PitchClassSet) -> Voicing {
+        let thirds = [key.up(3), key.up(4)];
+        let third = thirds.into_iter().find(|&third| scale.contains(third));
+        Voicing::home(key, third.expect("every mode has a third"))
+    }
+
+    #[test]
+    fn every_key_and_mode_starts_on_a_clean_chord() {
+        for (key, scale) in everywhere() {
+            let voicing = home(key, scale);
+            assert!(voicing.is_clean(scale), "{voicing:?}");
+            assert_eq!(voicing.chord().tones.len(), 3);
+        }
+    }
+
+    #[test]
+    fn chords_go_on_forever_with_one_voice_moving_at_a_time() {
+        for (key, scale) in everywhere() {
+            let aim = Aim {
+                key,
+                scale,
+                leaving: PitchClassSet::default(),
+            };
+            let mut voicing = home(key, scale);
+            for step in 0..300 {
+                let draw = Chance::new(1).draw(Element::Pads, step, "test");
+                let next = voicing.next(aim, draw).expect("there is always a chord");
+                let pairs = voicing.voices.iter().zip(&next.voices);
+                assert_eq!(pairs.filter(|(a, b)| a != b).count(), 1);
+                assert!(next.is_clean(scale), "{next:?}");
+                voicing = next;
+            }
+        }
+    }
+
+    #[test]
+    fn clashing_or_muddy_chords_are_refused() {
+        let scale = Mode::Dorian.scale(PitchClass::D);
+        let clean = |voices: [u8; VOICES], root| {
+            let voicing = Voicing {
+                voices: voices.map(Pitch),
+                root,
+                root_age: 0,
+                moved: None,
+            };
+            voicing.is_clean(scale)
+        };
+        let d = PitchClass::D;
+        assert!(clean([50, 57, 60, 65], d));
+        assert!(!clean([50, 53, 57, 60], d), "muddy");
+        assert!(!clean([48, 57, 60, 65], d), "too low");
+        assert!(!clean([57, 62, 69, 77], d), "too high");
+        assert!(!clean([52, 57, 62, 65], d), "a minor ninth");
+        assert!(!clean([53, 59, 62, 69], d), "a tritone");
+        assert!(
+            !clean([50, 57, 60, 65], d.up(2)),
+            "a minor ninth above the root"
+        );
+        assert!(!clean([50, 57, 61, 65], d), "a note outside the scale");
+        assert!(!clean([50, 57, 62, 69], d), "an empty fifth");
+    }
+
+    #[test]
+    fn notes_that_leave_the_scale_are_given_up() {
+        let key = PitchClass::D;
+        let scale = Mode::Dorian.scale(key);
+        let third: PitchClassSet = [key.up(3)].into_iter().collect();
+        let aim = Aim {
+            key,
+            scale,
+            leaving: third,
+        };
+        let given_up = (0..200).filter(|&slot| {
+            let draw = Chance::new(2).draw(Element::Pads, slot, "test");
+            let next = home(key, scale).next(aim, draw).expect("a chord");
+            next.chord().tones.common(third).is_empty()
+        });
+        assert!(given_up.count() > 180);
+    }
+}

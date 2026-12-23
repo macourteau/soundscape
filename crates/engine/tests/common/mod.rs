@@ -1,0 +1,156 @@
+//! Plays the composer alone and writes down what it plays.
+
+#![allow(dead_code, reason = "each test file uses a part of it")]
+
+use std::collections::HashMap;
+
+use soundscape_engine::{
+    audio::{BLOCK, SAMPLE_RATE},
+    chance::Chance,
+    composer::Composer,
+    element::Element,
+    event::{Event, NoteId, TimedEvent},
+    harmony::{HarmonicPlan, Pitch},
+    instruments::InstrumentId,
+    scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
+    time::SampleTime,
+};
+
+pub(crate) const SECOND: u64 = SAMPLE_RATE as u64;
+
+/// The Everyday scene, with something to play for every element. The composer only cares that
+/// there is an instrument, and how long it rings.
+pub(crate) fn everyday() -> Controls {
+    let mut controls = Scene::Everyday.controls();
+    for element in Element::ALL {
+        controls.instruments[element] = InstrumentId::ALL.into_iter().take(1).collect();
+    }
+    controls
+}
+
+pub(crate) fn amount(thousandths: u16) -> Amount {
+    Amount::try_from(thousandths).expect("a valid amount")
+}
+
+pub(crate) fn level(element: Element, level: u16) -> ControlChange {
+    let range = LevelRange::new(amount(level), amount(level)).expect("a valid range");
+    ControlChange::Level { element, range }
+}
+
+/// A composer with its controls.
+#[derive(Clone)]
+pub(crate) struct Desk {
+    pub composer: Composer,
+    pub controls: Controls,
+    pub time: SampleTime,
+    pub events: Vec<TimedEvent>,
+}
+
+impl Desk {
+    pub(crate) fn new(seed: u32, controls: Controls) -> Self {
+        Self {
+            composer: Composer::new(Chance::new(seed)),
+            controls,
+            time: SampleTime(0),
+            events: Vec::new(),
+        }
+    }
+
+    /// Composes this many more seconds.
+    pub(crate) fn play(&mut self, seconds: u64) -> &mut Self {
+        for _ in 0..seconds * SECOND / BLOCK as u64 {
+            let controls = self.controls.musical();
+            self.composer.compose(self.time, controls, &mut self.events);
+            self.time = self.time + BLOCK as u64;
+        }
+        self
+    }
+
+    pub(crate) fn apply(&mut self, change: ControlChange) -> &mut Self {
+        self.controls.apply(change).expect("a valid change");
+        self
+    }
+
+    pub(crate) fn transcript(&self) -> Transcript {
+        Transcript::new(&self.events, self.time)
+    }
+}
+
+/// A note with both its ends, in samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Played {
+    pub element: Element,
+    pub pitch: Pitch,
+    pub start: u64,
+    pub end: u64,
+}
+
+/// Everything that was played, in order of time.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Transcript {
+    pub notes: Vec<Played>,
+    /// Every change of the harmonic plan, with its time.
+    pub plans: Vec<(u64, HarmonicPlan)>,
+}
+
+impl Transcript {
+    /// Reads events and checks that they come in order and that every release has its note.
+    pub(crate) fn new(events: &[TimedEvent], end: SampleTime) -> Self {
+        assert!(events.is_sorted_by_key(|timed| timed.time));
+        let mut notes: Vec<Played> = Vec::new();
+        let mut plans = Vec::new();
+        let mut held: HashMap<NoteId, usize> = HashMap::new();
+        for timed in events {
+            let time = timed.time.0;
+            match timed.event {
+                Event::NoteOn(note) => {
+                    let before = held.insert(note.id, notes.len());
+                    assert_eq!(before, None, "a note's name is used once");
+                    notes.push(Played {
+                        element: note.element,
+                        pitch: note.pitch,
+                        start: time,
+                        end: end.0,
+                    });
+                }
+                Event::NoteOff { element, id } => {
+                    let note = held.remove(&id).expect("a sounding note");
+                    assert_eq!(notes[note].element, element);
+                    notes[note].end = time;
+                }
+                Event::Harmony(plan) => plans.push((time, plan)),
+                Event::Tempo(_) | Event::Instrument { .. } => {}
+            }
+        }
+        Self { notes, plans }
+    }
+
+    pub(crate) fn of(&self, element: Element) -> impl Iterator<Item = &Played> + Clone {
+        self.notes
+            .iter()
+            .filter(move |note| note.element == element)
+    }
+
+    /// The plan in force at a time.
+    pub(crate) fn plan_at(&self, time: u64) -> &HarmonicPlan {
+        let after = self.plans.partition_point(|(start, _)| *start <= time);
+        &self.plans[after - 1].1
+    }
+
+    /// The times at which another chord starts, with that chord's plan.
+    pub(crate) fn chords(&self) -> Vec<(u64, HarmonicPlan)> {
+        let mut chords: Vec<(u64, HarmonicPlan)> = Vec::new();
+        for &(time, plan) in &self.plans {
+            if chords
+                .last()
+                .is_none_or(|(_, last)| last.chord_ends.0 <= time)
+            {
+                chords.push((time, plan));
+            } else if let Some((_, last)) = chords.last_mut() {
+                // The listener changed something: the same chord with another future.
+                *last = plan;
+            }
+        }
+        chords
+    }
+}

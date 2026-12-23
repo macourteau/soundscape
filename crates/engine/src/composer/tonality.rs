@@ -1,0 +1,233 @@
+//! How the key and mode move: always to a scale that differs by at most one note.
+
+use serde::{Deserialize, Serialize};
+
+use super::Wishes;
+use crate::harmony::{Mode, PitchClass, PitchClassSet};
+
+/// How many fifths the key may wander from the listener's key.
+const KEY_REACH: i8 = 2;
+
+/// How many modes brighter or darker than the listener's the mode may wander.
+const MODE_REACH: i8 = 1;
+
+/// A key note and the scale on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Tonality {
+    pub(super) key: PitchClass,
+    pub(super) mode: Mode,
+}
+
+/// The direction of a move: one fifth up or one mode brighter, or the reverse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Up,
+    Down,
+}
+
+use Direction::{Down, Up};
+
+impl Direction {
+    const fn sign(self) -> i8 {
+        match self {
+            Up => 1,
+            Down => -1,
+        }
+    }
+
+    const fn reverse(self) -> Self {
+        match self {
+            Up => Down,
+            Down => Up,
+        }
+    }
+}
+
+/// What a wandering move changes, as drawn by chance.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Whim {
+    /// Whether the key moves rather than the mode.
+    pub(super) key: bool,
+    /// Whether it heads a fifth up, or for a brighter mode.
+    pub(super) up: bool,
+    /// Whether a moving key takes the mode along where that leaves every note of the scale as it
+    /// is.
+    pub(super) keep_notes: bool,
+}
+
+impl Tonality {
+    pub(super) fn scale(self) -> PitchClassSet {
+        self.mode.scale(self.key)
+    }
+
+    /// The next tonality on the way to `home`. It gets there in at most six moves.
+    pub(super) fn towards(self, home: Self) -> Self {
+        let sharps = circle(home.sharps() - self.sharps());
+        if sharps.abs() <= 1 {
+            return home;
+        }
+        let direction = if sharps > 0 { Up } else { Down };
+        let mode_helps = (home.mode_height() - self.mode_height()) * direction.sign() > 0;
+        if mode_helps && let Some(mode) = self.mode_moved(direction) {
+            return Self { mode, ..self };
+        }
+        self.key_moved(direction)
+    }
+
+    /// Whether this tonality is where the listener lets the music be.
+    pub(super) fn is_allowed(self, wishes: Wishes) -> bool {
+        let home = wishes.home;
+        let key_reach = if wishes.key_may_change { KEY_REACH } else { 0 };
+        let mode_reach = if wishes.mode_may_change {
+            MODE_REACH
+        } else {
+            0
+        };
+        circle(self.fifths() - home.fifths()).abs() <= key_reach
+            && (self.mode_height() - home.mode_height()).abs() <= mode_reach
+    }
+
+    /// Where a whim leads. None when the listener does not allow such a move.
+    pub(super) fn wander(self, whim: Whim, wishes: Wishes) -> Option<Self> {
+        let first = if whim.up { Up } else { Down };
+        let both_ways = [first, first.reverse()];
+        let moves = both_ways.map(|direction| {
+            if !whim.key {
+                let mode = self.mode_moved(direction)?;
+                return Some(Self { mode, ..self });
+            }
+            let moved = self.key_moved(direction);
+            let same_notes = self
+                .mode_moved(direction.reverse())
+                .map(|mode| Self { mode, ..moved })
+                .filter(|to| whim.keep_notes && to.is_allowed(wishes));
+            Some(same_notes.unwrap_or(moved))
+        });
+        moves.into_iter().flatten().find(|to| to.is_allowed(wishes))
+    }
+
+    fn key_moved(self, direction: Direction) -> Self {
+        let fifth = match direction {
+            Up => 7,
+            Down => 5,
+        };
+        Self {
+            key: self.key.up(fifth),
+            ..self
+        }
+    }
+
+    fn mode_moved(self, direction: Direction) -> Option<Mode> {
+        let index = match direction {
+            Up => (self.mode as usize).checked_sub(1)?,
+            Down => self.mode as usize + 1,
+        };
+        Mode::ALL.get(index).copied()
+    }
+
+    /// Position of the key note in the circle of fifths.
+    fn fifths(self) -> i8 {
+        (self.key.above(PitchClass::C) * 7 % 12).cast_signed()
+    }
+
+    /// Higher for brighter modes.
+    const fn mode_height(self) -> i8 {
+        -(self.mode as i8)
+    }
+
+    /// Position of the scale in the circle of fifths. Neighbours differ by one note.
+    fn sharps(self) -> i8 {
+        self.fifths() + self.mode_height()
+    }
+}
+
+/// The shortest way around the circle of fifths for a distance, from -6 to 5.
+const fn circle(distance: i8) -> i8 {
+    (distance + 6).rem_euclid(12) - 6
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::time::Tempo;
+
+    fn all() -> impl Iterator<Item = Tonality> {
+        (0..12).flat_map(|semitones| {
+            let key = PitchClass::C.up(semitones);
+            Mode::ALL.map(|mode| Tonality { key, mode })
+        })
+    }
+
+    fn notes_changed(from: Tonality, to: Tonality) -> usize {
+        from.scale().without(to.scale()).len()
+    }
+
+    #[test]
+    fn every_way_home_changes_one_note_at_a_time() {
+        for (from, home) in all().flat_map(|from| all().map(move |home| (from, home))) {
+            let mut at = from;
+            let mut moves = 0;
+            while at != home {
+                let next = at.towards(home);
+                assert!(notes_changed(at, next) <= 1, "{at:?} to {next:?}");
+                at = next;
+                moves += 1;
+            }
+            assert!(moves <= 6, "{moves} moves from {from:?} to {home:?}");
+        }
+    }
+
+    #[test]
+    fn relative_keys_are_one_move_apart() {
+        let [major, minor] = [
+            (PitchClass::D.up(10), Mode::Major),
+            (PitchClass::D.up(7), Mode::Minor),
+        ]
+        .map(|(key, mode)| Tonality { key, mode });
+        assert_eq!(notes_changed(major, minor), 0);
+        assert_eq!(major.towards(minor), minor);
+    }
+
+    #[test]
+    fn wandering_respects_both_permissions_and_stays_near_home() {
+        let whims = (0..8).map(|bits| Whim {
+            key: bits & 1 != 0,
+            up: bits & 2 != 0,
+            keep_notes: bits & 4 != 0,
+        });
+        let whims: Vec<_> = whims.collect();
+        for (home, permissions) in all().flat_map(|home| (0..4).map(move |bits| (home, bits))) {
+            let wishes = Wishes {
+                home,
+                key_may_change: permissions & 1 != 0,
+                mode_may_change: permissions & 2 != 0,
+                tempo: Tempo::MIN,
+            };
+            let mut reached = vec![home];
+            let mut next = 0;
+            while let Some(&from) = reached.get(next) {
+                next += 1;
+                for to in whims.iter().filter_map(|whim| from.wander(*whim, wishes)) {
+                    assert!(notes_changed(from, to) <= 1);
+                    assert_ne!(from, to);
+                    assert!(wishes.key_may_change || to.key == home.key);
+                    assert!(wishes.mode_may_change || to.mode == home.mode);
+                    if !reached.contains(&to) {
+                        reached.push(to);
+                    }
+                }
+            }
+            let modes = match home.mode {
+                Mode::Lydian | Mode::Phrygian => 2,
+                _ => 3,
+            };
+            let expected = match permissions {
+                0 => 1,
+                1 => 5,
+                2 => modes,
+                _ => 5 * modes,
+            };
+            assert_eq!(reached.len(), expected, "{wishes:?}");
+        }
+    }
+}

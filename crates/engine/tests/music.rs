@@ -1,0 +1,386 @@
+//! Checks hours of music for what a listener would notice over a working day.
+//!
+//! Run with `--nocapture` to see the figures.
+
+mod common;
+
+use std::collections::HashMap;
+
+use common::{Desk, Played, SECOND, Transcript, amount, everyday};
+use soundscape_engine::{
+    element::Element,
+    event::Event,
+    harmony::{HarmonicPlan, Mode, Pitch, PitchClass},
+    instruments::InstrumentId,
+    scenes::{BassStyle, ControlChange, Controls},
+    time::Tempo,
+};
+
+const HOURS: u64 = 3;
+const SEEDS: [u32; 4] = [1, 2, 3, 4];
+const PITCHED: [Element; 5] = [
+    Element::Drone,
+    Element::Pads,
+    Element::Bass,
+    Element::Bells,
+    Element::Leads,
+];
+
+fn play(seed: u32, controls: Controls, hours: u64) -> Transcript {
+    Desk::new(seed, controls).play(hours * 3600).transcript()
+}
+
+fn seconds(samples: u64) -> f64 {
+    samples as f64 / SECOND as f64
+}
+
+/// Groups of notes that follow each other within three seconds.
+fn figures<'a>(notes: impl Iterator<Item = &'a Played>) -> usize {
+    let mut last_end = None;
+    notes
+        .filter(|note| {
+            let joins = last_end.is_some_and(|end| note.start < end + 3 * SECOND);
+            last_end = Some(note.end);
+            !joins
+        })
+        .count()
+}
+
+/// The longest time in seconds without the start of one of these notes.
+fn longest_gap<'a>(notes: impl Iterator<Item = &'a Played>) -> f64 {
+    let starts: Vec<_> = notes.map(|note| note.start).collect();
+    let gaps = starts.windows(2).map(|pair| pair[1] - pair[0]);
+    seconds(gaps.max().expect("several notes"))
+}
+
+/// Share of the time in which an element holds a note.
+fn sounding<'a>(notes: impl Iterator<Item = &'a Played>, hours: u64) -> f64 {
+    let held = notes.map(|note| note.end - note.start).sum::<u64>();
+    seconds(held) / (hours * 3600) as f64
+}
+
+fn assert_within(name: &str, value: f64, range: std::ops::RangeInclusive<f64>) {
+    println!("{name}: {value:.2}");
+    assert!(
+        range.contains(&value),
+        "{name} is {value}, not in {range:?}"
+    );
+}
+
+#[test]
+fn everyday_has_the_intended_density() {
+    for seed in SEEDS {
+        println!("seed {seed}");
+        let music = play(seed, everyday(), HOURS);
+        let hours = HOURS as f64;
+        let per_hour = |element| music.of(element).count() as f64 / hours;
+        let events = |note: &&Played| matches!(note.element, Element::Bells | Element::Leads);
+        let events = || music.notes.iter().filter(events);
+
+        let chords = music.chords();
+        for pair in chords.windows(2) {
+            let length = seconds(pair[1].0 - pair[0].0);
+            assert!((20.0..=60.0).contains(&length), "a chord of {length} s");
+        }
+        assert_within("chords per hour", chords.len() as f64 / hours, 75.0..=110.0);
+        let changes = |what: fn(&(u64, HarmonicPlan)) -> PitchClass| {
+            chords
+                .windows(2)
+                .filter(|p| what(&p[0]) != what(&p[1]))
+                .count() as f64
+                / hours
+        };
+        let roots = changes(|chord| chord.1.chord.root);
+        assert_within("root changes per hour", roots, 10.0..=30.0);
+        let modes = chords.windows(2).filter(|p| p[0].1.mode != p[1].1.mode);
+        assert_within(
+            "mode changes per hour",
+            modes.count() as f64 / hours,
+            2.0..=8.0,
+        );
+
+        assert_within(
+            "bass notes per hour",
+            per_hour(Element::Bass),
+            400.0..=1100.0,
+        );
+        assert_within(
+            "bass sounding",
+            sounding(music.of(Element::Bass), HOURS),
+            0.6..=0.95,
+        );
+        assert_within(
+            "bell strikes per hour",
+            per_hour(Element::Bells),
+            120.0..=250.0,
+        );
+        assert_within(
+            "bell figures per hour",
+            figures(music.of(Element::Bells)) as f64 / hours,
+            60.0..=110.0,
+        );
+        assert_within(
+            "lead notes per hour",
+            per_hour(Element::Leads),
+            60.0..=160.0,
+        );
+        assert_within(
+            "lead phrases per hour",
+            figures(music.of(Element::Leads)) as f64 / hours,
+            15.0..=45.0,
+        );
+        assert_within(
+            "longest wait for a bell or lead",
+            longest_gap(events()),
+            0.0..=130.0,
+        );
+        assert_within(
+            "longest wait for a lead",
+            longest_gap(music.of(Element::Leads)),
+            0.0..=500.0,
+        );
+        assert_within(
+            "longest wait for a bass note",
+            longest_gap(music.of(Element::Bass)),
+            0.0..=9.0,
+        );
+        assert_within(
+            "bells or leads sounding",
+            sounding(events(), HOURS),
+            0.08..=0.3,
+        );
+    }
+}
+
+#[test]
+fn everyday_never_repeats_like_a_loop() {
+    /// Two bars at the default tempo.
+    const CELL: u64 = 8 * SECOND;
+    for seed in SEEDS {
+        let music = play(seed, everyday(), HOURS);
+        let mut cells = vec![Vec::new(); (HOURS * 3600 * SECOND / CELL) as usize];
+        for note in &music.notes {
+            let start = (note.start % CELL, note.pitch, note.element as u8);
+            cells[(note.start / CELL) as usize].push(start);
+        }
+        // For every period up to five minutes, the longest time that music equals what was
+        // played one period before.
+        let longest = (1..=300 * SECOND / CELL)
+            .map(|period| {
+                let same = cells
+                    .iter()
+                    .zip(&cells[period as usize..])
+                    .map(|(a, b)| a == b);
+                let mut run = 0;
+                let runs = same.map(|same| {
+                    run = if same { run + 1 } else { 0 };
+                    run
+                });
+                runs.max().unwrap_or(0) * CELL
+            })
+            .max()
+            .expect("several periods");
+        assert_within("longest exact repetition", seconds(longest), 0.0..=90.0);
+
+        // Every phrase of the leads is its own.
+        let leads: Vec<_> = music.of(Element::Leads).collect();
+        let mut melodies: HashMap<Vec<Pitch>, usize> = HashMap::new();
+        for window in leads.windows(6) {
+            let pitches = window.iter().map(|note| note.pitch).collect();
+            *melodies.entry(pitches).or_default() += 1;
+        }
+        let most = melodies.values().max().copied().unwrap_or(0);
+        assert_within(
+            "times a melody of six notes was heard",
+            most as f64,
+            1.0..=2.0,
+        );
+    }
+}
+
+/// Settings far apart, each of which leads to different music.
+fn settings() -> Vec<Controls> {
+    let mut plucked = everyday();
+    plucked.bass_style = BassStyle::Plucked;
+    plucked.pulse = amount(1000);
+    plucked.eventfulness = amount(1000);
+    plucked.tempo = Tempo::MAX;
+    plucked.mode = Mode::Lydian;
+    plucked.key_may_change = true;
+    let mut slow = everyday();
+    slow.pulse = amount(0);
+    slow.eventfulness = amount(1000);
+    slow.tempo = Tempo::MIN;
+    slow.mode = Mode::Phrygian;
+    slow.key = PitchClass::D.up(9);
+    slow.key_may_change = true;
+    let mut lively_bass = everyday();
+    lively_bass.pulse = amount(1000);
+    vec![everyday(), plucked, slow, lively_bass]
+}
+
+/// Whether two notes that sound together are a semitone apart, or that and some octaves. The upper
+/// one is then a semitone above, the harshest interval there is. A semitone below is a major
+/// seventh, which is soft enough.
+fn clash(a: Pitch, b: Pitch) -> bool {
+    let (lower, upper) = (a.min(b), a.max(b));
+    upper.class().above(lower.class()) == 1
+}
+
+#[test]
+fn nothing_clashes_with_the_harmony_or_with_other_notes() {
+    let release = InstrumentId::ALL[0].definition().profile.release;
+    let tail = (release * SECOND as f32) as u64;
+    for (controls, seed) in settings().into_iter().zip(SEEDS) {
+        let music = play(seed, controls, HOURS);
+        let mut notes: Vec<_> = PITCHED.iter().flat_map(|&e| music.of(e)).copied().collect();
+        notes.sort_by_key(|note| note.start);
+        let mut sounding: Vec<Played> = Vec::new();
+        for mut note in notes {
+            let plan = music.plan_at(note.start);
+            assert!(
+                plan.chord.tones.contains(note.pitch.class()),
+                "{note:?} {plan:?}"
+            );
+            if matches!(note.element, Element::Bells | Element::Leads) {
+                note.end += tail;
+                if note.end > plan.chord_ends.0 {
+                    assert!(
+                        plan.next.tones.contains(note.pitch.class()),
+                        "{note:?} {plan:?}"
+                    );
+                }
+            }
+            sounding.retain(|other| other.end > note.start);
+            for other in &sounding {
+                assert!(!clash(note.pitch, other.pitch), "{note:?} {other:?}");
+            }
+            sounding.push(note);
+        }
+    }
+}
+
+#[test]
+fn every_element_keeps_to_its_register() {
+    for (controls, seed) in settings().into_iter().zip(SEEDS) {
+        let music = play(seed, controls, HOURS);
+        for (element, range) in [
+            (Element::Drone, 48..=71),
+            (Element::Pads, 50..=76),
+            (Element::Bass, 31..=47),
+            (Element::Bells, 67..=86),
+            (Element::Leads, 60..=79),
+        ] {
+            let pitches = || music.of(element).map(|note| note.pitch.0);
+            assert!(pitches().all(|pitch| range.contains(&pitch)), "{element:?}");
+            let width = pitches().max().unwrap_or(0) - pitches().min().unwrap_or(0);
+            assert!(width > (range.end() - range.start()) / 2, "{element:?}");
+        }
+        let root_or_fifth = music.of(Element::Bass).filter(|note| {
+            let root = music.plan_at(note.start).chord.root;
+            matches!(note.pitch.class().above(root), 0 | 7)
+        });
+        let share = root_or_fifth.count() as f64 / music.of(Element::Bass).count() as f64;
+        assert_within("share of roots and fifths in the bass", share, 0.75..=1.0);
+    }
+}
+
+#[test]
+fn pads_move_one_voice_at_a_time() {
+    for (controls, seed) in settings().into_iter().zip(SEEDS) {
+        let music = play(seed, controls, HOURS);
+        let mut starts = HashMap::new();
+        for note in music.of(Element::Pads) {
+            *starts.entry(note.start).or_insert(0) += 1;
+        }
+        assert_eq!(starts.remove(&0), Some(4));
+        assert!(starts.values().all(|&count| count == 1));
+        assert_eq!(starts.len(), music.chords().len() - 1);
+    }
+}
+
+#[test]
+fn key_and_mode_move_by_one_note_and_only_where_allowed() {
+    for permissions in 0..4 {
+        let mut controls = everyday();
+        controls.key_may_change = permissions & 1 != 0;
+        controls.mode_may_change = permissions & 2 != 0;
+        let chords = play(5, controls, HOURS).chords();
+        let count = |changed: fn(&_, &_) -> bool| {
+            chords
+                .windows(2)
+                .filter(|p| changed(&p[0].1, &p[1].1))
+                .count()
+        };
+        let keys = count(|a: &HarmonicPlan, b| a.key != b.key);
+        let modes = count(|a: &HarmonicPlan, b| a.mode != b.mode);
+        assert_eq!(keys > 0, controls.key_may_change, "{keys} key moves");
+        assert_eq!(modes > 0, controls.mode_may_change, "{modes} mode moves");
+        for pair in chords.windows(2) {
+            let [from, to] = [&pair[0].1, &pair[1].1].map(|plan| plan.mode.scale(plan.key));
+            assert!(from.without(to).len() <= 1);
+        }
+    }
+}
+
+#[test]
+fn bells_and_leads_take_turns() {
+    for (controls, seed) in settings().into_iter().zip(SEEDS) {
+        let music = play(seed, controls, HOURS);
+        let turn = 16 * SECOND * 60_000 / u64::from(controls.tempo.milli_bpm());
+        let turns = |element| {
+            let turns = music.of(element).map(move |note| note.start / turn);
+            turns.collect::<std::collections::HashSet<_>>()
+        };
+        assert!(turns(Element::Bells).is_disjoint(&turns(Element::Leads)));
+        let late = |note: &&Played| (note.end - 1) / turn != note.start / turn;
+        let events = music.of(Element::Bells).chain(music.of(Element::Leads));
+        assert_eq!(events.filter(late).count(), 0, "a figure ends in its turn");
+    }
+}
+
+#[test]
+fn listener_changes_never_break_the_rules() {
+    let key = |semitones| ControlChange::Key(PitchClass::D.up(semitones));
+    let tempo = |bpm| ControlChange::Tempo(Tempo::from_bpm(bpm));
+    let changes = [
+        key(6),
+        tempo(118),
+        ControlChange::Mode(Mode::Phrygian),
+        ControlChange::KeyMayChange(true),
+        tempo(31),
+        key(1),
+        ControlChange::ModeMayChange(false),
+        ControlChange::Mode(Mode::Lydian),
+        tempo(75),
+        ControlChange::KeyMayChange(false),
+        key(8),
+    ];
+    for seed in SEEDS {
+        let mut desk = Desk::new(seed, everyday());
+        desk.play(30);
+        for (index, change) in changes.iter().cycle().take(80).enumerate() {
+            desk.apply(*change).play([3, 41, 1, 97, 17][index % 5]);
+        }
+        let music = desk.transcript();
+        for pair in music.chords().windows(2) {
+            let length = seconds(pair[1].0 - pair[0].0);
+            assert!((10.0..=60.0).contains(&length), "a chord of {length} s");
+            let [from, to] = [&pair[0].1, &pair[1].1].map(|plan| plan.mode.scale(plan.key));
+            assert!(from.without(to).len() <= 1);
+        }
+        for note in music
+            .notes
+            .iter()
+            .filter(|note| PITCHED.contains(&note.element))
+        {
+            let tones = music.plan_at(note.start).chord.tones;
+            assert!(tones.contains(note.pitch.class()));
+        }
+        let mut tempos = desk.events.iter().filter_map(|timed| match timed.event {
+            Event::Tempo(tempo) => Some(tempo),
+            _ => None,
+        });
+        assert_eq!(tempos.next_back(), Some(desk.controls.tempo));
+    }
+}
