@@ -10,6 +10,7 @@
 pub mod audio;
 pub mod chance;
 pub mod composer;
+mod dsp;
 pub mod effects;
 pub mod element;
 mod engine;
@@ -20,6 +21,8 @@ pub mod mixer;
 mod music;
 mod playing;
 pub mod scenes;
+#[cfg(test)]
+mod test_sound;
 pub mod time;
 
 pub use engine::{Engine, Snapshot, SnapshotError};

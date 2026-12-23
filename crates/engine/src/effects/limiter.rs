@@ -1,0 +1,144 @@
+//! A safety net against overload.
+
+use serde::{Deserialize, Serialize};
+
+use super::Effect;
+use crate::{
+    audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
+    dsp::fixed_delay::FixedDelay,
+    music::Music,
+};
+
+/// Settings of [`EffectSettings::Limiter`](super::EffectSettings::Limiter).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LimiterSettings {
+    /// The largest sample value that comes out.
+    pub ceiling: f32,
+    /// Seconds until the level has almost returned after a peak.
+    pub release: f32,
+}
+
+/// Blocks by which the sound is delayed, so that the gain can fall before a peak arrives: 5 ms.
+const AHEAD: usize = 2;
+
+/// The effect.
+///
+/// Both channels share one gain, so the image does not move. The gain is chosen where blocks meet
+/// and runs in a straight line between them. Below the ceiling, sound passes unchanged.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Limiter {
+    settings: LimiterSettings,
+    /// The sound still to be heard, for each channel.
+    waiting: [FixedDelay; 2],
+    /// The gain each waiting block needs to stay below the ceiling, oldest first.
+    needed: [f32; AHEAD],
+    /// The gain at the end of the block heard last.
+    gain: f32,
+}
+
+impl Limiter {
+    pub(super) fn new(settings: LimiterSettings) -> Self {
+        Self {
+            settings,
+            waiting: [(); 2].map(|()| FixedDelay::new(AHEAD * BLOCK)),
+            needed: [1.0; AHEAD],
+            gain: 1.0,
+        }
+    }
+
+    /// The gain at the end of the block heard now, which is the start of the one after it.
+    fn next_gain(&self, newest: f32) -> f32 {
+        let blocks = self.settings.release / 4.6 * SAMPLE_RATE as f32 / BLOCK as f32;
+        let released = self.gain + (1.0 - self.gain) * (1.0 - (-1.0 / blocks).exp());
+        // The block after next only has to be ready for by the end of the next one, so half of
+        // that distance is enough now.
+        let halfway = f32::midpoint(self.gain, newest);
+        let [current, next] = self.needed;
+        let gain = released.min(current).min(next).min(halfway.max(newest));
+        if gain > 1.0 - 1e-6 { 1.0 } else { gain }
+    }
+}
+
+impl Effect for Limiter {
+    fn process(&mut self, _music: &Music, audio: &mut StereoBlock) {
+        let newest = (self.settings.ceiling / audio.peak()).min(1.0);
+        let gain = Gain {
+            from: self.gain,
+            to: self.next_gain(newest),
+        };
+        let incoming = std::mem::take(audio);
+        let [left, right] = &mut self.waiting;
+        left.read(&mut audio.left);
+        left.write(&incoming.left);
+        right.read(&mut audio.right);
+        right.write(&incoming.right);
+        for (i, (left, right)) in audio.left.iter_mut().zip(&mut audio.right).enumerate() {
+            *left *= gain.at(i);
+            *right *= gain.at(i);
+        }
+        self.needed = [self.needed[1], newest];
+        self.gain = gain.to;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        effects::EffectSettings,
+        test_sound::{level_at, noise, run, scaled, sine, steepest_step},
+    };
+
+    const SETTINGS: EffectSettings = EffectSettings::Limiter(LimiterSettings {
+        ceiling: 0.89,
+        release: 1.0,
+    });
+
+    #[test]
+    fn nothing_exceeds_the_ceiling() {
+        // Every kind of start: from silence, from a quiet sound, and in the middle of a block.
+        let quiet = || scaled(sine(200.0, 0.3), 0.5);
+        for gain in [1.0, 4.0, 1_000.0] {
+            let sound = quiet()
+                .chain(scaled(sine(1_234.5, 0.5), gain))
+                .chain(quiet())
+                .chain(noise(gain, 0.5));
+            let peak = run(SETTINGS, sound).peak();
+            assert!((0.8..0.89 + 1e-6).contains(&peak), "{gain}: {peak}");
+        }
+    }
+
+    #[test]
+    fn sound_below_the_ceiling_passes_unchanged() {
+        let sound: Vec<_> = noise(0.88, 0.5).collect();
+        let original: Vec<_> = sound.iter().flat_map(|block| block.left).collect();
+        let heard = run(SETTINGS, sound.into_iter());
+        let late = AHEAD * BLOCK;
+        assert_eq!(heard.left[late..], original[..original.len() - late]);
+    }
+
+    #[test]
+    fn a_peak_lowers_the_level_smoothly_and_only_for_a_while() {
+        let tone = || scaled(sine(100.0, 1.0), 0.8);
+        let loud = scaled(sine(100.0, 0.5), 3.0);
+        let heard = run(SETTINGS, tone().chain(loud).chain(tone()).chain(tone()));
+        // A sine at the ceiling is the steepest sound here, so the gain adds no clicks.
+        let limit = 0.89 * std::f32::consts::TAU * 100.0 / SAMPLE_RATE as f32;
+        let after = &heard.left[SAMPLE_RATE as usize * 3 / 2 + AHEAD * BLOCK..];
+        assert!(steepest_step(after) < 1.05 * limit);
+        let level = |samples: &[f32]| level_at(samples, 100.0);
+        assert!(level(&after[..4_800]) < level(&heard.left[4_800..9_600]) - 6.0);
+        let end = &heard.left[heard.left.len() - 4_800..];
+        assert!((level(end) - level(&heard.left[4_800..9_600])).abs() < 0.1);
+    }
+
+    #[test]
+    fn steady_overload_stays_clean() {
+        let heard = run(SETTINGS, scaled(sine(100.0, 3.0), 2.0));
+        let steady = &heard.left[96_000..];
+        for harmonic in [300.0, 500.0] {
+            let distortion = level_at(steady, harmonic) - level_at(steady, 100.0);
+            assert!(distortion < -40.0, "{harmonic}: {distortion}");
+        }
+    }
+}

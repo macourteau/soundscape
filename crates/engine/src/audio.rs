@@ -97,6 +97,15 @@ impl Gain {
         self.from + (self.to - self.from) * ((index + 1) as f32 / BLOCK as f32)
     }
 
+    /// Both gains applied one after the other.
+    #[must_use]
+    pub fn times(self, other: Self) -> Self {
+        Self {
+            from: self.from * other.from,
+            to: self.to * other.to,
+        }
+    }
+
     /// This gain multiplied by a fixed factor.
     #[must_use]
     pub fn scaled(self, factor: f32) -> Self {
