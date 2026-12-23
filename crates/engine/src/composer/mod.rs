@@ -19,7 +19,7 @@ use crate::{
     audio::BLOCK,
     chance::Chance,
     event::{Event, TimedEvent},
-    scenes::{Controls, MusicalControls},
+    scenes::{ControlChange, ControlError, Controls, MusicalControls},
     time::SampleTime,
 };
 use bass::Bass;
@@ -127,8 +127,8 @@ impl Composer {
 
 /// Plays a timeline ahead, to show its notes before they are heard.
 ///
-/// It gives exactly the events that follow, for as long as no control changes. After a change,
-/// start another one.
+/// It gives exactly the events that follow, for as long as no other control changes than those it
+/// is given. After any other change, start another one.
 #[derive(Debug, Clone)]
 pub struct Preview {
     composer: Composer,
@@ -146,6 +146,15 @@ impl Preview {
             controls,
             time,
         }
+    }
+
+    /// Changes one control from the next block on.
+    ///
+    /// # Errors
+    ///
+    /// When the change is invalid. Nothing changes then.
+    pub fn apply(&mut self, change: ControlChange) -> Result<(), ControlError> {
+        self.controls.apply(change)
     }
 
     /// Adds the events of every block that starts before `end` and has not been given yet.

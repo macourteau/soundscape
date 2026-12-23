@@ -4,8 +4,9 @@ use crate::{
     audio::{BLOCK, StereoBlock},
     chance::Chance,
     composer::{Composer, Preview},
+    element::Element,
     event::TimedEvent,
-    mixer::{BusId, Mixer},
+    mixer::{BusId, Mixer, wander},
     playing::Playing,
     scenes::{ControlChange, ControlError, Controls},
     time::SampleTime,
@@ -76,6 +77,18 @@ impl Engine {
     #[must_use]
     pub const fn controls(&self) -> &Controls {
         &self.controls
+    }
+
+    /// Where the level of an element is within its range at the start of the next block, from 0
+    /// to 1.
+    #[must_use]
+    pub fn level(&self, element: Element) -> f32 {
+        wander(
+            self.controls.levels[element],
+            element,
+            self.chance,
+            self.time,
+        )
     }
 
     /// Changes one control from the next block on.
