@@ -53,6 +53,7 @@ fn wasm() -> Result<()> {
         .input_path(target.join("wasm32-unknown-unknown/release/soundscape_wasm.wasm"))
         .web(true)?
         .typescript(true)
+        .omit_default_module_path(false)
         .generate(&output)
         .context("cannot generate the JavaScript module")?;
     println!("Built {}", output.display());
