@@ -19,6 +19,8 @@ mod struck;
 mod testing;
 mod tuned_noise;
 
+use std::mem::discriminant;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -145,6 +147,24 @@ impl InstrumentId {
         }
     }
 
+    /// Whether one of the two can turn into the other while it plays: both work the same way, both
+    /// hold their notes or neither does, and their partials differ in strength only.
+    #[must_use]
+    pub fn resembles(self, other: Self) -> bool {
+        /// Halfway between a slow sway and a wide band of noise lies a tremble.
+        const SLOW: f32 = 1.0;
+        let [a, b] = [self, other].map(Self::definition);
+        let same_method = discriminant(&self.build()) == discriminant(&other.build());
+        let mut partials = a.profile.partials.iter().zip(&b.profile.partials);
+        let same_ratios = partials
+            .all(|(a, b)| a.level <= 0.0 || b.level <= 0.0 || (a.ratio - b.ratio).abs() < 1e-3);
+        same_method
+            && same_ratios
+            && (a.profile.sustain > 0.0) == (b.profile.sustain > 0.0)
+            && a.effects == b.effects
+            && a.profile.detune.max(b.profile.detune) < SLOW
+    }
+
     /// Creates the instrument, silent.
     #[must_use]
     pub fn build(self) -> AnyInstrument {
@@ -240,11 +260,23 @@ impl InstrumentSet {
         self.0 & !other.0 == 0
     }
 
+    /// Whether the set holds this instrument.
+    #[must_use]
+    pub const fn contains(self, id: InstrumentId) -> bool {
+        self.0 & (1 << id as u64) != 0
+    }
+
+    /// The set without this instrument.
+    #[must_use]
+    pub const fn without(self, id: InstrumentId) -> Self {
+        Self(self.0 & !(1 << id as u64))
+    }
+
     /// The instruments in the set, always in the same order.
     pub fn iter(self) -> impl Iterator<Item = InstrumentId> {
         InstrumentId::ALL
             .into_iter()
-            .filter(move |&id| self.0 & (1 << id as u64) != 0)
+            .filter(move |&id| self.contains(id))
     }
 }
 
@@ -327,6 +359,47 @@ mod tests {
             };
             let loudness = player.play(seconds).loudness();
             assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
+        }
+    }
+
+    #[test]
+    fn only_alike_instruments_turn_into_each_other() {
+        use InstrumentId::{Round, SlowOrgan, SoftReed, Sub};
+        let alike: Vec<_> = InstrumentId::ALL
+            .into_iter()
+            .flat_map(|a| {
+                InstrumentSet::all_for(a.definition().element)
+                    .iter()
+                    .map(move |b| (a, b))
+            })
+            .filter(|(a, b)| a != b && a.resembles(*b))
+            .collect();
+        assert_eq!(
+            alike,
+            [
+                (SlowOrgan, SoftReed),
+                (SoftReed, SlowOrgan),
+                (Round, Sub),
+                (Sub, Round)
+            ]
+        );
+    }
+
+    #[test]
+    fn instrument_on_the_way_to_another_is_as_loud() {
+        use InstrumentId::{Round, SlowOrgan, SoftReed, Sub};
+        for (from, to) in [(SlowOrgan, SoftReed), (Round, Sub)] {
+            let [from_profile, to_profile] = [from, to].map(|id| id.definition().profile);
+            let loudness = [0.0, 0.25, 0.5, 0.75, 1.0].map(|progress| {
+                let mut player = playing(from);
+                player.profile = from_profile.blend(&to_profile, progress);
+                player.play(player.profile.attack * 2.5);
+                player.play(60.0).loudness()
+            });
+            println!("{from:?} to {to:?}: {loudness:?}");
+            let quietest = loudness.iter().copied().fold(f32::MAX, f32::min);
+            let loudest = loudness.iter().copied().fold(f32::MIN, f32::max);
+            assert!(loudest - quietest < 1.5, "{from:?} to {to:?}: {loudness:?}");
         }
     }
 

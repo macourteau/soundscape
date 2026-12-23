@@ -1,4 +1,4 @@
-use std::f64::consts::TAU;
+use std::{array, f64::consts::TAU};
 
 use crate::{Transport, dsp::LowPassResponse};
 
@@ -110,6 +110,48 @@ impl Profile {
             motion_time: self.motion_time * factor(limits.motion_time, "motion time", 150),
             tide: self.tide + moved(limits.tide, "tide", 110),
             ..*self
+        }
+    }
+
+    /// A profile on the way from this one, at 0, to another one, at 1. Times and frequencies move
+    /// by equal ratios.
+    #[must_use]
+    pub fn blend(&self, to: &Self, progress: f32) -> Self {
+        let line = |from: f32, to: f32| from + (to - from) * progress;
+        let ratio = |from: f32, to: f32| from * (to / from).powf(progress);
+        let from = self;
+        Self {
+            level: ratio(from.level, to.level),
+            attack: ratio(from.attack, to.attack),
+            decay: ratio(from.decay, to.decay),
+            sustain: line(from.sustain, to.sustain),
+            release: ratio(from.release, to.release),
+            partials: array::from_fn(|index| {
+                let (from, to) = (from.partials[index], to.partials[index]);
+                Partial {
+                    // A partial that one of them lacks has no frequency there.
+                    ratio: if from.level > 0.0 {
+                        from.ratio
+                    } else {
+                        to.ratio
+                    },
+                    level: line(from.level, to.level),
+                    damping: line(from.damping, to.damping),
+                }
+            }),
+            detune: line(from.detune, to.detune),
+            cutoff: ratio(from.cutoff, to.cutoff),
+            resonance: line(from.resonance, to.resonance),
+            sweep: line(from.sweep, to.sweep),
+            sweep_time: ratio(from.sweep_time, to.sweep_time),
+            brightness: line(from.brightness, to.brightness),
+            slope: line(from.slope, to.slope),
+            motion: line(from.motion, to.motion),
+            motion_time: ratio(from.motion_time, to.motion_time),
+            tide: line(from.tide, to.tide),
+            width: line(from.width, to.width),
+            reverb_send: line(from.reverb_send, to.reverb_send),
+            echo_send: line(from.echo_send, to.echo_send),
         }
     }
 

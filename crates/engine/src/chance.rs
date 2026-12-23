@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{element::Element, time::SampleTime};
+use crate::{dsp::ease, element::Element, time::SampleTime};
 
 /// Draws values that depend only on what is asked, never on what was drawn before.
 ///
@@ -50,8 +50,7 @@ impl Chance {
         let point = |slot| self.choose(element, slot, purpose, 1 << 16) as f32 / 65_535.0;
         let slot = time.0 / period;
         let progress = (time.0 % period) as f32 / period as f32;
-        let eased = progress * progress * (3.0 - 2.0 * progress);
-        point(slot) + (point(slot + 1) - point(slot)) * eased
+        point(slot) + (point(slot + 1) - point(slot)) * ease(progress)
     }
 }
 

@@ -30,6 +30,10 @@ const LOWEST_DRONE: Pitch = Pitch(36);
 /// blur with its successor.
 const BREATH: u64 = seconds(2);
 
+/// Time between two voices of the pads that change their instrument. A voice that moves to another
+/// note does so earlier.
+const VOICE_BY_VOICE: u64 = seconds(20);
+
 /// Chords between two occasions for the drone to swap its fifth and octave.
 const DRONE_CHORDS: u64 = 5;
 
@@ -106,12 +110,17 @@ fn hold(
     stage: &mut Stage<'_>,
     element: Element,
 ) {
-    let instrument = stage.instrument(element);
+    let part = stage.cast.part(element).copied();
+    let mut turns = (0..).map(|voice| voice * VOICE_BY_VOICE);
     for (voice, wanted) in voices.iter_mut().zip(wanted) {
-        // Pads change their instrument one voice at a time, as the voices move.
+        // Pads change their instrument one voice at a time.
+        let turn = turns.next().filter(|_| element == Element::Pads);
         let stays = |held: &Held| {
-            let same_instrument = Some(held.instrument) == instrument;
-            Some(held.pitch) == wanted && (same_instrument || element == Element::Pads)
+            Some(held.pitch) == wanted
+                && part.is_some_and(|part| {
+                    let waits = turn.is_some_and(|turn| time < part.since + turn);
+                    part.includes(held.instrument) || waits && part.follows(held.instrument)
+                })
         };
         if let Some(leaving) = voice.take_if(|held| !stays(held)) {
             stage.release(time, element, leaving);

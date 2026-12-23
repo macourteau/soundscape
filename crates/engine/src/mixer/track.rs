@@ -6,7 +6,7 @@ use super::BusId;
 use crate::{
     audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
     chance::Chance,
-    dsp::StereoDelay,
+    dsp::{StereoDelay, ease},
     effects::{EffectChain, SlotSettings, total_latency},
     event::{Note, NoteId},
     instruments::{AnyInstrument, InstrumentId, Profile},
@@ -23,10 +23,15 @@ const SILENT: f32 = 1e-5;
 /// Samples for which the drifting settings stay as they are: 85 ms, in which they hardly move.
 const TUNED_FOR: u64 = 32 * BLOCK as u64;
 
+/// Time in which one instrument turns into another.
+const MORPH: u64 = seconds(3 * 60);
+
 /// One running instrument with its own effects.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Track {
-    id: InstrumentId,
+    pub(super) id: InstrumentId,
+    /// The instrument it was before, while it still turns into another one.
+    morph: Option<Morph>,
     instrument: AnyInstrument,
     effects: EffectChain,
     /// Makes the track as late as the latest one.
@@ -39,6 +44,12 @@ pub(super) struct Track {
     /// The sound of the current block, before the element's level.
     #[serde(skip)]
     pub(super) out: StereoBlock,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Morph {
+    from: InstrumentId,
+    start: SampleTime,
 }
 
 /// A profile and the stretch of [`TUNED_FOR`] samples that it is for.
@@ -75,6 +86,7 @@ impl Track {
     fn with_effects(id: InstrumentId, effects: &[SlotSettings], latency: usize) -> Self {
         Self {
             id,
+            morph: None,
             instrument: id.build(),
             effects: EffectChain::new(effects),
             align: StereoDelay::new(latency - total_latency(effects)),
@@ -93,22 +105,56 @@ impl Track {
         ]
     }
 
+    /// The settings that the next note gets.
+    #[cfg(test)]
+    pub(super) const fn profile(&self) -> &Profile {
+        &self.tuned.profile
+    }
+
     /// Lets the settings drift to where they are in the block that starts now. They depend on
-    /// nothing but the element, the seed and the time.
+    /// nothing but the instruments, the seed and the time.
     pub(super) fn tune(&mut self, chance: Chance, now: SampleTime) {
         let stretch = now.0 / TUNED_FOR;
         if self.tuned.stretch == Some(stretch) {
             return;
         }
-        let definition = self.id.definition();
         let time = SampleTime(stretch * TUNED_FOR);
-        let place = |name: &str, period| {
-            2.0 * chance.wander(definition.element, name, seconds(period), time) - 1.0
+        let profile_of = |id: InstrumentId| {
+            let definition = id.definition();
+            let place = |name: &str, period| {
+                2.0 * chance.wander(definition.element, name, seconds(period), time) - 1.0
+            };
+            definition.profile.drifted(&definition.drift, place)
         };
+        let mut profile = profile_of(self.id);
+        if let Some(Morph { from, start }) = self.morph {
+            // The stretch may have begun before the morph.
+            let progress = time.0.saturating_sub(start.0) as f32 / MORPH as f32;
+            if progress < 1.0 {
+                profile = profile_of(from).blend(&profile, ease(progress));
+            } else {
+                self.morph = None;
+            }
+        }
         self.tuned = Tuned {
             stretch: Some(stretch),
-            profile: definition.profile.drifted(&definition.drift, place),
+            profile,
         };
+    }
+
+    /// Turns the track into another instrument of the same kind over [`MORPH`]. Notes that sound
+    /// keep what they took from the profile when they started.
+    pub(super) fn morph_into(&mut self, id: InstrumentId, now: SampleTime) {
+        debug_assert!(
+            id.resembles(self.id),
+            "{:?} cannot turn into {id:?}",
+            self.id
+        );
+        self.morph = Some(Morph {
+            from: self.id,
+            start: now,
+        });
+        self.id = id;
     }
 
     pub(super) fn note_on(&mut self, note: Note, brightness: f32, music: &Music) {
@@ -145,6 +191,10 @@ impl Track {
     /// Fades the track out quickly, whatever it still plays. A fade that has begun goes on.
     pub(super) fn fade_out(&mut self) {
         self.fade.get_or_insert(FADE);
+    }
+
+    pub(super) const fn is_fading_out(&self) -> bool {
+        self.fade.is_some()
     }
 
     /// Whether an outgoing track can be removed: as of the last block, it has faded out, or every

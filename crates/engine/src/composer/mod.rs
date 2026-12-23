@@ -4,6 +4,7 @@
 //! to [`bass`] or [`turns`] and play it in [`Composer::compose`].
 
 mod bass;
+mod cast;
 mod held;
 mod line;
 mod plan;
@@ -22,9 +23,10 @@ use crate::{
     transport::Transport,
 };
 use bass::Bass;
+use cast::{Cast, Turn};
 use held::HeldParts;
 use plan::{Harmony, Wishes};
-use stage::{Players, Stage};
+use stage::Stage;
 use turns::Turns;
 
 /// Decides what is played, and when.
@@ -33,7 +35,9 @@ pub struct Composer {
     chance: Chance,
     /// None until the first block.
     score: Option<Score>,
-    players: Players,
+    cast: Cast,
+    /// The name of the next note.
+    next_note: u32,
     held: HeldParts,
     bass: Bass,
     turns: Turns,
@@ -54,7 +58,8 @@ impl Composer {
         Self {
             chance,
             score: None,
-            players: Players::default(),
+            cast: Cast::default(),
+            next_note: 0,
             held: HeldParts::default(),
             bass: Bass::default(),
             turns: Turns::default(),
@@ -78,13 +83,15 @@ impl Composer {
         let mut harmony =
             before.map_or_else(|| Harmony::new(now, wishes, chance), |score| score.harmony);
         harmony.follow(wishes, now, chance);
+        let turns = self.cast.follow(start, controls, chance);
 
         let mut stage = Stage {
             now,
             controls,
             chance,
             harmony: &harmony,
-            players: &mut self.players,
+            cast: &self.cast,
+            next_note: &mut self.next_note,
             events,
         };
         let tempo = now.tempo();
@@ -99,6 +106,21 @@ impl Composer {
         }
         if let Some(time) = next_chord {
             stage.emit(time, Event::Harmony(harmony.plan(true)));
+        }
+        for turn in turns.into_iter().flatten() {
+            let Turn {
+                element,
+                instrument,
+                gradual,
+            } = turn;
+            stage.emit(
+                start,
+                Event::Instrument {
+                    element,
+                    instrument,
+                    gradual,
+                },
+            );
         }
 
         self.held.play(&mut stage);

@@ -1,0 +1,230 @@
+//! Which instrument plays each element, and when another one takes over.
+
+use serde::{Deserialize, Serialize};
+
+use super::bass;
+use crate::{
+    audio::BLOCK,
+    chance::Chance,
+    element::{Element, PerElement},
+    instruments::{InstrumentId, InstrumentSet},
+    scenes::MusicalControls,
+    time::{SampleTime, seconds},
+};
+
+/// Time in which at most one element changes its instrument, enters or leaves by itself.
+const SPACING: u64 = seconds(4 * 60);
+
+/// Time between two changes at the temperature [`USUAL`], in blocks: from 6:40 to 13:20 minutes.
+/// Twice the temperature halves it.
+const BETWEEN: (u32, u32) = (blocks(400), blocks(800));
+
+/// The temperature of the default scene, in thousandths.
+const USUAL: u32 = 420;
+
+const fn blocks(length: u32) -> u32 {
+    (seconds(length) / BLOCK as u64) as u32
+}
+
+/// The players of all elements.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub(super) struct Cast {
+    /// None until the element is first heard.
+    parts: PerElement<Option<Part>>,
+    heard: PerElement<bool>,
+    /// When an element last changed its instrument, entered or left, for whatever reason.
+    last_change: SampleTime,
+    /// How many changes the music has made by itself, and of which element the last one was.
+    changes: u32,
+    changed: Option<Element>,
+    /// Temperature of every block since the last change, added up. Another change is due when it
+    /// is high enough.
+    warmth: u64,
+}
+
+/// The player of one element.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(super) struct Part {
+    pub(super) instrument: InstrumentId,
+    /// The instrument that this one has gradually grown out of. Its notes went along.
+    grown_from: Option<InstrumentId>,
+    /// The instrument that handed over to this one. It may still hold notes.
+    previous: Option<InstrumentId>,
+    /// When it took over.
+    pub(super) since: SampleTime,
+    /// Counts the instruments that the element has had.
+    turn: u32,
+}
+
+/// Another instrument for an element.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Turn {
+    pub(super) element: Element,
+    pub(super) instrument: InstrumentId,
+    pub(super) gradual: bool,
+}
+
+impl Part {
+    /// The next instrument. Gradually is only possible between instruments that are alike.
+    fn turn_to(&mut self, instrument: InstrumentId, gradual: bool, now: SampleTime) {
+        let before = self.instrument;
+        *self = Self {
+            instrument,
+            grown_from: gradual.then_some(before),
+            previous: if gradual { None } else { Some(before) },
+            since: now,
+            turn: self.turn + 1,
+        };
+    }
+
+    /// Whether a note that started on `instrument` sounds on this one.
+    pub(super) fn includes(&self, instrument: InstrumentId) -> bool {
+        self.instrument == instrument || self.grown_from == Some(instrument)
+    }
+
+    /// Whether a note on `instrument` may still finish there. An instrument before the previous
+    /// one is silenced.
+    pub(super) fn follows(&self, instrument: InstrumentId) -> bool {
+        self.previous == Some(instrument)
+    }
+}
+
+impl Cast {
+    /// Who plays an element. None while it is not heard.
+    pub(super) fn part(&self, element: Element) -> Option<&Part> {
+        self.parts[element].as_ref().filter(|_| self.heard[element])
+    }
+
+    /// Decides who plays from the start of a block on. Returns what changes.
+    pub(super) fn follow(
+        &mut self,
+        now: SampleTime,
+        controls: MusicalControls<'_>,
+        chance: Chance,
+    ) -> [Option<Turn>; Element::ALL.len()] {
+        self.warmth += u64::from(controls.temperature().thousandths());
+        let mut turns = Element::ALL.map(|element| self.settle(element, now, controls, chance));
+        if let Some(turn) = self.evolve(now, controls, chance) {
+            turns[turn.element as usize] = Some(turn);
+        }
+        turns
+    }
+
+    /// Makes sure that an element is played by an instrument that the listener allows, if it is
+    /// to be heard.
+    fn settle(
+        &mut self,
+        element: Element,
+        now: SampleTime,
+        controls: MusicalControls<'_>,
+        chance: Chance,
+    ) -> Option<Turn> {
+        let suitable = suitable(element, controls);
+        let heard = controls.is_on(element) && !suitable.is_empty();
+        if self.heard[element] != heard {
+            self.heard[element] = heard;
+            self.last_change = now;
+        }
+        if !heard {
+            return None;
+        }
+        let part = &mut self.parts[element];
+        if part.is_some_and(|part| suitable.contains(part.instrument)) {
+            return None;
+        }
+        let turn = part.map_or(0, |part| part.turn + 1);
+        let instrument = pick(suitable, chance, element, turn)?;
+        match part {
+            Some(part) => part.turn_to(instrument, false, now),
+            None => {
+                *part = Some(Part {
+                    instrument,
+                    grown_from: None,
+                    previous: None,
+                    since: now,
+                    turn,
+                });
+            }
+        }
+        self.last_change = now;
+        Some(Turn {
+            element,
+            instrument,
+            gradual: false,
+        })
+    }
+
+    /// Gives one element another instrument when it is time for that.
+    fn evolve(
+        &mut self,
+        now: SampleTime,
+        controls: MusicalControls<'_>,
+        chance: Chance,
+    ) -> Option<Turn> {
+        if now - self.last_change < SPACING || self.warmth < self.due(chance) {
+            return None;
+        }
+        // Not the same element twice in a row, unless it is the only one that can change.
+        let others = |cast: &Self, element| {
+            let part = cast.part(element)?;
+            let others = suitable(element, controls).without(part.instrument);
+            (!others.is_empty()).then_some((element, others))
+        };
+        let can_change = |but: Option<Element>| {
+            let elements = Element::ALL.into_iter();
+            elements
+                .filter(move |&element| Some(element) != but)
+                .filter_map(|element| others(self, element))
+        };
+        let but = self
+            .changed
+            .filter(|_| can_change(self.changed).next().is_some());
+        let count = can_change(but).count() as u32;
+        let slot = u64::from(self.changes);
+        let index = chance.choose(Element::Noise, slot, "element that changes", count);
+        let (element, others) = can_change(but).nth(index as usize)?;
+
+        let part = self.parts[element].as_mut()?;
+        let instrument = pick(others, chance, element, part.turn + 1)?;
+        let gradual = instrument.resembles(part.instrument);
+        part.turn_to(instrument, gradual, now);
+        self.last_change = now;
+        self.changes += 1;
+        self.changed = Some(element);
+        self.warmth = 0;
+        Some(Turn {
+            element,
+            instrument,
+            gradual,
+        })
+    }
+
+    /// The warmth at which the next change comes.
+    fn due(&self, chance: Chance) -> u64 {
+        let (shortest, longest) = BETWEEN;
+        let slot = u64::from(self.changes);
+        let more = chance.choose(Element::Noise, slot, "next change", longest - shortest);
+        u64::from(USUAL) * u64::from(shortest + more)
+    }
+}
+
+fn pick(from: InstrumentSet, chance: Chance, element: Element, turn: u32) -> Option<InstrumentId> {
+    let count = from.iter().count() as u32;
+    let index = chance.choose(element, turn.into(), "instrument", count);
+    from.iter().nth(index as usize)
+}
+
+/// The instruments that may play an element now. A bass should suit its style, but any allowed one
+/// is better than none.
+fn suitable(element: Element, controls: MusicalControls<'_>) -> InstrumentSet {
+    let allowed = controls.instruments(element);
+    if element != Element::Bass {
+        return allowed;
+    }
+    let style = controls.bass_style();
+    let suiting: InstrumentSet = allowed
+        .iter()
+        .filter(|&id| bass::suits(id, style))
+        .collect();
+    if suiting.is_empty() { allowed } else { suiting }
+}
