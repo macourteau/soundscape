@@ -39,7 +39,7 @@ A scene change glides every control to the new scene's value and replaces the in
 
 | Location | Responsibility |
 |---|---|
-| `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer` and `scenes` (with the controls and their ranges) |
+| `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer`, `scenes` (with the controls and their ranges) and `dsp`: filters, oscillators, envelopes and other building blocks that instruments and effects share |
 | `crates/session` | Log, branches, snapshots, seek, playback state |
 | `crates/export` | WAV, stem and MIDI writers |
 | `crates/cli` | Command-line renderer |
@@ -113,7 +113,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Unit | Tests cover | Coverage target |
 |---|---|---|
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
-| `engine/instruments`, `engine/effects` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
+| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |

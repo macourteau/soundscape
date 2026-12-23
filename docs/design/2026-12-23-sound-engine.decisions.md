@@ -26,3 +26,4 @@
 | 22 | Continuous elements, noise included, play long held notes | implement, step 1 | One kind of event for every element |
 | 23 | When the tempo changes, the echo fades between the two delay times | implement, step 1 | Moving a delay bends its pitch |
 | 24 | Instruments and effects receive the transport: tempo, bar and beat position, computed in one place | owner's suggestion | Movement can follow the beat, and the composer and MIDI export stop doing the same sum separately |
+| 25 | Shared building blocks live in `engine/dsp` and know nothing about music or controls | owner's suggestion | Synthesis and effects are composed from the same parts, with several filters where their character differs |
