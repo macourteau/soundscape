@@ -1,6 +1,6 @@
 # Sound engine
 
-- **Status:** Draft
+- **Status:** Approved
 - **Date:** 2026-12-23
 
 ## Problem
@@ -135,7 +135,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 ## Build order
 
-As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs, media keys and headphone detection in each browser; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
+As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in each browser, and headphone detection as a bonus; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
 
 ## Out of scope
 

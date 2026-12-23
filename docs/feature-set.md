@@ -115,7 +115,7 @@ Listeners can save their own scenes.
 
 - Audio does not depend on the tab being visible. Drawing stops when the tab is hidden and slows when nobody interacts.
 - Media keys: play/pause; Previous goes back 30 seconds; Next changes to the next scene. Previous during a scene crossfade cancels that scene change.
-- Playback pauses when headphones disconnect, and resumes only when the listener presses play.
+- Where the browser reports it without extra permission, playback pauses when headphones disconnect, and resumes only when the listener presses play.
 - Seed, settings, change log and latest state are saved locally about once a minute, so a closed tab or restart can resume.
 - Playback starts quietly and fades in.
 
@@ -155,5 +155,5 @@ Build order:
 | Is the sound pleasant for a full work session? | No other feature makes up for it, and no study found covers hours of listening |
 | Is replay exact, including reverb tails, instrument changes and a second seek? | Seeking and export depend on it |
 | How long does a seek take, and how much memory does an hour need? | Desk estimates: up to 9 seconds for the oldest points on a slow machine, 60 MB of memory and 120 MB of browser storage |
-| Can the page detect disconnected headphones without microphone permission? | Otherwise the sound could play aloud |
+| Can the page detect disconnected headphones without microphone permission? | A bonus: if not, the page does without it |
 | Do media keys work reliably with generated audio in a hidden tab? | They are the main controls while working |

@@ -18,3 +18,4 @@
 | 14 | Saving and recording stay in the one Worker | a review suggested a second | Browser storage works in the background and recordings are never force-flushed mid-play; the combined-load test decides whether this holds |
 | 15 | Media keys: a nearly silent audio element plays alongside, if the first build step confirms browsers need it | design reviews | Both reviewers say browsers give media keys only to pages playing a media element |
 | 16 | An echo longer than 2 seconds uses the next shorter note value | design review | Keeps the echo on the beat within its memory |
+| 17 | The page uses React and Vite; the timeline is drawn on a canvas outside React's rendering | owner, design | Playback updates must not re-render the page |
