@@ -1,4 +1,4 @@
-import type { SoundElement } from '../session/messages';
+import type { SoundElement } from '../../audio/messages';
 
 /** How much room the page has. The style sheet uses the same limits. */
 export type Room = 'narrow' | 'middle' | 'wide';

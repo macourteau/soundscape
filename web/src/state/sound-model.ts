@@ -1,4 +1,4 @@
-import type { Command, ControlChange, LoggedChange, Update } from '../session/messages';
+import type { Command, ControlChange, LoggedChange, Update } from '../../audio/messages';
 import {
   type Extras,
   type ExtraUpdate,

@@ -1,4 +1,4 @@
-import type { SeekChoice } from '../session/messages';
+import type { SeekChoice } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
 import { duration } from '../words';
 import type { NoticePlace } from './notices';

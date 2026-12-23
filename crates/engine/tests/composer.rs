@@ -157,12 +157,12 @@ fn harmony_is_fixed_for_fifteen_seconds_and_then_follows_the_listener() {
             desk.play(100 + 7 * moment);
             let mut other = desk.clone();
             other.apply(change);
-            let fixed = desk.time + 15 * SECOND;
+            let fixed = desk.transport.time() + 15 * SECOND;
             desk.play(120);
             other.play(120);
             let common = chords_until(&desk, fixed);
             assert_eq!(chords_until(&other, fixed), common);
-            let all = |desk: &Desk| chords_until(desk, desk.time);
+            let all = |desk: &Desk| chords_until(desk, desk.transport.time());
             early_changes += usize::from(all(&other) != all(&desk));
         }
         assert!(early_changes > 25, "{change:?} did little: {early_changes}");
@@ -174,7 +174,7 @@ fn chosen_key_and_mode_are_reached_within_two_minutes() {
     let arrival = |changes: &[ControlChange], reached: fn(&HarmonicPlan) -> bool| {
         let mut desk = Desk::new(6, everyday());
         desk.play(200);
-        let start = desk.time.0;
+        let start = desk.transport.time().0;
         for change in changes {
             desk.apply(*change);
         }
@@ -217,14 +217,14 @@ fn chosen_key_is_reached_even_from_where_the_key_may_be_anyway() {
     desk.apply(ControlChange::Key(key))
         .apply(ControlChange::Mode(Mode::Minor))
         .play(100);
-    let plan = *desk.transcript().plan_at(desk.time.0);
+    let plan = *desk.transcript().plan_at(desk.transport.time().0);
     assert_eq!((plan.key, plan.mode), (key, Mode::Minor));
 }
 
 #[test]
 fn forbidding_a_change_brings_the_harmony_home() {
     let away = |desk: &Desk| {
-        let plan = *desk.transcript().plan_at(desk.time.0);
+        let plan = *desk.transcript().plan_at(desk.transport.time().0);
         (plan.key, plan.mode) != (desk.controls.key, desk.controls.mode)
     };
     let mut controls = everyday();
@@ -293,7 +293,7 @@ fn drone_takes_the_low_range_while_the_bass_is_off() {
     let mut desk = Desk::new(1, everyday());
     let lowest_held = |desk: &Desk| {
         let drone = notes(desk, Element::Drone).into_iter();
-        let held = drone.filter(|note| note.end == desk.time.0);
+        let held = drone.filter(|note| note.end == desk.transport.time().0);
         held.map(|note| note.pitch.0).min().expect("a held note")
     };
     desk.play(30);
@@ -311,10 +311,39 @@ fn switched_on_elements_are_heard_at_once() {
         // The bass comes back in the middle of a note.
         desk.apply(level(element, 0)).play(81);
         assert_eq!(notes(&desk, element), []);
-        let now = desk.time.0;
+        let now = desk.transport.time().0;
         desk.apply(level(element, 300)).play(1);
         let first = notes(&desk, element)[0];
         assert_eq!(first.start, now, "{element:?}");
+    }
+}
+
+#[test]
+fn bass_instrument_suits_the_style_where_the_listener_allows_it() {
+    use BassStyle::{Long, Plucked};
+    use InstrumentId::{Round, Rubber, Sub};
+    let mut desk = Desk::new(1, everyday());
+    for (allowed, style, expected) in [
+        (&[Round, Rubber, Sub][..], Long, Round),
+        (&[Round, Rubber, Sub], Plucked, Rubber),
+        (&[Rubber, Sub], Long, Sub),
+        (&[Sub], Plucked, Sub),
+        (&[Rubber], Long, Rubber),
+    ] {
+        let allowed = allowed.iter().copied().collect();
+        let element = Element::Bass;
+        desk.apply(ControlChange::Instruments { element, allowed })
+            .apply(ControlChange::BassStyle(style))
+            .play(20);
+        let changes = desk.events.iter().rev();
+        let mut announced = changes.filter_map(|timed| match timed.event {
+            Event::Instrument {
+                element: Element::Bass,
+                instrument,
+            } => Some(instrument),
+            _ => None,
+        });
+        assert_eq!(announced.next(), Some(expected), "{style:?}");
     }
 }
 
@@ -423,7 +452,7 @@ fn events_use_every_kind_of_note_value() {
 fn another_instrument_is_announced_and_takes_over_held_notes() {
     let mut desk = Desk::new(1, everyday());
     desk.play(10);
-    let now = desk.time.0;
+    let now = desk.transport.time().0;
     // Any other instrument will do. While the engine has one only, there is nothing to change to.
     let Some(other) = InstrumentId::ALL.into_iter().nth(1) else {
         return;

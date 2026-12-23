@@ -1,4 +1,3 @@
-import type { Command as SessionCommand } from '../../audio/messages';
 import { Playback } from '../../audio/playback';
 import type { Sound, SoundListener } from './sound';
 
@@ -22,8 +21,7 @@ export function startPlayback(listener: SoundListener): Sound {
     setVolume: (volume) => {
       playback.setVolume(volume);
     },
-    // The session refuses what it does not know, with a reason.
-    send: (command) => playback.send(command as SessionCommand),
+    send: (command) => playback.send(command),
     get playedFrames() {
       return playedFrames;
     },

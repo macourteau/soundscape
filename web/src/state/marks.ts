@@ -1,4 +1,4 @@
-import type { ControlChange, LoggedChange } from '../session/messages';
+import type { ControlChange, LoggedChange } from '../../audio/messages';
 import { type Press, SAMPLE_RATE } from '../session/sound';
 import { controlName } from './controls';
 

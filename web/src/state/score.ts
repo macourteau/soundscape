@@ -1,5 +1,5 @@
 import { chordHue, chordName, semitonesAbove } from '../music';
-import type { InstrumentId, Mode, SoundElement, TimedEvent } from '../session/messages';
+import type { InstrumentId, Mode, SoundElement, TimedEvent } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
 import { ELEMENTS } from './controls';
 

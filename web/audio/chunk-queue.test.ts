@@ -50,6 +50,7 @@ test('fills a gap with silence and counts it once', () => {
 test('silence before the first chunk is not a gap', () => {
   const queue = new ChunkQueue(() => undefined);
   expect(read(queue, 2)).toEqual({ left: [0, 0], right: [0, 0], gapBegins: false });
+  expect(queue.started).toBe(false);
   expect(queue.report()).toMatchObject({ gaps: 0, missingFrames: 0 });
 });
 
@@ -60,4 +61,16 @@ test('reports the lowest reserve since the last report', () => {
   queue.push(chunk(5));
   expect(queue.report()).toMatchObject({ reserveFrames: 5, lowestReserveFrames: 1 });
   expect(queue.report().lowestReserveFrames).toBe(5);
+});
+
+test('a replacement drops what was not played yet, and counts it as passed', () => {
+  const recycled: Float32Array[] = [];
+  const queue = new ChunkQueue((used) => recycled.push(used));
+  queue.push(chunk(1));
+  queue.push(chunk(5));
+  read(queue, 3);
+  queue.replace([chunk(20), chunk(24)]);
+  expect(queue.report()).toMatchObject({ playedFrames: 8, reserveFrames: 8, gaps: 0 });
+  expect(read(queue, 5).left).toEqual([20, 21, 22, 23, 24]);
+  expect(recycled).toHaveLength(1);
 });

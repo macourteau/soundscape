@@ -3,7 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use super::stage::{Held, Stage};
-use crate::{element::Element, event::Velocity, harmony::Pitch, time::SampleTime};
+use crate::{
+    element::Element, event::Velocity, harmony::Pitch, time::SampleTime, transport::Transport,
+};
+
+/// The unit of note values: a twelfth of a beat, which divides eighths and triplets alike.
+pub(super) const TICK: u64 = Transport::BEAT / 12;
 
 /// The most notes in a figure.
 pub(super) const LONGEST_FIGURE: usize = 8;
@@ -14,7 +19,7 @@ pub(super) type Figure = [Option<Planned>; LONGEST_FIGURE];
 /// A note with its time. Its pitch is chosen when it starts, from the harmony at that moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Planned {
-    /// Position in units of [`BEAT`](super::clock::BEAT), like the end.
+    /// Position in units of [`BEAT`](Transport::BEAT), like the end.
     pub(super) start: u64,
     pub(super) end: u64,
     pub(super) velocity: Velocity,
@@ -78,10 +83,10 @@ impl Line {
         pitch: impl Fn(&Stage<'_>, Moment) -> Option<Pitch>,
     ) {
         self.finish(stage, element);
-        let clock = stage.clock;
+        let now = stage.now;
         for planned in &mut self.figure {
             let Some(note) = *planned else { continue };
-            if note.end <= clock.position {
+            if note.end <= now.position() {
                 *planned = None;
                 continue;
             }
@@ -90,13 +95,13 @@ impl Line {
             if !stage.plays(element) {
                 continue;
             }
-            let Some(start) = clock.due(note.start) else {
+            let Some(start) = now.due(note.start) else {
                 continue;
             };
             *planned = None;
             let moment = Moment {
                 start,
-                end: clock.time_of(note.end, stage.controls.tempo()),
+                end: now.time_of(note.end, stage.controls.tempo()),
                 tone: note.tone,
                 previous: self.previous,
             };
@@ -124,17 +129,17 @@ impl Line {
         };
         let clash = stage
             .harmony
-            .change_in(stage.clock)
+            .change_in(stage.now)
             .filter(|step| {
                 let class = sounding.note.pitch.class();
                 class != step.voicing.root && !step.voicing.open_tones().contains(class)
             })
             .map(|step| step.start);
-        let end = stage.clock.due(sounding.end);
+        let end = stage.now.due(sounding.end);
         let time = if stage.plays(element) {
             clash.into_iter().chain(end).min()
         } else {
-            Some(stage.clock.time)
+            Some(stage.now.time())
         };
         if let Some(time) = time {
             stage.release(time, element, sounding.note);

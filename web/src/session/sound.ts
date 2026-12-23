@@ -1,4 +1,4 @@
-import type { Amount, Command, ControlChange, SampleTime, Update } from './messages';
+import type { Amount, Command, ControlChange, SampleTime, Update } from '../../audio/messages';
 
 export const SAMPLE_RATE = 48_000;
 

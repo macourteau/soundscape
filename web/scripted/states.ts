@@ -1,5 +1,5 @@
 import type { Page } from '../src/page';
-import type { ControlChange } from '../src/session/messages';
+import type { ControlChange } from '../audio/messages';
 import type { ScriptedSound } from './sound';
 
 /** What the listener did before the page opens. Times are in seconds. */

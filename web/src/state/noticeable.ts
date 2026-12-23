@@ -1,4 +1,4 @@
-import type { SoundElement } from '../session/messages';
+import type { SoundElement } from '../../audio/messages';
 import { ELEMENTS } from './controls';
 import type { LevelCurve } from './levels';
 import type { Score } from './score';

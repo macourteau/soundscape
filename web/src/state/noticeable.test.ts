@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import type { SoundElement } from '../session/messages';
+import type { SoundElement } from '../../audio/messages';
 import { noteOff, noteOn } from '../testing/fakes';
 import { mostNoticeable } from './noticeable';
 import { scoreOf } from './score';

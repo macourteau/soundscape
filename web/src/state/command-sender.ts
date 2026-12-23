@@ -1,4 +1,4 @@
-import type { ControlChange } from '../session/messages';
+import type { ControlChange } from '../../audio/messages';
 import { type ControlName, controlName } from './controls';
 
 /** Milliseconds between two commands for one control. */

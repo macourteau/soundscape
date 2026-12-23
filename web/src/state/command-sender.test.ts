@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import type { ControlChange } from '../session/messages';
+import type { ControlChange } from '../../audio/messages';
 import { ControlSender } from './command-sender';
 
 const sent: [number, ControlChange][] = [];

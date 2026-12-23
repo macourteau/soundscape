@@ -1,5 +1,5 @@
 import { instrumentsOf, MODES, semitonesAbove } from '../music';
-import type { Chord, Levels, SoundElement, TimedEvent } from '../session/messages';
+import type { Chord, Levels, SoundElement, TimedEvent } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
 import { type Controls, ELEMENTS } from '../state/controls';
 import { ease, lerp } from './shapes';

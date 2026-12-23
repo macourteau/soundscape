@@ -1,4 +1,4 @@
-import type { SoundEvent, TimedEvent, Timeline, Update } from '../session/messages';
+import type { SoundEvent, TimedEvent, Timeline, Update } from '../../audio/messages';
 import type { ExtraUpdate, Press } from '../session/sound';
 
 /** What the page knows of the timeline: the recorded part and what is planned after it. */

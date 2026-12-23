@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { usePage } from '../page';
-import type { SeekChoice } from '../session/messages';
+import type { SeekChoice } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
 import type { ChangeMark } from '../state/marks';
 import type { AskedSeek } from '../state/seeking';

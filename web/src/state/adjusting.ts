@@ -1,4 +1,4 @@
-import type { SoundElement } from '../session/messages';
+import type { SoundElement } from '../../audio/messages';
 import type { Extras, SceneChoice } from '../session/sound';
 import { capital, ELEMENT_NAMES, elementIs } from '../words';
 import type { NoticePlace } from './notices';

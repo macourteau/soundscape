@@ -10,6 +10,7 @@ publish.workspace = true
 typescript = ["dep:tsify", "dep:wasm-bindgen", "soundscape-engine/typescript"]
 
 [dependencies]
+postcard.workspace = true
 serde.workspace = true
 soundscape-engine.workspace = true
 thiserror.workspace = true

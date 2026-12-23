@@ -5,5 +5,13 @@
     "lib": ["ES2023", "WebWorker"],
     "types": []
   },
-  "include": ["audio/worker.ts", "audio/session-host.ts", "audio/background.ts", "dev/worker.ts"]
+  "include": [
+    "audio/worker.ts",
+    "audio/session-host.ts",
+    "audio/engine-build.ts",
+    "audio/storage.ts",
+    "audio/background.ts",
+    "dev/worker.ts",
+    "dev/prepare.ts"
+  ]
 }

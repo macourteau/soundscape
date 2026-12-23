@@ -1,4 +1,4 @@
-import type { Levels, LoggedChange, TimedEvent, Timeline } from '../src/session/messages';
+import type { Levels, LoggedChange, TimedEvent, Timeline } from '../audio/messages';
 import { type Press, SAMPLE_RATE } from '../src/session/sound';
 import { type Controls, withChange } from '../src/state/controls';
 import { guessMusic } from '../src/timeline/guess';

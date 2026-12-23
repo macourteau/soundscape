@@ -50,3 +50,16 @@
 | 46 | In the default scene the noise is about 3 dB quieter, and noise and drone wander over wide ranges | owner, first listening | They were too static. Noise can be turned off or up against a noisy room |
 | 47 | Basses have longer releases and slightly longer attacks, and both drift over time | owner, first listening | Notes ended too abruptly |
 | 48 | 200 ms ahead is enough in a hidden tab | owner's test in Chrome | One hour, no gaps, and never less than 171 ms in reserve, on a busy computer |
+| 49 | The engine keeps the only running beat; the composer, instruments, effects and MIDI files read it. The tempo event only informs the page and MIDI files | implement, step 4 | They agree on every beat to the sample |
+| 50 | The drone's filter opens and closes by 0.4 octaves every four bars, closed on the first beat | implement, step 4 | The owner found the drone static. It takes 8 to 16 seconds, too slow for a pulse |
+| 51 | Plucked bass patterns use an instrument without sustain, long ones the others; if none suits, any allowed one plays | implement, step 4 | The style stays recognizable |
+| 52 | Every track has its place in memory from the first block, about 460 KB per engine; snapshots do not hold it | implement, step 4 | Nothing allocates while playing, instrument changes included |
+| 53 | An export names the files that clipped | implement, step 4 | Only the master has a limiter, so a stem could clip unnoticed |
+| 54 | "Return to where I was" and the late choices end when playback catches up with where the seek started; the earlier branch is then dropped | implement, step 6 | As in the prototype |
+| 55 | A second seek back during an unchanged replay keeps the first starting point | implement, step 6 | The listener came from there |
+| 56 | A seek fades for 1 second if no control changed since the target, otherwise 4. The two gains add up to 1 | implement, step 6 | A fade is never louder than the louder side |
+| 57 | A seek waits for a running fade | implement, step 6 | At most two engines are heard, and a fade lasts at most 4 seconds |
+| 58 | Only one tab saves. Another one plays a timeline of its own and says that it is not saved | implement, step 6 | The simplest rule that cannot damage a saved timeline |
+| 59 | A reopened page resumes from the last whole minute, with a fade of 4 seconds | implement, step 6 | Saves are made once a minute |
+| 60 | The build identifier is a digest of the engine file | implement, step 6 | It changes exactly when the engine does |
+| 61 | The command line takes only the run up to the start of a stretch from the session, and exports with a plain engine | implement, step 6 | A whole session would add snapshots and planned notes that nobody reads |

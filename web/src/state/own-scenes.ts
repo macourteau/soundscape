@@ -1,4 +1,4 @@
-import type { ControlChange } from '../session/messages';
+import type { ControlChange } from '../../audio/messages';
 import { readStored, store } from '../storage';
 import { Store } from './store';
 

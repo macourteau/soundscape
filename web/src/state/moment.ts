@@ -1,4 +1,4 @@
-import type { ControlChange, InstrumentId, LoggedChange, Mode, SoundElement } from '../session/messages';
+import type { ControlChange, InstrumentId, LoggedChange, Mode, SoundElement } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
 import { type Controls, ELEMENTS } from './controls';
 import { lastAt, type Score } from './score';

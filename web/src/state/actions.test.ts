@@ -118,13 +118,13 @@ describe('seeking', () => {
     sound.tell({ offer: { origin: at(1200), choices: true } });
     play(1);
     seeking.goHome();
-    sound.tell({ moved: { frame: at(2), time: at(1200), dropped: false } }, { offer: undefined });
+    sound.tell({ moved: { frame: at(2), time: at(1200), dropped: false } }, { offer: null });
     play(2);
     expect(text()).toBe('Back where you were.');
 
     sound.tell({ offer: { origin: at(1300), choices: false } });
     play(1);
-    sound.tell({ offer: undefined });
+    sound.tell({ offer: null });
     play(1);
     expect(text()).toBe('Caught up with where you were.');
   });

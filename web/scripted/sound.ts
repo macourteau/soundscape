@@ -7,7 +7,7 @@ import type {
   SoundElement,
   Timeline,
   Update,
-} from '../src/session/messages';
+} from '../audio/messages';
 import {
   type Extras,
   type ExtraUpdate,
@@ -169,7 +169,7 @@ export class ScriptedSound implements Sound {
   #execute(command: Command): void {
     if (command === 'cancelSeek') {
       this.#seek = undefined;
-      this.#tell({ seek: undefined });
+      this.#tell({ seek: null });
     } else if (command === 'return') {
       this.#goHome();
     } else if ('setControl' in command) {
@@ -203,7 +203,7 @@ export class ScriptedSound implements Sound {
     origin.earlier = undefined;
     if (choice === 'keepCurrent') this.#settle(origin.controls);
     if (choice === 'restoreEarlier') this.#settle(earlier);
-    this.#tell({ offer: this.#offer() });
+    this.#tell({ offer: this.#offer() ?? null });
   }
 
   /** Carries out the seek. Playback goes on at its target. */
@@ -224,7 +224,7 @@ export class ScriptedSound implements Sound {
     this.#show(earlier);
     if (seek.choice === 'keepCurrent') this.#settle(current);
     if (seek.choice === 'restoreEarlier') this.#settle(earlier);
-    this.#tell({ seek: undefined }, { offer: this.#offer() });
+    this.#tell({ seek: null }, { offer: this.#offer() ?? null });
   }
 
   #goHome(): void {
@@ -239,7 +239,7 @@ export class ScriptedSound implements Sound {
     }
     this.#branch.waiting = [];
     this.#show(origin.controls);
-    this.#tell({ offer: undefined });
+    this.#tell({ offer: null });
   }
 
   #jump(time: number): void {
@@ -313,7 +313,7 @@ export class ScriptedSound implements Sound {
       }
       if (this.#origin && to >= this.#origin.time) {
         this.#origin = undefined;
-        this.#tell({ offer: undefined });
+        this.#tell({ offer: null });
       }
     }
     if (this.#branch.compose(this.#controls)) this.#tellPlan();

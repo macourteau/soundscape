@@ -1,5 +1,5 @@
 import { vi } from 'vitest';
-import type { Command, ControlChange, HarmonicPlan, TimedEvent } from '../session/messages';
+import type { Command, ControlChange, HarmonicPlan, TimedEvent } from '../../audio/messages';
 import {
   type Extras,
   SAMPLE_RATE,

@@ -1,6 +1,6 @@
 /** What the player reports about playback. */
 export interface PlayerReport {
-  /** Frames played since the start. */
+  /** Frames played since the start, or dropped by a replacement. */
   playedFrames: number;
   /** Times the player ran out of audio. */
   gaps: number;
@@ -36,10 +36,24 @@ export class ChunkQueue {
     this.#recycle = recycle;
   }
 
+  /** Whether playback has begun, so that there is something to report. */
+  get started(): boolean {
+    return this.#started;
+  }
+
   push(chunk: Float32Array<ArrayBuffer>): void {
     this.#chunks.push(chunk);
     this.#reserve += chunk.length / 2;
     this.#started = true;
+  }
+
+  /** Drops what has not been played yet and plays these chunks instead. */
+  replace(chunks: Float32Array<ArrayBuffer>[]): void {
+    this.#played += this.#reserve;
+    this.#reserve = 0;
+    this.#offset = 0;
+    this.#chunks.length = 0;
+    for (const chunk of chunks) this.push(chunk);
   }
 
   /** Fills both channels, with silence where no audio is ready. Returns whether a gap began. */

@@ -1,4 +1,4 @@
-import type { Chord, HarmonicPlan, InstrumentId, Mode, SoundElement } from './session/messages';
+import type { Chord, HarmonicPlan, InstrumentId, Mode, SoundElement } from '../audio/messages';
 
 export const KEYS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
 

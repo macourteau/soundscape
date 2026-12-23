@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { instrumentName, instrumentsOf } from '../music';
 import { usePage } from '../page';
-import type { InstrumentId, LevelRange, SoundElement } from '../session/messages';
+import type { InstrumentId, LevelRange, SoundElement } from '../../audio/messages';
 import { middle, rangeAround } from '../state/controls';
 import { useStore } from '../state/store';
 import { type Layout, ROWS } from '../timeline/layout';

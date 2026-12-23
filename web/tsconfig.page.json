@@ -7,5 +7,5 @@
     "jsx": "react-jsx"
   },
   "include": ["src", "audio/playback.ts", "audio/messages.ts", "dev", "scripted"],
-  "exclude": ["dev/worker.ts"]
+  "exclude": ["dev/worker.ts", "dev/prepare.ts"]
 }

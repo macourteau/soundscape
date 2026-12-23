@@ -1,5 +1,5 @@
 import { instrumentName, KEYS } from './music';
-import type { ControlChange, SoundElement } from './session/messages';
+import type { ControlChange, SoundElement } from '../audio/messages';
 import type { Press } from './session/sound';
 import { type Controls, middle } from './state/controls';
 import type { ChangeMark } from './state/marks';

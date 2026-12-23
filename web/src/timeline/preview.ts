@@ -1,4 +1,4 @@
-import type { SeekChoice, SoundElement } from '../session/messages';
+import type { SeekChoice, SoundElement } from '../../audio/messages';
 import { keepsNotes } from '../state/controls';
 import type { LevelCurve } from '../state/levels';
 import type { ChangeMark } from '../state/marks';

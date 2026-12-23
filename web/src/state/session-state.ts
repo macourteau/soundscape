@@ -1,4 +1,4 @@
-import type { ControlChange, Offer, Reach, SeekProgress, Update } from '../session/messages';
+import type { ControlChange, Offer, Reach, SeekProgress, Update } from '../../audio/messages';
 import type { ExtraUpdate, Temperature } from '../session/sound';
 import { type ControlName, type Controls, controlName, controlsFrom, withChange } from './controls';
 import { followTimeline, type KnownTimeline, NOTHING_YET } from './timeline';
@@ -54,8 +54,8 @@ export function follow(state: SessionState, news: News): SessionState {
       : controlsFrom(news.controls);
     return withWishes({ ...state, confirmed });
   }
-  if ('seek' in news) return { ...state, seek: news.seek };
-  if ('offer' in news) return { ...state, offer: news.offer };
+  if ('seek' in news) return { ...state, seek: news.seek ?? undefined };
+  if ('offer' in news) return { ...state, offer: news.offer ?? undefined };
   if ('temperature' in news) return { ...state, temperature: news.temperature };
   if ('scene' in news) return { ...state, scene: news.scene };
   const reach = 'reach' in news ? news.reach : state.reach;

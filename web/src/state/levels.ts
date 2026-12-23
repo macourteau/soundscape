@@ -1,4 +1,4 @@
-import type { Levels, SoundElement } from '../session/messages';
+import type { Levels, SoundElement } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
 import { ELEMENTS } from './controls';
 

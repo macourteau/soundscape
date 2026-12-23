@@ -1,4 +1,4 @@
-import type { SoundElement } from '../session/messages';
+import type { SoundElement } from '../../audio/messages';
 import type { Part } from '../state/keeping';
 import type { ChangeMark } from '../state/marks';
 import type { ChordChange } from '../state/score';

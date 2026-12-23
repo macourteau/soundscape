@@ -5,7 +5,7 @@ import type {
   LevelRange,
   Mode,
   SoundElement,
-} from '../session/messages';
+} from '../../audio/messages';
 
 /** In the order in which the session lists levels. */
 export const ELEMENTS = [

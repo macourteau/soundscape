@@ -1,4 +1,4 @@
-import type { SoundElement } from '../session/messages';
+import type { SoundElement } from '../../audio/messages';
 import type { LevelCurve } from '../state/levels';
 import type { Score, ScoreNote } from '../state/score';
 import { clamp, type Row, type Rows } from './layout';

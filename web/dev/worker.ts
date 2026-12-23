@@ -1,6 +1,7 @@
 import { runInBackground } from '../audio/background';
+import { loadEngineBuild } from '../audio/engine-build';
 import { serveSession } from '../audio/session-host';
-import loadEngine, { LiveSession } from '../audio/wasm/soundscape_wasm';
+import { LiveSession } from '../audio/wasm/soundscape_wasm';
 import type { LoadProgress, LoadRequest } from './messages';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -21,8 +22,8 @@ self.addEventListener('message', ({ data }: MessageEvent<LoadRequest | { type: '
 
 /** Renders a second session silently, as a seek does, and as fast as spare time allows. */
 async function startLoad(): Promise<void> {
-  await loadEngine();
-  const session = new LiveSession(1);
+  await loadEngineBuild();
+  const session = new LiveSession(1, [], false);
   const chunk = new Float32Array(2 * 128);
   let reported = performance.now();
   stop?.();

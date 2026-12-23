@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    clock::{BAR, Clock, seconds},
     tonality::{Tonality, Whim},
     voicing::{Aim, Voicing},
 };
@@ -12,7 +11,8 @@ use crate::{
     element::Element,
     harmony::{HarmonicPlan, PitchClassSet},
     scenes::MusicalControls,
-    time::{SampleTime, Tempo},
+    time::{SampleTime, Tempo, seconds},
+    transport::Transport,
 };
 
 /// Chords that start within this time stay as they are, whatever the listener changes.
@@ -101,10 +101,10 @@ impl Step {
     }
 
     /// The chord after this one.
-    fn next(&self, clock: Clock, wishes: Wishes, chance: Chance) -> Self {
+    fn next(&self, now: Transport, wishes: Wishes, chance: Chance) -> Self {
         let index = self.index + 1;
         let returning = self.is_returning(wishes);
-        let start = self.end(returning, clock, wishes, chance);
+        let start = self.end(returning, now, wishes, chance);
         let mut next = Self {
             index,
             start,
@@ -175,18 +175,20 @@ impl Step {
     }
 
     /// When this chord ends: on a bar line, and not in the part of the plan that is fixed.
-    fn end(&self, passing: bool, clock: Clock, wishes: Wishes, chance: Chance) -> SampleTime {
+    fn end(&self, passing: bool, now: Transport, wishes: Wishes, chance: Chance) -> SampleTime {
         let span = if passing { PASSING_CHORD } else { CHORD };
         // The bar line comes up to one bar later, and a bar lasts at most 8 seconds.
-        let bar = BAR.div_ceil(u64::from(wishes.tempo.milli_bpm()));
+        let bar = Transport::BAR.div_ceil(u64::from(wishes.tempo.milli_bpm()));
         let span = Span {
             longest: span.longest - bar,
             ..span
         };
         let earliest = self.start + span.pick(chance, self.index, "chord length");
-        let earliest = earliest.max(clock.time + FIXED);
-        let bars = clock.position_at(earliest, wishes.tempo).div_ceil(BAR);
-        clock.time_of(bars * BAR, wishes.tempo)
+        let earliest = earliest.max(now.time() + FIXED);
+        let bars = now
+            .position_at(earliest, wishes.tempo)
+            .div_ceil(Transport::BAR);
+        now.time_of(bars * Transport::BAR, wishes.tempo)
     }
 }
 
@@ -199,41 +201,41 @@ pub(super) struct Harmony {
 }
 
 impl Harmony {
-    pub(super) fn new(clock: Clock, wishes: Wishes, chance: Chance) -> Self {
+    pub(super) fn new(now: Transport, wishes: Wishes, chance: Chance) -> Self {
         let mut harmony = Self {
-            steps: [Step::first(clock.time, wishes, chance); 4],
+            steps: [Step::first(now.time(), wishes, chance); 4],
             wishes,
         };
-        harmony.plan_after(0, clock, chance);
+        harmony.plan_after(0, now, chance);
         harmony
     }
 
     /// Plans again what is not fixed yet, if the listener wants something else than before.
-    pub(super) fn follow(&mut self, wishes: Wishes, clock: Clock, chance: Chance) {
+    pub(super) fn follow(&mut self, wishes: Wishes, now: Transport, chance: Chance) {
         if wishes == self.wishes {
             return;
         }
         let new_home = wishes.home != self.wishes.home;
         self.wishes = wishes;
-        let fixed = |step: &Step| step.start <= clock.time + FIXED;
+        let fixed = |step: &Step| step.start <= now.time() + FIXED;
         let last = self.steps.iter().rposition(fixed).unwrap_or(0);
         if new_home {
             self.steps[last].returning = self.steps[last].tonality != wishes.home;
         }
-        self.plan_after(last, clock, chance);
+        self.plan_after(last, now, chance);
     }
 
-    fn plan_after(&mut self, last: usize, clock: Clock, chance: Chance) {
+    fn plan_after(&mut self, last: usize, now: Transport, chance: Chance) {
         for index in last + 1..self.steps.len() {
-            self.steps[index] = self.steps[index - 1].next(clock, self.wishes, chance);
+            self.steps[index] = self.steps[index - 1].next(now, self.wishes, chance);
         }
     }
 
     /// Makes the next chord the current one, if it starts in this block.
-    pub(super) fn advance(&mut self, clock: Clock, chance: Chance) {
-        if self.change_in(clock).is_some() {
+    pub(super) fn advance(&mut self, now: Transport, chance: Chance) {
+        if self.change_in(now).is_some() {
             self.steps.rotate_left(1);
-            self.plan_after(self.steps.len() - 2, clock, chance);
+            self.plan_after(self.steps.len() - 2, now, chance);
         }
     }
 
@@ -248,8 +250,8 @@ impl Harmony {
     }
 
     /// The chord that starts in this block, if any.
-    pub(super) fn change_in(&self, clock: Clock) -> Option<&Step> {
-        Some(self.upcoming()).filter(|step| clock.contains(step.start))
+    pub(super) fn change_in(&self, now: Transport) -> Option<&Step> {
+        Some(self.upcoming()).filter(|step| now.contains(step.start))
     }
 
     /// The chord at a time from now on.

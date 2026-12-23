@@ -13,7 +13,7 @@ use std::{
 
 use serde::Deserialize;
 use soundscape_engine::scenes::Scene;
-use soundscape_session::{Command, Session};
+use soundscape_session::{Command, Session, Work};
 
 /// A session to play.
 #[derive(Deserialize)]
@@ -30,11 +30,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let path = env::args_os().nth(1).ok_or("name the audio file")?;
     let mut audio = BufWriter::new(File::create(path)?);
 
-    let mut session = Session::new(script.seed, Scene::Everyday);
+    let mut session = Session::new(script.seed, Scene::Everyday.controls(), false);
     for block in 0..script.blocks {
         for (_, command) in script.commands.iter().filter(|(at, _)| *at == block) {
             session.execute(*command)?;
         }
+        while session.work() != Work::Done {}
         let output = session.render();
         for (left, right) in output.left.iter().zip(&output.right) {
             audio.write_all(&left.to_le_bytes())?;

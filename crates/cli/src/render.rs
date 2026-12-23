@@ -88,9 +88,12 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
         watch.time(|| export.render())?;
         watch.report(export.time());
     }
-    let folder = export.finish()?;
+    let finished = export.finish()?;
     eprintln!("Rendered {}", watch.speed);
-    Ok(folder.created)
+    for name in finished.clipped {
+        eprintln!("{name} is distorted: it got louder than a file can hold. Lower its level");
+    }
+    Ok(finished.storage.created)
 }
 
 /// Measures a render and says from time to time where it is.

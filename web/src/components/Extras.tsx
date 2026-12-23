@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import { KEYS, MODES } from '../music';
 import { usePage } from '../page';
-import type { BassStyle, Mode } from '../session/messages';
+import type { BassStyle, Mode } from '../../audio/messages';
 import { useStore } from '../state/store';
 import { inWords } from '../words';
 import { useControl } from './hooks';

@@ -1,4 +1,4 @@
-import type { Update } from '../session/messages';
+import type { Update } from '../../audio/messages';
 import type { News } from './session-state';
 
 /** Playback runs this many frames ahead of the listener. */
