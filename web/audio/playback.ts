@@ -42,6 +42,8 @@ export class Playback {
 
   constructor(seed: number, listener: PlaybackListener, worker = createWorker()) {
     this.#worker = worker;
+    // Where sound needs no click, the browser would start playing at once.
+    void this.#context.suspend();
     this.#fade.connect(this.#volume).connect(this.#context.destination);
     this.#ready = this.#start(seed, listener);
     this.#ready.catch((error: unknown) => {
