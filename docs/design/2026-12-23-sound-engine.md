@@ -37,7 +37,7 @@ The routing is fixed. Any effect fits any slot on a track, an element bus, an ef
 | Location | Responsibility |
 |---|---|
 | `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer` and `scenes` (with the controls and their ranges) |
-| `crates/session` | Log, branches, snapshots, seek, recording |
+| `crates/session` | Log, branches, snapshots, seek, playback state |
 | `crates/export` | WAV, stem and MIDI writers |
 | `crates/cli` | Command-line renderer |
 | `crates/wasm` | Browser bindings |
@@ -64,7 +64,7 @@ Stems have the same start and length as the mix. MIDI files follow a gliding tem
 
 ### History
 
-Snapshots are taken every 10 seconds for the last 5 minutes and every minute for the last hour, on the current branch and the one before it. A snapshot is at most 0.8 MB, so history needs up to about 140 MB. At the target speed, the slowest seek takes about 9 seconds, or 13 with "Keep current settings"; most take under 2.
+Snapshots are taken every 10 seconds for the last 5 minutes and every minute for the last hour, on the current branch and the one before it. A snapshot is about 0.7 MB and never more than 1 MB, so history needs 120 to 170 MB. That limit is what bounds long delays in effect slots: a scene that exceeds it fails the build's tests, never playback. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo. At the target speed, the slowest seek takes about 9 seconds, or 13 with "Keep current settings"; most take under 2.
 
 Each one-minute snapshot is also saved in the browser with the log up to that point, so a reopened page keeps its timeline. If the engine has been updated since, exact replay is impossible: the page keeps the scene and settings and starts a new timeline.
 
@@ -83,9 +83,11 @@ Each one-minute snapshot is also saved in the browser with the log up to that po
 2. If a control changed between the target and now, or a logged change is still waiting to be replayed, obtain a choice: from the listener, or "Replay my changes" when the tab is hidden.
 3. Restore the last snapshot before the target. For "Keep current settings", use one at least 30 seconds before it and apply today's values there at once, so that old echoes and reverb have faded by the target.
 4. Run silently to the target, then fade over at most 4 seconds.
-5. Record the jump in the playback journal, so that an export contains what was heard.
+5. After a hidden-tab seek, offer the other two choices until playback catches up with the point the seek started from. A late choice takes effect where playback is, without another jump. It uses the settings saved at the seek or at the target, except for controls changed since.
 
-The second and third choices start a new branch at the target. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control.
+The second and third choices start a new branch where they take effect. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control.
+
+An export renders the timeline as shown, which is always one branch. A live recording captures what was heard, jumps included.
 
 **Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
 
@@ -106,7 +108,7 @@ The second and third choices start a new branch at the target. So does changing 
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
 | `engine/instruments`, `engine/effects` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
-| `session` | Branching, seek choices, journal, invalid commands | 90% |
+| `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader | 85% |
 
 `cli`, `wasm` and `web/audio` are thin and are covered below, with only the page faked.
@@ -117,7 +119,8 @@ The second and third choices start a new branch at the target. So does changing 
 | Render the same session natively and in WASM; compare samples | One engine everywhere |
 | Raise and mute each element; compare other elements' notes | Elements are independent |
 | Sum stems; compare with the mix before the master | Stems are complete |
-| Drive every page command in Chromium, Firefox and WebKit, and close during a save | Page, player and storage contracts |
+| Drive every page command in Chromium, Firefox and WebKit; close during a save; reopen after an engine update | Page, player and storage contracts |
+| Run the slowest seek and an export together during live playback; the player reports no gap | Playback comes first |
 | Measure speed and slowest seek on every change | Performance targets |
 
 **Manual checks:** the hidden-tab hour, and listening through whole work sessions.

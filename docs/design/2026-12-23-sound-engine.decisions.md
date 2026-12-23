@@ -12,3 +12,4 @@
 | 8 | Recordings are streamed to the browser's private file storage from the Worker | design | Hours of audio do not fit in memory |
 | 9 | Background exports share the same time slices as seeks; a seek goes first | design | The listener is waiting for the seek |
 | 10 | Own synthesis code instead of a Rust synthesis framework | design | All state must be copyable and reproducible |
+| 11 | The echo's delay memory runs at 24 kHz | review | The echo is dark, so nothing audible is lost, and 2 s of stereo takes 384 KB instead of 768 KB |
