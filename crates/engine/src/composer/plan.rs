@@ -108,7 +108,6 @@ impl Step {
         let mut next = Self {
             index,
             start,
-            returning,
             ..*self
         };
         let move_to = if returning {

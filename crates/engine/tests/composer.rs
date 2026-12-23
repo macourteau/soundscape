@@ -183,6 +183,12 @@ fn chosen_key_and_mode_are_reached_within_two_minutes() {
         let there = chords.iter().position(|(_, plan)| reached(plan));
         let there = there.expect("the harmony gets there");
         assert!(chords[there..].iter().all(|(_, plan)| reached(plan)));
+        let settled = chords[there..].windows(2);
+        let at_ease = |pair: &[(u64, HarmonicPlan)]| pair[1].0 - pair[0].0 >= 20 * SECOND;
+        assert!(
+            settled.skip(3).all(at_ease),
+            "chords stay as short as on the way"
+        );
         (chords[there].0 - start) / SECOND
     };
     let modes = |mode| {
@@ -198,6 +204,21 @@ fn chosen_key_and_mode_are_reached_within_two_minutes() {
     let key = [ControlChange::Key(PitchClass::D.up(6))];
     let farthest = arrival(&key, |plan| plan.key == PitchClass::D.up(6));
     assert!((60..=120).contains(&farthest), "{farthest} s");
+}
+
+#[test]
+fn chosen_key_is_reached_even_from_where_the_key_may_be_anyway() {
+    let mut controls = everyday();
+    controls.key_may_change = true;
+    let mut desk = Desk::new(6, controls);
+    desk.play(100);
+    // E minor is two fifths above D, as far as the key may wander.
+    let key = PitchClass::D.up(2);
+    desk.apply(ControlChange::Key(key))
+        .apply(ControlChange::Mode(Mode::Minor))
+        .play(100);
+    let plan = *desk.transcript().plan_at(desk.time.0);
+    assert_eq!((plan.key, plan.mode), (key, Mode::Minor));
 }
 
 #[test]
@@ -311,6 +332,39 @@ fn bass_style_changes_at_once() {
     let mean = |lengths: Vec<u64>| lengths.iter().sum::<u64>() / lengths.len() as u64;
     assert!(mean(lengths(0, 112)) > 3 * SECOND);
     assert!(lengths(120, 240).iter().all(|&length| length <= 2 * SECOND));
+}
+
+/// Whoever records the events relies on this: a note without a release would be held forever.
+#[test]
+fn every_note_is_released_exactly_once() {
+    for seed in 0..20 {
+        let mut controls = everyday();
+        controls.eventfulness = amount(1000);
+        let mut desk = Desk::new(seed, controls);
+        desk.play(300 + u64::from(seed) * 7)
+            .apply(ControlChange::BassStyle(BassStyle::Plucked))
+            .apply(tempo(110_000))
+            .play(300);
+        for element in Element::ALL {
+            desk.apply(level(element, 0));
+        }
+        desk.play(1);
+        let mut started = Vec::new();
+        let mut released = Vec::new();
+        for timed in &desk.events {
+            match timed.event {
+                Event::NoteOn(note) => started.push((note.id.0, note.element)),
+                Event::NoteOff { element, id } => released.push((id.0, element)),
+                _ => {}
+            }
+        }
+        for element in EVENTS {
+            assert!(started.iter().any(|note| note.1 == element));
+        }
+        released.sort_by_key(|note| note.0);
+        started.sort_by_key(|note| note.0);
+        assert_eq!(started, released, "seed {seed}");
+    }
 }
 
 #[test]

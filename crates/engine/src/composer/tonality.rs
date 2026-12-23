@@ -170,6 +170,9 @@ mod tests {
             while at != home {
                 let next = at.towards(home);
                 assert!(notes_changed(at, next) <= 1, "{at:?} to {next:?}");
+                if from.key == home.key {
+                    assert_eq!(next.key, home.key, "a foreign key on the way");
+                }
                 at = next;
                 moves += 1;
             }
@@ -186,6 +189,37 @@ mod tests {
         .map(|(key, mode)| Tonality { key, mode });
         assert_eq!(notes_changed(major, minor), 0);
         assert_eq!(major.towards(minor), minor);
+    }
+
+    #[test]
+    fn key_can_move_without_changing_a_note() {
+        let home = Tonality {
+            key: PitchClass::D,
+            mode: Mode::Dorian,
+        };
+        let mut wishes = Wishes {
+            home,
+            key_may_change: true,
+            mode_may_change: true,
+            tempo: Tempo::MIN,
+        };
+        let whim = Whim {
+            key: true,
+            up: true,
+            keep_notes: true,
+        };
+        let minor = Tonality {
+            key: PitchClass::D.up(7),
+            mode: Mode::Minor,
+        };
+        assert_eq!(home.wander(whim, wishes), Some(minor));
+        assert_eq!(notes_changed(home, minor), 0);
+        wishes.mode_may_change = false;
+        let dorian = Tonality {
+            mode: Mode::Dorian,
+            ..minor
+        };
+        assert_eq!(home.wander(whim, wishes), Some(dorian));
     }
 
     #[test]
@@ -207,7 +241,14 @@ mod tests {
             let mut next = 0;
             while let Some(&from) = reached.get(next) {
                 next += 1;
-                for to in whims.iter().filter_map(|whim| from.wander(*whim, wishes)) {
+                for whim in &whims {
+                    let Some(to) = from.wander(*whim, wishes) else {
+                        continue;
+                    };
+                    assert_eq!(from.key != to.key, whim.key);
+                    if whim.key && !whim.keep_notes {
+                        assert_eq!(from.mode, to.mode);
+                    }
                     assert!(notes_changed(from, to) <= 1);
                     assert_ne!(from, to);
                     assert!(wishes.key_may_change || to.key == home.key);

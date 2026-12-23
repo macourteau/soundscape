@@ -113,6 +113,11 @@ fn everyday_has_the_intended_density() {
         );
 
         assert_within(
+            "drone notes per hour",
+            per_hour(Element::Drone),
+            30.0..=65.0,
+        );
+        assert_within(
             "bass notes per hour",
             per_hour(Element::Bass),
             400.0..=1100.0,
@@ -272,6 +277,19 @@ fn nothing_clashes_with_the_harmony_or_with_other_notes() {
 }
 
 #[test]
+fn notes_that_fit_go_on_when_the_chord_changes() {
+    let rings_on = |music: &Transcript, note: &Played| {
+        let plan = music.plan_at(note.start);
+        note.end > plan.chord_ends.0 && note.pitch.class() != plan.next.root
+    };
+    let held_over = VARIED.iter().map(|(_, music)| {
+        let bells = music.of(Element::Bells);
+        bells.filter(|note| rings_on(music, note)).count()
+    });
+    assert!(held_over.sum::<usize>() > 20);
+}
+
+#[test]
 fn every_element_keeps_to_its_register() {
     for (_, music) in VARIED.iter() {
         for (element, range) in [
@@ -348,6 +366,17 @@ fn key_and_mode_move_by_one_note_and_only_where_allowed() {
         let modes = count(|a: &HarmonicPlan, b| a.mode != b.mode);
         assert_eq!(keys > 0, controls.key_may_change, "{keys} key moves");
         assert_eq!(modes > 0, controls.mode_may_change, "{modes} mode moves");
+        if permissions == 3 {
+            assert!(keys < modes, "the key moves less often than the mode");
+        }
+        println!("{keys} key and {modes} mode moves in {HOURS} hours");
+        let either = chords.windows(2).filter(|p| {
+            let [from, to] = [p[0].1, p[1].1];
+            (from.key, from.mode) != (to.key, to.mode)
+        });
+        let times: Vec<_> = either.map(|pair| pair[1].0).collect();
+        let calm = |pair: &[u64]| pair[1] - pair[0] >= 6 * 60 * SECOND;
+        assert!(times.windows(2).all(calm), "moves follow too soon");
         for pair in chords.windows(2) {
             let [from, to] = [&pair[0].1, &pair[1].1].map(|plan| plan.mode.scale(plan.key));
             assert!(from.without(to).len() <= 1);
