@@ -16,7 +16,7 @@ use echo::Echo;
 /// computed again. It must not allocate memory after it is created.
 pub trait Effect {
     /// Replaces one block of sound with the effect's version of it, without any of the original:
-    /// an echo returns only its repeats. The [`Slot`] adds the original where it is wanted.
+    /// an echo returns only its repeats. Where the original is wanted, [`SlotSettings::mix`] adds it.
     fn process(&mut self, music: &Music, audio: &mut StereoBlock);
 }
 
