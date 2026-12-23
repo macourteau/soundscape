@@ -46,3 +46,7 @@
 | 42 | The bass is always exactly on the beat; the pulse control changes how much it plays | implement, step 3 | Loose timing stands out most in the lowest voice |
 | 43 | Bells and leads skip a note when none fits every chord it would ring into | implement, step 3 | No clashes, tails included |
 | 44 | A struck bell always rings out; eight may ring, and a ninth fades the quietest | implement, step 3 | Stopping a bell sounds unnatural |
+| 45 | Equal tuning | owner, first listening | Pure tuning made no difference the owner could hear, and equal tuning is safer when the key moves |
+| 46 | In the default scene the noise is about 3 dB quieter, and noise and drone wander over wide ranges | owner, first listening | They were too static. Noise can be turned off or up against a noisy room |
+| 47 | Basses have longer releases and slightly longer attacks, and both drift over time | owner, first listening | Notes ended too abruptly |
+| 48 | 200 ms ahead is enough in a hidden tab | owner's test in Chrome | One hour, no gaps, and never less than 171 ms in reserve, on a busy computer |

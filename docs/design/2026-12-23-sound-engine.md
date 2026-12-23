@@ -33,7 +33,7 @@ A scene change glides every control to the new scene's value and replaces the in
 
 **Session.** It owns the engine and everything about time: the control log, branches, snapshots, seeking, recording and export. For a seek it runs a second engine in the background until that one reaches the target, then fades between the two. Playback always comes first; seeks and exports use the time left over.
 
-**Hosts.** In the browser, the session runs in a Web Worker about 200 ms ahead of the listener, or further ahead while the tab is hidden if the first build step shows a need. The audio thread only plays finished blocks. Master volume and pause come after that buffer and act at once; other controls are heard about 200 ms later.
+**Hosts.** In the browser, the session runs in a Web Worker about 200 ms ahead of the listener, hidden or not. The audio thread only plays finished blocks. Master volume and pause come after that buffer and act at once; other controls are heard about 200 ms later.
 
 ### Structure
 

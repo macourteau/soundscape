@@ -10,10 +10,10 @@ pub(super) const ROUND: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
         level: 0.0927,
-        attack: 0.09,
+        attack: 0.15,
         decay: 2.0,
         sustain: 0.7,
-        release: 0.5,
+        release: 1.8,
         partials: harmonics(&[1.0, 0.6, 0.4, 0.22, 0.14, 0.08, 0.05, 0.03]),
         cutoff: 260.0,
         sweep: 0.6,
@@ -29,10 +29,10 @@ pub(super) const RUBBER: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
         level: 0.0633,
-        attack: 0.014,
+        attack: 0.02,
         decay: 1.6,
         sustain: 0.0,
-        release: 0.25,
+        release: 0.8,
         partials: damped([
             1.0, 0.62, 0.45, 0.32, 0.25, 0.2, 0.16, 0.13, 0.1, 0.08, 0.06, 0.05, 0.04, 0.03, 0.02,
             0.02,
@@ -53,8 +53,8 @@ pub(super) const SUB: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
         level: 0.0759,
-        attack: 0.16,
-        release: 0.7,
+        attack: 0.25,
+        release: 2.2,
         partials: harmonics(&[1.0, 0.5, 0.28, 0.1]),
         cutoff: 240.0,
         ..Profile::PLAIN
