@@ -81,9 +81,18 @@ fn samples(files: &Memory, name: &str) -> Vec<f32> {
         .collect()
 }
 
-/// Plays `blocks` blocks and collects one kind of output, left and right alternating.
-fn play(engine: &mut Engine, blocks: usize, output: fn(&Engine) -> &StereoBlock) -> Vec<f32> {
+/// Plays `blocks` blocks and collects one kind of output, left and right alternating. The output
+/// is late by `latency` samples.
+fn play(
+    engine: &mut Engine,
+    blocks: usize,
+    latency: usize,
+    output: fn(&Engine) -> &StereoBlock,
+) -> Vec<f32> {
     let mut samples = Vec::new();
+    for _ in 0..latency / BLOCK {
+        engine.render();
+    }
     for _ in 0..blocks {
         engine.render();
         let block = output(engine);
@@ -129,7 +138,8 @@ fn stems_add_up_to_the_mix_before_the_master() {
             assert_eq!(stem.len(), sum.len(), "{name}");
             sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
         }
-        let mix = play(&mut engine, blocks(LENGTH), Engine::mix);
+        let latency = engine.mix_latency();
+        let mix = play(&mut engine, blocks(LENGTH), latency, Engine::mix);
         let range = both_channels(whole.start)..both_channels(whole.end);
         assert!(peak(&mix[range.clone()]) > 0.01, "nothing to compare");
         assert_close(&sum[range.clone()], &mix[range], 3e-6);
@@ -137,9 +147,27 @@ fn stems_add_up_to_the_mix_before_the_master() {
 }
 
 #[test]
+fn mix_lines_up_with_the_stems() {
+    for manner in [Manner::AsHeard, Manner::FinishedPiece] {
+        let files = export(manner);
+        let mix = samples(files, "mix.wav");
+        let mut sum = vec![0.0; mix.len()];
+        for name in STEMS {
+            let stem = samples(files, name);
+            sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
+        }
+        // At normal levels the master changes next to nothing, so only a shift could.
+        let difference: Vec<_> = mix.iter().zip(&sum).map(|(mix, sum)| mix - sum).collect();
+        assert!(peak(&difference) < peak(&sum) * 0.01, "{manner:?}");
+    }
+}
+
+#[test]
 fn stretch_as_heard_is_what_played_with_a_fade_at_each_end() {
     let heard = samples(export(Manner::AsHeard), "mix.wav");
-    let played = play(&mut at_start(), blocks(LENGTH), Engine::output);
+    let mut engine = at_start();
+    let latency = engine.output_latency();
+    let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
     let middle = both_channels(2)..both_channels(LENGTH - 2);
     assert_close(&heard[middle.clone()], &played[middle], 1e-6);
     let quarter = both_channels(1) / 2;
@@ -158,7 +186,8 @@ fn stretch_as_heard_is_what_played_with_a_fade_at_each_end() {
 fn finished_piece_builds_up_from_silence_and_rings_out() {
     let piece = samples(export(Manner::FinishedPiece), "mix.wav");
     let mut engine = at_start().from_silence();
-    let played = play(&mut engine, blocks(LENGTH), Engine::output);
+    let latency = engine.output_latency();
+    let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
     let (stretch, ringing) = piece.split_at(played.len());
     assert_close(stretch, &played, 1e-6);
     assert!(peak(&ringing[..both_channels(1)]) > 0.001, "no sudden end");

@@ -20,7 +20,7 @@ mod stereo;
 mod swells;
 
 pub(crate) use envelope::{Adsr, Envelope};
-pub(crate) use fixed_delay::FixedDelay;
+pub(crate) use fixed_delay::{FixedDelay, StereoDelay};
 pub(crate) use glide::Glide;
 pub(crate) use half_rate::{HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate};
 pub(crate) use low_pass_response::LowPassResponse;

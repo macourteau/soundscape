@@ -1,5 +1,6 @@
-//! Which effects each bus has, and how they are set.
+//! Where each bus leads, and which effects it has.
 
+use super::routing::{BusId, Destination, Route, Routing};
 use crate::{
     dsp::FLAT,
     effects::{
@@ -8,6 +9,32 @@ use crate::{
     },
     element::Element,
 };
+
+/// The connections and effects that are heard.
+pub(super) const WIRING: Routing = Routing {
+    bus,
+    master: MASTER,
+};
+
+const fn bus(id: BusId) -> Route {
+    match id {
+        BusId::Element(element) => Route {
+            effects: element_effects(element),
+            destination: Destination::Master,
+            sends: &[],
+        },
+        BusId::Reverb => Route {
+            effects: REVERB,
+            destination: Destination::Master,
+            sends: &[],
+        },
+        BusId::Echo => Route {
+            effects: ECHO,
+            destination: Destination::Master,
+            sends: &[(BusId::Reverb, 0.3)],
+        },
+    }
+}
 
 /// Deep bass would blur and pile up in the reverb and the echo.
 const LOW_CUT: SlotSettings = SlotSettings::only(EffectSettings::Filter(FilterSettings {
@@ -18,7 +45,7 @@ const LOW_CUT: SlotSettings = SlotSettings::only(EffectSettings::Filter(FilterSe
 }));
 
 /// The shared reverb.
-pub(super) const REVERB: &[SlotSettings] = &[
+const REVERB: &[SlotSettings] = &[
     LOW_CUT,
     SlotSettings::only(EffectSettings::Filter(FilterSettings {
         shape: FilterShape::LowPass,
@@ -34,7 +61,7 @@ pub(super) const REVERB: &[SlotSettings] = &[
 ];
 
 /// The shared echo.
-pub(super) const ECHO: &[SlotSettings] = &[
+const ECHO: &[SlotSettings] = &[
     LOW_CUT,
     SlotSettings::only(EffectSettings::Echo(EchoSettings {
         interval: NoteValue::Quarter,
@@ -44,7 +71,7 @@ pub(super) const ECHO: &[SlotSettings] = &[
 
 /// The finished mix. The saturation leaves normal levels almost alone and rounds what comes close
 /// to full scale, so that the limiter has even less to do.
-pub(super) const MASTER: &[SlotSettings] = &[
+const MASTER: &[SlotSettings] = &[
     SlotSettings::only(EffectSettings::Saturation(SaturationSettings {
         drive: 0.5,
     })),
@@ -57,8 +84,7 @@ pub(super) const MASTER: &[SlotSettings] = &[
 /// The elements that own the lowest range.
 const LOW_ELEMENTS: &[SlotSettings] = &[SlotSettings::only(EffectSettings::MonoBass)];
 
-/// The effects on the bus of an element.
-pub(super) const fn element(element: Element) -> &'static [SlotSettings] {
+const fn element_effects(element: Element) -> &'static [SlotSettings] {
     match element {
         Element::Drone | Element::Bass => LOW_ELEMENTS,
         _ => &[],

@@ -2,9 +2,11 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use super::BusId;
 use crate::{
     audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
-    effects::EffectChain,
+    dsp::StereoDelay,
+    effects::{EffectChain, SlotSettings, total_latency},
     event::{Note, NoteId},
     instruments::{AnyInstrument, InstrumentId, Profile},
     music::Music,
@@ -22,6 +24,8 @@ pub(super) struct Track {
     id: InstrumentId,
     instrument: AnyInstrument,
     effects: EffectChain,
+    /// Makes the track as late as the latest one.
+    align: StereoDelay,
     /// Blocks that remain of a quick fade, once one has begun.
     fade: Option<u16>,
     /// The sound of the current block, before the element's level.
@@ -31,16 +35,37 @@ pub(super) struct Track {
 
 impl Track {
     pub(super) fn new(id: InstrumentId) -> Self {
+        Self::with_effects(id, id.definition().effects, Self::latency())
+    }
+
+    /// Samples by which every track is late. It is that of the instrument whose effects look ahead
+    /// the furthest, playing or not, so that a change of instrument shifts nothing.
+    pub(super) fn latency() -> usize {
+        let latencies = InstrumentId::ALL.map(|id| total_latency(id.definition().effects));
+        latencies.into_iter().max().unwrap_or(0)
+    }
+
+    fn with_effects(id: InstrumentId, effects: &[SlotSettings], latency: usize) -> Self {
         Self {
             id,
             instrument: id.build(),
-            effects: EffectChain::new(id.definition().effects),
+            effects: EffectChain::new(effects),
+            align: StereoDelay::new(latency - total_latency(effects)),
             fade: None,
             out: StereoBlock::SILENCE,
         }
     }
 
-    pub(super) const fn profile(&self) -> &'static Profile {
+    /// Buses that get a copy of the track, and at what level.
+    pub(super) const fn sends(&self) -> [(BusId, f32); 2] {
+        let profile = self.profile();
+        [
+            (BusId::Reverb, profile.reverb_send),
+            (BusId::Echo, profile.echo_send),
+        ]
+    }
+
+    const fn profile(&self) -> &'static Profile {
         &self.id.definition().profile
     }
 
@@ -65,6 +90,7 @@ impl Track {
     /// to be heard.
     pub(super) fn finish_block(&mut self, music: &Music) -> Gain {
         self.effects.process(music, &mut self.out);
+        self.align.process(&mut self.out);
         let Some(remaining) = &mut self.fade else {
             return Gain::constant(1.0);
         };
@@ -92,5 +118,47 @@ fn brightened(profile: &Profile, control: f32) -> Profile {
     Profile {
         brightness: (profile.brightness + control - 0.5).clamp(0.0, 1.0),
         ..*profile
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        effects::{EffectSettings, LimiterSettings},
+        element::Element,
+        event::Velocity,
+        harmony::Pitch,
+    };
+
+    #[test]
+    fn tracks_are_equally_late_whatever_their_effects() {
+        // Far below its ceiling, a limiter does nothing but look ahead.
+        let limiter = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
+            ceiling: 1_000.0,
+            release: 1.0,
+        }));
+        let latency = 2 * limiter.effect.latency() + 5;
+        let heard = [&[][..], &[limiter], &[limiter, limiter]].map(|effects| {
+            let mut track = Track::with_effects(InstrumentId::Rubber, effects, latency);
+            let note = Note {
+                id: NoteId(1),
+                element: Element::Bass,
+                pitch: Pitch(45),
+                velocity: Velocity(100),
+            };
+            track.note_on(note, 0.5, &Music::default());
+            let mut heard = Vec::new();
+            for _ in 0..20 {
+                track.out.clear();
+                track.render(0..BLOCK, 0.5, &Music::default());
+                track.finish_block(&Music::default());
+                heard.extend(track.out.left);
+            }
+            heard
+        });
+        assert_eq!(heard[0].iter().position(|&s| s != 0.0), Some(latency));
+        assert_eq!(heard[0], heard[1]);
+        assert_eq!(heard[0], heard[2]);
     }
 }

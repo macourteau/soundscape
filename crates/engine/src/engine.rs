@@ -5,7 +5,7 @@ use crate::{
     chance::Chance,
     composer::Composer,
     event::TimedEvent,
-    mixer::{Mixer, Stem},
+    mixer::{BusId, Mixer},
     playing::Playing,
     scenes::{ControlChange, ControlError, Controls},
     time::SampleTime,
@@ -134,16 +134,34 @@ impl Engine {
         }
     }
 
+    /// Samples by which [`output`](Self::output) is late against the events, in whole blocks,
+    /// because effects look ahead.
+    #[must_use]
+    pub const fn output_latency(&self) -> usize {
+        self.mixer.output_latency()
+    }
+
+    /// Samples by which [`mix`](Self::mix) and the stems are late, in whole blocks.
+    #[must_use]
+    pub const fn mix_latency(&self) -> usize {
+        self.mixer.mix_latency()
+    }
+
     /// The block rendered last, before the master's effects: the sum of all stems.
     #[must_use]
     pub const fn mix(&self) -> &StereoBlock {
         self.mixer.mix()
     }
 
-    /// One part of [`mix`](Self::mix).
+    /// The parts that add up to [`mix`](Self::mix).
+    pub fn stems(&self) -> impl Iterator<Item = BusId> {
+        self.mixer.stems()
+    }
+
+    /// The block rendered last, of one part.
     #[must_use]
-    pub fn stem(&self, stem: Stem) -> &StereoBlock {
-        self.mixer.stem(stem)
+    pub fn stem(&self, id: BusId) -> &StereoBlock {
+        self.mixer.stem(id)
     }
 
     /// Copies the complete state, between blocks.
@@ -241,8 +259,8 @@ mod tests {
         let mut joined = original.from_silence();
         original.render();
         joined.render();
-        assert!(original.stem(Stem::Reverb).peak() > 1e-3);
-        assert!(joined.stem(Stem::Reverb).peak() <= 0.0);
+        assert!(original.stem(BusId::Reverb).peak() > 1e-3);
+        assert!(joined.stem(BusId::Reverb).peak() <= 0.0);
     }
 
     #[test]

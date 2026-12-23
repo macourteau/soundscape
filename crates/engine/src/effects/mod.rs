@@ -13,7 +13,7 @@ mod saturation;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{audio::StereoBlock, music::Music};
+use crate::{audio::StereoBlock, dsp::StereoDelay, music::Music};
 pub use chorus::{Chorus, ChorusSettings};
 pub use echo::{Echo, EchoSettings, NoteValue};
 pub use filter::{Filter, FilterSettings, FilterShape};
@@ -65,6 +65,28 @@ impl EffectSettings {
             Self::Saturation(settings) => AnyEffect::Saturation(Saturation::new(settings)),
         }
     }
+}
+
+impl EffectSettings {
+    /// Samples by which the effect holds back all of its sound, because it has to look ahead. The
+    /// mixer delays everything else by as much. A delay that is part of the sound does not count.
+    #[must_use]
+    pub const fn latency(self) -> usize {
+        match self {
+            Self::Limiter(_) => limiter::LATENCY,
+            Self::Chorus(_)
+            | Self::Echo(_)
+            | Self::Filter(_)
+            | Self::MonoBass
+            | Self::Reverb(_)
+            | Self::Saturation(_) => 0,
+        }
+    }
+}
+
+/// The latency of a whole chain.
+pub(crate) fn total_latency(chain: &[SlotSettings]) -> usize {
+    chain.iter().map(|slot| slot.effect.latency()).sum()
 }
 
 /// Any effect, in a form a snapshot can hold.
@@ -132,6 +154,7 @@ impl EffectChain {
         let slots = settings.iter().map(|settings| Slot {
             effect: settings.effect.build(),
             mix: settings.mix,
+            original: StereoDelay::new(settings.effect.latency()),
         });
         Self {
             slots: slots.collect(),
@@ -151,12 +174,15 @@ impl EffectChain {
 struct Slot {
     effect: AnyEffect,
     mix: f32,
+    /// Keeps the original sound in step with the effect.
+    original: StereoDelay,
 }
 
 impl Slot {
     fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
         let mut wet = audio.clone();
         self.effect.get_mut().process(music, &mut wet);
+        self.original.process(audio);
         let blend = |original: &mut [f32], wet: &[f32]| {
             for (sample, wet) in original.iter_mut().zip(wet) {
                 *sample = *sample * (1.0 - self.mix) + wet * self.mix;
@@ -172,7 +198,7 @@ mod tests {
     use super::*;
     use crate::{
         audio::{BLOCK, SAMPLE_RATE},
-        test_sound::{level_at, noise, sine},
+        test_sound::{level_at, noise, run_chain, sine},
     };
 
     /// One of each, in a typical setting.
@@ -203,6 +229,27 @@ mod tests {
         }),
         EffectSettings::Saturation(SaturationSettings { drive: 1.0 }),
     ];
+
+    #[test]
+    fn blending_with_an_effect_that_looks_ahead_keeps_the_sound_whole() {
+        let effect = EVERY_EFFECT[3];
+        let quiet = || {
+            sine(1_000.0, 0.1).map(|mut block| {
+                block
+                    .left
+                    .iter_mut()
+                    .chain(&mut block.right)
+                    .for_each(|s| *s *= 0.1);
+                block
+            })
+        };
+        let heard = [0.5, 1.0].map(|mix| {
+            let mut chain = EffectChain::new(&[SlotSettings { effect, mix }]);
+            run_chain(&mut chain, quiet()).left
+        });
+        assert_eq!(heard[0][effect.latency()..], heard[1][effect.latency()..]);
+        assert!(heard[0].iter().any(|s| s.abs() > 0.05));
+    }
 
     #[test]
     fn mix_blends_the_original_with_the_effect() {

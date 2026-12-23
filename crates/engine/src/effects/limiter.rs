@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::Effect;
 use crate::{
     audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
-    dsp::FixedDelay,
+    dsp::StereoDelay,
     music::Music,
 };
 
@@ -21,6 +21,9 @@ pub struct LimiterSettings {
 /// Blocks by which the sound is delayed, so that the gain can fall before a peak arrives: 5 ms.
 const AHEAD: usize = 2;
 
+/// Samples by which the sound is delayed.
+pub(super) const LATENCY: usize = AHEAD * BLOCK;
+
 /// The effect.
 ///
 /// Both channels share one gain, so the image does not move. The gain is chosen where blocks meet
@@ -28,8 +31,8 @@ const AHEAD: usize = 2;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Limiter {
     settings: LimiterSettings,
-    /// The sound still to be heard, for each channel.
-    waiting: [FixedDelay; 2],
+    /// The sound still to be heard.
+    waiting: StereoDelay,
     /// The gain each waiting block needs to stay below the ceiling, oldest first.
     needed: [f32; AHEAD],
     /// The gain at the end of the block heard last.
@@ -40,7 +43,7 @@ impl Limiter {
     pub(super) fn new(settings: LimiterSettings) -> Self {
         Self {
             settings,
-            waiting: [(); 2].map(|()| FixedDelay::new(AHEAD * BLOCK)),
+            waiting: StereoDelay::new(LATENCY),
             needed: [1.0; AHEAD],
             gain: 1.0,
         }
@@ -66,12 +69,7 @@ impl Effect for Limiter {
             from: self.gain,
             to: self.next_gain(newest),
         };
-        let incoming = std::mem::take(audio);
-        let [left, right] = &mut self.waiting;
-        left.read(&mut audio.left);
-        left.write(&incoming.left);
-        right.read(&mut audio.right);
-        right.write(&incoming.right);
+        self.waiting.process(audio);
         for (i, (left, right)) in audio.left.iter_mut().zip(&mut audio.right).enumerate() {
             *left *= gain.at(i);
             *right *= gain.at(i);

@@ -1,5 +1,6 @@
 use std::{
     array,
+    collections::VecDeque,
     io::{self, BufWriter},
 };
 
@@ -7,7 +8,7 @@ use soundscape_engine::{
     Engine,
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     event::TimedEvent,
-    mixer::Stem,
+    mixer::BusId,
     scenes::{ControlChange, ControlError},
     time::SampleTime,
 };
@@ -62,7 +63,10 @@ pub struct Export<S: Storage> {
     envelope: Envelope,
     /// Samples since the end of the stretch that were nearly silent, up to now.
     silence: u64,
-    audio: Vec<(Source, WavFiles<S>)>,
+    audio: Vec<Part<S>>,
+    /// Up to where the audio files are written. The engine runs ahead of it, because its output is
+    /// late.
+    written: SampleTime,
     midi: Option<MidiFile>,
     storage: S,
 }
@@ -71,16 +75,16 @@ pub struct Export<S: Storage> {
 #[derive(Clone, Copy)]
 enum Source {
     Mix,
-    Stem(Stem),
+    Stem(BusId),
 }
 
 impl Source {
     fn name(self) -> String {
         match self {
             Self::Mix => "mix".into(),
-            Self::Stem(Stem::Element(element)) => words(element).replace(' ', "-"),
-            Self::Stem(Stem::Reverb) => "reverb".into(),
-            Self::Stem(Stem::Echo) => "echo".into(),
+            Self::Stem(BusId::Element(element)) => words(element).replace(' ', "-"),
+            Self::Stem(BusId::Reverb) => "reverb".into(),
+            Self::Stem(BusId::Echo) => "echo".into(),
         }
     }
 
@@ -90,6 +94,14 @@ impl Source {
             Self::Stem(stem) => engine.stem(stem),
         }
     }
+}
+
+/// One audio file and the sound that goes into it.
+struct Part<S: Storage> {
+    source: Source,
+    files: WavFiles<S>,
+    /// Blocks that wait until the finished mix has caught up. Stems come before the master.
+    waiting: VecDeque<StereoBlock>,
 }
 
 impl<S: Storage> Export<S> {
@@ -127,11 +139,21 @@ impl<S: Storage> Export<S> {
         };
 
         let mix = contents.mix.then_some(Source::Mix);
-        let stems = Stem::all().filter(|_| contents.stems).map(Source::Stem);
+        let stems = engine.stems().filter(|_| contents.stems).map(Source::Stem);
         let audio = mix
             .into_iter()
             .chain(stems)
-            .map(|source| Ok((source, WavFiles::create(source.name(), &mut storage)?)))
+            .map(|source| {
+                let ahead = match source {
+                    Source::Mix => 0,
+                    Source::Stem(_) => engine.output_latency() - engine.mix_latency(),
+                };
+                Ok(Part {
+                    source,
+                    files: WavFiles::create(source.name(), &mut storage)?,
+                    waiting: vec![StereoBlock::SILENCE; ahead / BLOCK].into(),
+                })
+            })
             .collect::<io::Result<_>>()?;
         Ok(Self {
             engine,
@@ -139,6 +161,7 @@ impl<S: Storage> Export<S> {
             envelope,
             silence: 0,
             audio,
+            written: start,
             midi,
             storage,
         })
@@ -187,14 +210,31 @@ impl<S: Storage> Export<S> {
             self.silence = 0;
         }
 
-        let gains = array::from_fn(|index| self.envelope.gain(start + index as u64));
-        for (source, files) in &mut self.audio {
-            files.write(source.block(&self.engine), &gains, &mut self.storage)?;
-        }
+        self.write()?;
         if let Some(midi) = &mut self.midi {
             for timed in self.engine.events() {
                 midi.add(timed);
             }
+        }
+        Ok(())
+    }
+
+    /// Writes the audio of the block rendered last, unless it still belongs to the time before the
+    /// stretch.
+    fn write(&mut self) -> io::Result<()> {
+        let is_early = self.time() - self.written <= self.engine.output_latency() as u64;
+        let gains = array::from_fn(|index| self.envelope.gain(self.written + index as u64));
+        for part in &mut self.audio {
+            part.waiting
+                .push_back(part.source.block(&self.engine).clone());
+            if let Some(block) = part.waiting.pop_front()
+                && !is_early
+            {
+                part.files.write(&block, &gains, &mut self.storage)?;
+            }
+        }
+        if !is_early {
+            self.written = self.written + BLOCK as u64;
         }
         Ok(())
     }
@@ -207,8 +247,14 @@ impl<S: Storage> Export<S> {
     /// When a file cannot be written.
     pub fn finish(mut self) -> io::Result<S> {
         let end = self.time();
-        for (_, files) in self.audio {
-            files.finish()?;
+        // What comes after the end only pushes out the sound that is still on its way.
+        self.engine.ring_out();
+        while self.written < end {
+            self.engine.render();
+            self.write()?;
+        }
+        for part in self.audio {
+            part.files.finish()?;
         }
         if let Some(midi) = self.midi {
             midi.finish(end, BufWriter::new(self.storage.create("notes.mid")?))?;

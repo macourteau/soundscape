@@ -27,7 +27,7 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 ![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
 (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
-The routing is fixed. Any effect fits any slot on a track, an element bus, an effect bus or the master. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
 
 A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
@@ -101,7 +101,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Decision | Alternatives rejected | Reason |
 |---|---|---|
 | Engine in a Worker, 200 ms ahead | Engine on the audio thread | Seeking, saving and planning can then never cause a dropout. Tested in Chromium without shared memory: no gaps at 50 to 200 ms. |
-| Fixed routing with open slots | General node graph | Gives effects at every level, with a known order and state size |
+| Buses with a destination and sends, set in a table | Routing the listener can change | Any bus can feed another, with a known order and state size. Feedback stays inside effects such as the echo |
 | Reverb and echo shared by default | One per track | A second of stereo delay adds 375 KB to every snapshot |
 | Snapshots plus control log | Keeping the audio | An hour of audio needs 1.4 GB and cannot be continued differently |
 | "Keep current settings" takes effect at the target | Applying it 30 seconds earlier | Every branch then replays exactly, and one procedure serves all three choices. Echoes of the old settings fade within seconds. |
