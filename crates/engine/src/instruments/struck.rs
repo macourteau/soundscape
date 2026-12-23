@@ -592,7 +592,8 @@ mod tests {
         let medium = upper(0.5, 100);
         assert!(upper(0.0, 100) < medium * 0.6);
         assert!(upper(1.0, 100) > medium * 1.5);
-        assert!(upper(0.5, 30) < medium * 0.8);
+        let soft = upper(0.5, 70) / medium;
+        assert!((0.6..0.9).contains(&soft), "{soft}");
     }
 
     #[test]

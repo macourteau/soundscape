@@ -217,7 +217,9 @@ mod tests {
     fn nothing_clicks_when_notes_start_change_and_end() {
         let mut player = player();
         player.strike(HIGH, 127);
-        let held = player.play(2.0).sharpest_bend();
+        let attack = player.play(1.0).sharpest_bend();
+        let held = player.play(1.0).sharpest_bend();
+        assert!(attack < held * 1.2, "{attack} {held}");
         player.strike(LOW, 127);
         assert!(player.play(0.5).sharpest_bend() < held * 1.1);
         player.strike(HIGH, 127);
