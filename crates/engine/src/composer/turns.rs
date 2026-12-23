@@ -3,9 +3,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    clock::{BEAT, TICK},
     line::{
-        Figure, LONGEST_FIGURE, Line, Moment, Planned,
+        Figure, LONGEST_FIGURE, Line, Moment, Planned, TICK,
         Tone::{Anywhere, Steps},
     },
     stage::Stage,
@@ -17,12 +16,13 @@ use crate::{
     event::Velocity,
     harmony::{Pitch, PitchClassSet},
     scenes::Amount,
+    transport::Transport,
 };
 
 /// A turn holds at most one figure, and every figure ends within its turn.
-const TURN: u64 = 16 * BEAT;
+const TURN: u64 = 16 * Transport::BEAT;
 const TURN_TICKS: u64 = TURN / TICK;
-const BEAT_TICKS: u64 = BEAT / TICK;
+const BEAT_TICKS: u64 = Transport::BEAT / TICK;
 
 /// The leads may take one turn in this many. The others are for the bells.
 const LEADS_ONE_IN: u64 = 4;
@@ -99,7 +99,7 @@ pub(super) struct Turns {
 
 impl Turns {
     pub(super) fn play(&mut self, stage: &mut Stage<'_>) {
-        let turn = stage.clock.stretch(TURN);
+        let turn = stage.now.stretch(TURN);
         if self.written.replace(turn) != Some(turn) {
             let figure = |style, plays| {
                 if plays {
@@ -156,8 +156,8 @@ fn write(style: &Style, turn: u64, pulse: Amount, chance: Chance) -> Figure {
 
     let first_beat = choose(0, "beat", spare_beats as usize) as u64;
     let looseness = 1000 - u64::from(pulse.thousandths());
-    let late = choose(0, "late", 1000) as u64 * looseness * (BEAT / 1_000_000);
-    let begins = turn * TURN + first_beat * BEAT + late;
+    let late = choose(0, "late", 1000) as u64 * looseness * (Transport::BEAT / 1_000_000);
+    let begins = turn * TURN + first_beat * Transport::BEAT + late;
 
     let mut index = 0;
     notes.map(|note| {

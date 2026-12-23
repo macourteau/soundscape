@@ -27,6 +27,15 @@ struct HeldNote {
 }
 
 impl Playing {
+    /// More notes than the elements hold together.
+    const ROOM: usize = 24;
+
+    /// Makes room for new notes, so that following them allocates no memory.
+    pub(crate) fn make_room(&mut self) {
+        self.held
+            .reserve(Self::ROOM.saturating_sub(self.held.len()));
+    }
+
     /// The events that lead from silence to this moment.
     #[must_use]
     pub fn events(&self) -> Vec<Event> {

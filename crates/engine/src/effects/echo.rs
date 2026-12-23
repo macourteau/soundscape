@@ -142,7 +142,7 @@ impl Echo {
 
 impl Effect for Echo {
     fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
-        let wanted = self.settings.interval.frames(music.tempo);
+        let wanted = self.settings.interval.frames(music.transport.tempo());
         if self.incoming.is_none() && wanted != self.distance {
             self.incoming = Some((wanted, CROSSFADE));
         }
@@ -160,13 +160,14 @@ mod tests {
     use crate::{
         audio::BLOCK,
         test_sound::{level_at, noise, sine},
+        transport::Transport,
     };
 
     const FEEDBACK: f32 = 0.45;
 
     fn at(tempo: Tempo) -> Music {
         Music {
-            tempo,
+            transport: Transport::start(tempo),
             ..Music::default()
         }
     }

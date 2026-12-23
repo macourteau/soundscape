@@ -31,17 +31,20 @@ pub(crate) struct WavFiles<S: Storage> {
     /// Blocks written to the current file.
     blocks: u32,
     most_blocks: u32,
+    /// Names of the files that hold clipped samples.
+    clipped: Vec<String>,
 }
 
 impl<S: Storage> WavFiles<S> {
     /// Creates the first file, `name.wav`. Later ones are `name-2.wav` and so on.
     pub(crate) fn create(name: String, storage: &mut S) -> io::Result<Self> {
         Ok(Self {
-            writer: open(&format!("{name}.wav"), storage)?,
+            writer: open(&file_name(&name, 1), storage)?,
             name,
             part: 1,
             blocks: 0,
             most_blocks: MOST_BLOCKS,
+            clipped: Vec::new(),
         })
     }
 
@@ -55,24 +58,42 @@ impl<S: Storage> WavFiles<S> {
         if self.blocks == self.most_blocks {
             self.part += 1;
             self.blocks = 0;
-            let next = open(&format!("{}-{}.wav", self.name, self.part), storage)?;
+            let next = open(&file_name(&self.name, self.part), storage)?;
             let full = mem::replace(&mut self.writer, next);
             full.finalize().map_err(into_io)?;
         }
+        let mut clips = false;
         for ((left, right), gain) in block.left.iter().zip(&block.right).zip(gains) {
             for sample in [left, right] {
-                let sample = (sample * gain * FULL_SCALE).round();
+                let sample = sample * gain;
+                clips |= sample.abs() > 1.0;
+                let sample = (sample * FULL_SCALE).round();
                 let sample = sample.clamp(-FULL_SCALE, FULL_SCALE - 1.0) as i32;
                 self.writer.write_sample(sample).map_err(into_io)?;
             }
         }
         self.blocks += 1;
+        if clips {
+            let name = file_name(&self.name, self.part);
+            if self.clipped.last() != Some(&name) {
+                self.clipped.push(name);
+            }
+        }
         Ok(())
     }
 
-    /// Completes the last file.
-    pub(crate) fn finish(self) -> io::Result<()> {
-        self.writer.finalize().map_err(into_io)
+    /// Completes the last file and returns the names of those that hold clipped samples.
+    pub(crate) fn finish(self) -> io::Result<Vec<String>> {
+        self.writer.finalize().map_err(into_io)?;
+        Ok(self.clipped)
+    }
+}
+
+/// The name of one of the files, counted from 1.
+fn file_name(name: &str, part: u32) -> String {
+    match part {
+        1 => format!("{name}.wav"),
+        _ => format!("{name}-{part}.wav"),
     }
 }
 
@@ -122,7 +143,7 @@ mod tests {
             wav.write(&constant(left, right), &gains, &mut memory)
                 .expect("a written block");
         }
-        wav.finish().expect("a finished file");
+        assert_eq!(wav.finish().expect("a finished file"), ["mix.wav"]);
         let samples = samples(&memory, "mix.wav");
         assert_eq!(samples.len(), 4 * BLOCK);
         assert_eq!(samples[..4], [1 << 22, -(1 << 21), 1 << 21, -(1 << 20)]);
@@ -139,7 +160,7 @@ mod tests {
             wav.write(&constant(level, level), &FULL, &mut memory)
                 .expect("a written block");
         }
-        wav.finish().expect("a finished file");
+        assert_eq!(wav.finish().expect("a finished file"), [""; 0]);
         let first_of_blocks = |name| -> Vec<i32> {
             let samples = samples(&memory, name).into_iter();
             samples.step_by(2 * BLOCK).map(|s| s >> 20).collect()
@@ -148,6 +169,23 @@ mod tests {
         assert_eq!(first_of_blocks("mix.wav"), [0, 1]);
         assert_eq!(first_of_blocks("mix-2.wav"), [2, 3]);
         assert_eq!(first_of_blocks("mix-3.wav"), [4]);
+    }
+
+    #[test]
+    fn each_clipped_file_is_named_once() {
+        let mut memory = Memory::default();
+        let mut wav = WavFiles::create("bells".into(), &mut memory).expect("a file");
+        wav.most_blocks = 3;
+        // Exactly full scale is not too loud, and neither is a sound that the gain lowers.
+        let quiet = [0.5; BLOCK];
+        let blocks = [(1.0, &FULL), (1.5, &quiet), (0.0, &FULL)];
+        let louder = [(0.0, &FULL), (1.01, &FULL), (-1.01, &FULL)];
+        for (level, gains) in [blocks, louder, louder].concat() {
+            wav.write(&constant(0.0, level), gains, &mut memory)
+                .expect("a written block");
+        }
+        let clipped = wav.finish().expect("a finished file");
+        assert_eq!(clipped, ["bells-2.wav", "bells-3.wav"]);
     }
 
     /// A disk without any space left.

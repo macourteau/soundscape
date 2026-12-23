@@ -68,7 +68,7 @@ fn render(manner: Manner) -> Memory {
     while !export.is_done() {
         export.render().expect("a written block");
     }
-    export.finish().expect("finished files")
+    export.finish().expect("finished files").storage
 }
 
 /// The samples of a file, left and right alternating.
@@ -215,7 +215,8 @@ fn control_changes_belong_to_the_stretch_only() {
     export.render().expect("a block");
     assert!(!export.is_done());
     assert!(export.apply(invalid).is_ok());
-    assert_eq!(export.finish().expect("no files").names(), [""; 0]);
+    let finished = export.finish().expect("no files");
+    assert_eq!(finished.storage.names(), [""; 0]);
 }
 
 /// A note as (track, key, start, end), in seconds from the start of the stretch.

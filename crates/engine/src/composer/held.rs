@@ -3,12 +3,16 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    clock::seconds,
     plan::Step,
     stage::{Held, Stage},
     voicing::VOICES,
 };
-use crate::{element::Element, event::Velocity, harmony::Pitch, time::SampleTime};
+use crate::{
+    element::Element,
+    event::Velocity,
+    harmony::Pitch,
+    time::{SampleTime, seconds},
+};
 
 /// Held notes are played at the strength that instruments are balanced for.
 const STRENGTH: Velocity = Velocity(100);
@@ -43,7 +47,7 @@ pub(super) struct HeldParts([[Option<Held>; VOICES]; ELEMENTS.len()]);
 
 impl HeldParts {
     pub(super) fn play(&mut self, stage: &mut Stage<'_>) {
-        let start = stage.clock.time;
+        let start = stage.now.time();
         let harmony = stage.harmony;
         for (element, voices) in ELEMENTS.into_iter().zip(&mut self.0) {
             let mut wanted = wanted(stage, element, harmony.current());
@@ -54,7 +58,7 @@ impl HeldParts {
                 }
             }
             hold(voices, wanted, start, stage, element);
-            if let Some(step) = harmony.change_in(stage.clock) {
+            if let Some(step) = harmony.change_in(stage.now) {
                 let wanted = self::wanted(stage, element, step);
                 hold(voices, wanted, step.start, stage, element);
             }

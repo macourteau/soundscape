@@ -55,20 +55,8 @@ pub(crate) fn scaled(
     })
 }
 
-/// What came out of an effect.
-pub(crate) struct Heard {
-    pub(crate) left: Vec<f32>,
-    pub(crate) right: Vec<f32>,
-}
-
-impl Heard {
-    pub(crate) fn peak(&self) -> f32 {
-        peak(&self.left).max(peak(&self.right))
-    }
-}
-
 /// Runs a sound through a new effect.
-pub(crate) fn run(effect: EffectSettings, sound: impl Iterator<Item = StereoBlock>) -> Heard {
+pub(crate) fn run(effect: EffectSettings, sound: impl Iterator<Item = StereoBlock>) -> Recording {
     let mut chain = EffectChain::new(&[SlotSettings::only(effect)]);
     run_chain(&mut chain, sound)
 }
@@ -77,11 +65,8 @@ pub(crate) fn run(effect: EffectSettings, sound: impl Iterator<Item = StereoBloc
 pub(crate) fn run_chain(
     chain: &mut EffectChain,
     sound: impl Iterator<Item = StereoBlock>,
-) -> Heard {
-    let mut heard = Heard {
-        left: Vec::new(),
-        right: Vec::new(),
-    };
+) -> Recording {
+    let mut heard = Recording::default();
     for mut block in sound {
         chain.process(&Music::default(), &mut block);
         heard.left.extend(block.left);
@@ -102,19 +87,23 @@ pub(crate) fn steepest_step(samples: &[f32]) -> f32 {
     steps.fold(0.0, f32::max)
 }
 
-/// Level of the sound around one frequency, in decibels. A full-scale sine is at 0.
+/// Amplitude of the sound around one frequency. A full-scale sine has 1.
 ///
 /// The smooth window keeps loud sound elsewhere from leaking in.
-pub(crate) fn level_at(samples: &[f32], frequency: f64) -> f64 {
+fn amplitude(samples: &[f32], hertz: f64) -> f64 {
     let mut sum = [0.0; 2];
     for (i, &sample) in samples.iter().enumerate() {
         let window = 1.0 - (TAU * i as f64 / samples.len() as f64).cos();
-        let angle = (frequency * i as f64 / f64::from(SAMPLE_RATE)).fract() * TAU;
+        let angle = (hertz * i as f64 / f64::from(SAMPLE_RATE)).fract() * TAU;
         sum[0] += f64::from(sample) * window * angle.cos();
         sum[1] += f64::from(sample) * window * angle.sin();
     }
-    let amplitude = 2.0 * sum[0].hypot(sum[1]) / samples.len() as f64;
-    20.0 * amplitude.max(1e-12).log10()
+    2.0 * sum[0].hypot(sum[1]) / samples.len() as f64
+}
+
+/// The [`amplitude`] in decibels.
+pub(crate) fn level_at(samples: &[f32], hertz: f64) -> f64 {
+    20.0 * amplitude(samples, hertz).max(1e-12).log10()
 }
 
 /// Power at every multiple of [`SAMPLE_RATE`] / `samples.len()`, up to half the sample rate, with
@@ -147,4 +136,131 @@ fn transform(input: &[[f64; 2]]) -> Vec<[f64; 2]> {
         output[k + half] = [a - re, b - im];
     }
     output
+}
+
+/// What an instrument played, or what came out of an effect.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct Recording {
+    pub(crate) left: Vec<f32>,
+    pub(crate) right: Vec<f32>,
+}
+
+impl Recording {
+    pub(crate) fn peak(&self) -> f32 {
+        peak(&self.left).max(peak(&self.right))
+    }
+
+    /// The largest difference between two neighbouring samples.
+    pub(crate) fn steepest(&self) -> f32 {
+        steepest_step(&self.left).max(steepest_step(&self.right))
+    }
+
+    /// The sharpest bend between neighbouring samples. It shows a click that is too weak to be
+    /// steep.
+    pub(crate) fn sharpest_bend(&self) -> f32 {
+        let triples = self.left.windows(3).chain(self.right.windows(3));
+        triples.fold(0.0, |bend, s| bend.max((s[0] - 2.0 * s[1] + s[2]).abs()))
+    }
+
+    /// The same with the sides exchanged, for measuring the right one.
+    pub(crate) fn swapped(&self) -> Self {
+        Self {
+            left: self.right.clone(),
+            right: self.left.clone(),
+        }
+    }
+
+    /// Share of the left side's energy that lies between two frequencies, in decibels.
+    pub(crate) fn share(&self, low: f64, high: f64) -> f32 {
+        let resolution = f64::from(SAMPLE_RATE) / self.left.len() as f64;
+        let bins = ((high - low) / resolution) as usize;
+        let band = (0..bins).map(|bin| self.amplitude(low + bin as f64 * resolution).powi(2) / 3.0);
+        let all = self.left.iter().map(|s| s * s).sum::<f32>() / self.left.len() as f32;
+        10.0 * (band.sum::<f32>() / all).log10()
+    }
+
+    /// This recording with another one straight after it.
+    pub(crate) fn then(mut self, next: Self) -> Self {
+        self.left.extend(next.left);
+        self.right.extend(next.right);
+        self
+    }
+
+    /// The part from one second to another.
+    pub(crate) fn between(&self, start: f32, end: f32) -> Self {
+        let [start, end] = [start, end].map(|time| (time * SAMPLE_RATE as f32) as usize);
+        Self {
+            left: self.left[start..end].to_vec(),
+            right: self.right[start..end].to_vec(),
+        }
+    }
+
+    /// Depth of the strongest regular change of level at 2 to 8 times per second, as a share of the
+    /// level itself. Tones closer than about 60 Hz to each other would disturb it.
+    pub(crate) fn tremble(&self) -> f64 {
+        const RATE: usize = 32;
+        let window = SAMPLE_RATE as usize / RATE;
+        let power = |chunk: &[f32]| chunk.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+        let levels: Vec<_> = self.left.chunks_exact(window).map(power).collect();
+        let mean = levels.iter().sum::<f64>() / levels.len() as f64;
+        let depth = |hertz: f64| {
+            let (mut cos, mut sin) = (0.0, 0.0);
+            for (index, level) in levels.iter().enumerate() {
+                let hann = 1.0 - (TAU * index as f64 / levels.len() as f64).cos();
+                let angle = TAU * hertz * index as f64 / RATE as f64;
+                cos += (level / mean - 1.0) * hann * angle.cos();
+                sin += (level / mean - 1.0) * hann * angle.sin();
+            }
+            // Half, because the level is the root of the power.
+            cos.hypot(sin) / levels.len() as f64
+        };
+        (20..=80)
+            .map(|tenths| depth(f64::from(tenths) / 10.0))
+            .fold(0.0, f64::max)
+    }
+
+    /// Amplitude of one frequency on the left, averaged over the whole recording.
+    pub(crate) fn amplitude(&self, hertz: f64) -> f32 {
+        amplitude(&self.left, hertz) as f32
+    }
+
+    /// Loudness in LUFS over the whole recording, without gates (ITU-R BS.1770).
+    pub(crate) fn loudness(&self) -> f32 {
+        let power = |samples: &[f32]| {
+            let mut treble = Biquad::new(
+                [1.535_124_9, -2.691_696_2, 1.198_392_8],
+                [-1.690_659_3, 0.732_480_8],
+            );
+            let mut high_pass = Biquad::new([1.0, -2.0, 1.0], [-1.990_047_5, 0.990_072_3]);
+            let weighted = samples
+                .iter()
+                .map(|&sample| high_pass.next(treble.next(sample.into())));
+            weighted.map(|sample| sample * sample).sum::<f64>() / samples.len() as f64
+        };
+        let power = power(&self.left) + power(&self.right);
+        (10.0 * power.log10() - 0.691) as f32
+    }
+}
+
+struct Biquad {
+    ahead: [f64; 3],
+    back: [f64; 2],
+    state: [f64; 2],
+}
+
+impl Biquad {
+    const fn new(ahead: [f64; 3], back: [f64; 2]) -> Self {
+        Self {
+            ahead,
+            back,
+            state: [0.0; 2],
+        }
+    }
+
+    fn next(&mut self, input: f64) -> f64 {
+        let output = self.ahead[0] * input + self.state[0];
+        self.state[0] = self.ahead[1] * input - self.back[0] * output + self.state[1];
+        self.state[1] = self.ahead[2] * input - self.back[1] * output;
+        output
+    }
 }

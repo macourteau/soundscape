@@ -9,7 +9,7 @@ mod midi;
 mod storage;
 mod wav;
 
-pub use export::{Contents, Export, Manner};
+pub use export::{Contents, Export, Finished, Manner};
 pub use storage::Storage;
 
 use std::fmt::Debug;

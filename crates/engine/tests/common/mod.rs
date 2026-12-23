@@ -2,9 +2,12 @@
 
 #![allow(dead_code, reason = "each test file uses a part of it")]
 
+pub(crate) mod listener;
+
 use std::collections::HashMap;
 
 use soundscape_engine::{
+    Transport,
     audio::{BLOCK, SAMPLE_RATE},
     chance::Chance,
     composer::Composer,
@@ -42,7 +45,7 @@ pub(crate) fn level(element: Element, level: u16) -> ControlChange {
 pub(crate) struct Desk {
     pub composer: Composer,
     pub controls: Controls,
-    pub time: SampleTime,
+    pub transport: Transport,
     pub events: Vec<TimedEvent>,
 }
 
@@ -50,8 +53,8 @@ impl Desk {
     pub(crate) fn new(seed: u32, controls: Controls) -> Self {
         Self {
             composer: Composer::new(Chance::new(seed)),
+            transport: Transport::start(controls.tempo),
             controls,
-            time: SampleTime(0),
             events: Vec::new(),
         }
     }
@@ -59,9 +62,10 @@ impl Desk {
     /// Composes this many more seconds.
     pub(crate) fn play(&mut self, seconds: u64) -> &mut Self {
         for _ in 0..seconds * SECOND / BLOCK as u64 {
+            let now = self.transport.steer(self.controls.tempo);
             let controls = self.controls.musical();
-            self.composer.compose(self.time, controls, &mut self.events);
-            self.time = self.time + BLOCK as u64;
+            self.composer.compose(now, controls, &mut self.events);
+            self.transport = now.after_block();
         }
         self
     }
@@ -72,7 +76,7 @@ impl Desk {
     }
 
     pub(crate) fn transcript(&self) -> Transcript {
-        Transcript::new(&self.events, self.time)
+        Transcript::new(&self.events, self.transport.time())
     }
 }
 

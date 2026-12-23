@@ -31,6 +31,11 @@ impl Sub for SampleTime {
     }
 }
 
+/// A duration in samples.
+pub(crate) const fn seconds(seconds: u32) -> u64 {
+    seconds as u64 * SAMPLE_RATE as u64
+}
+
 /// Speed of the beat, in thousandths of a beat per minute.
 ///
 /// A whole number, so that every processor places every beat on the same sample.
