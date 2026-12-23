@@ -70,6 +70,16 @@ pub struct Export<S: Storage> {
     storage: S,
 }
 
+/// A finished export.
+#[derive(Debug)]
+pub struct Finished<S> {
+    /// Holds the files.
+    pub storage: S,
+    /// Names of the audio files with samples beyond full scale, which were cut off there. The
+    /// master keeps the mix below it, but nothing keeps a stem.
+    pub clipped: Vec<String>,
+}
+
 /// What an audio file holds.
 #[derive(Clone, Copy)]
 enum Source {
@@ -239,13 +249,12 @@ impl<S: Storage> Export<S> {
         Ok(())
     }
 
-    /// Completes the files, which end here even if the stretch does not, and gives back the
-    /// storage.
+    /// Completes the files, which end here even if the stretch does not.
     ///
     /// # Errors
     ///
     /// When a file cannot be written.
-    pub fn finish(mut self) -> io::Result<S> {
+    pub fn finish(mut self) -> io::Result<Finished<S>> {
         let end = self.engine.transport();
         // What comes after the end only pushes out the sound that is still on its way.
         self.engine.ring_out();
@@ -253,13 +262,17 @@ impl<S: Storage> Export<S> {
             self.engine.render();
             self.write()?;
         }
+        let mut clipped = Vec::new();
         for part in self.audio {
-            part.files.finish()?;
+            clipped.extend(part.files.finish()?);
         }
         if let Some(midi) = self.midi {
             midi.finish(end, BufWriter::new(self.storage.create("notes.mid")?))?;
         }
-        Ok(self.storage)
+        Ok(Finished {
+            storage: self.storage,
+            clipped,
+        })
     }
 }
 
@@ -301,7 +314,35 @@ fn rise(position: u64, length: u64) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use soundscape_engine::scenes::Scene;
+
     use super::*;
+    use crate::memory::Memory;
+
+    #[test]
+    fn clipped_files_are_named_at_the_end() {
+        let engine = Engine::new(1, Scene::Everyday.controls());
+        let contents = Contents {
+            mix: true,
+            stems: true,
+            midi: false,
+        };
+        let storage = Memory::default();
+        let export = Export::new(engine, SECOND, Manner::AsHeard, contents, storage);
+        let mut export = export.expect("new files");
+        // Written directly, because no setting of the controls makes a stem this loud.
+        let loud = StereoBlock {
+            left: [1.5; BLOCK],
+            ..StereoBlock::SILENCE
+        };
+        for part in &mut export.audio[3..5] {
+            part.files
+                .write(&loud, &[1.0; BLOCK], &mut export.storage)
+                .expect("a written block");
+        }
+        let finished = export.finish().expect("finished files");
+        assert_eq!(finished.clipped, ["drone.wav", "pads.wav"]);
+    }
 
     #[test]
     fn envelope_is_silent_at_both_ends_and_full_between_the_fades() {
