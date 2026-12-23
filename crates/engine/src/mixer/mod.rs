@@ -464,6 +464,29 @@ mod tests {
     }
 
     #[test]
+    fn a_quick_fade_continues_exactly_from_a_snapshot() {
+        let mut desk = Desk::new(1000);
+        for id in 1..=3 {
+            desk.block(&[(0, INSTRUMENT), (0, note_on(id))]);
+            desk.listen(1, DRONE);
+        }
+        desk.block(&[(0, INSTRUMENT)]);
+        for _ in 0..90 {
+            desk.block(&[]);
+        }
+        let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
+        let mut copy = Desk {
+            mixer: postcard::from_bytes(&bytes).expect("a valid copy"),
+            ..desk
+        };
+        for _ in 0..375 {
+            desk.block(&[]);
+            copy.block(&[]);
+            assert_eq!(desk.mixer.output(), copy.mixer.output());
+        }
+    }
+
+    #[test]
     fn only_drone_and_bass_lose_their_width_in_the_lows() {
         let mut mixer = Desk::new(1000).mixer;
         for (element, bus) in mixer.elements.iter_mut() {
