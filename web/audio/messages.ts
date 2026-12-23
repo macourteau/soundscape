@@ -2,12 +2,22 @@ import type { Command, Update } from './wasm/soundscape_wasm';
 
 // `Element` and `Event` are also names of browser types.
 export type {
+  Amount,
+  BassStyle,
+  Chord,
   Command,
   ControlChange,
   Element as SoundElement,
   Event as SoundEvent,
+  HarmonicPlan,
+  InstrumentId,
+  LevelRange,
+  Levels,
+  LoggedChange,
+  Mode,
   Offer,
   Reach,
+  SampleTime,
   SeekChoice,
   SeekProgress,
   TimedEvent,
