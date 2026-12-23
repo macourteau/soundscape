@@ -1,0 +1,55 @@
+//! Controls, their ranges, and the scenes that set them all at once.
+
+mod controls;
+
+pub use controls::{
+    Amount, AmountOutOfRange, BassStyle, ControlChange, ControlError, Controls, LevelRange,
+    LevelRangeReversed, MusicalControls,
+};
+
+use crate::{
+    element::{Element, PerElement},
+    harmony::{Mode, PitchClass},
+    instruments::InstrumentSet,
+    time::Tempo,
+};
+
+/// A named value for every control, with the instruments each element may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scene {
+    /// The default: mostly texture, with a loose pulse and few events.
+    Everyday,
+}
+
+impl Scene {
+    /// The value of every control in this scene.
+    #[must_use]
+    pub fn controls(self) -> Controls {
+        match self {
+            Self::Everyday => Controls {
+                levels: PerElement::from_fn(|element| match element {
+                    Element::Noise => LevelRange::between(250, 350),
+                    Element::TunedNoise => LevelRange::between(200, 450),
+                    Element::Drone | Element::Bass => LevelRange::between(600, 600),
+                    Element::Pads => LevelRange::between(550, 800),
+                    Element::Bells => LevelRange::between(450, 700),
+                    Element::Leads => LevelRange::between(350, 600),
+                    Element::Percussion => LevelRange::between(0, 0),
+                }),
+                instruments: PerElement::from_fn(InstrumentSet::all_for),
+                brightness: Amount::permille(460),
+                tempo: Tempo::from_bpm(60),
+                eventfulness: Amount::permille(460),
+                temperature: Amount::permille(420),
+                pulse: Amount::permille(300),
+                bass_style: BassStyle::Long,
+                key: PitchClass::D,
+                mode: Mode::Dorian,
+                key_may_change: false,
+                mode_may_change: true,
+                reverb: Amount::permille(600),
+                echo: Amount::permille(350),
+            },
+        }
+    }
+}

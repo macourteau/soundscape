@@ -1,0 +1,173 @@
+//! Instruments turn notes into sound.
+//!
+//! To add one: write its module with a type that implements [`Instrument`], then add it to
+//! [`InstrumentId`] and [`AnyInstrument`]. The compiler points at every place that needs it.
+
+mod tone;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    audio::StereoMut,
+    effects::SlotSettings,
+    element::Element,
+    event::{Note, NoteId},
+    music::Music,
+};
+use tone::Tone;
+
+/// A synthesis method that is playing.
+///
+/// All of its state must be serialized, because a snapshot copies it, except caches that can be
+/// computed again. It must not allocate memory after it is created.
+pub trait Instrument {
+    /// Starts a note on the next sample rendered. The note keeps the envelope and harmonics that
+    /// the profile has at this moment.
+    fn note_on(&mut self, note: Note, profile: &Profile, music: &Music);
+
+    /// Releases a note. A note the instrument is not playing is ignored: after a change of
+    /// instrument, releases reach both the outgoing and the incoming one.
+    fn note_off(&mut self, id: NoteId);
+
+    /// Adds the next `out.left.len()` samples to `out`.
+    ///
+    /// The length varies up to one block, because blocks are split where events happen.
+    fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>);
+
+    /// Whether every note has faded, so that an outgoing instrument can be removed.
+    fn is_silent(&self) -> bool;
+}
+
+/// The settings of a synthesis method that make it a particular instrument.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Profile {
+    /// Seconds until a note is close to its full level.
+    pub attack: f32,
+    /// Seconds until a released note is close to silence.
+    pub release: f32,
+    /// Strength of the upper harmonics, from 0 to 1.
+    pub brightness: f32,
+    /// How much of the sound goes to the shared reverb.
+    pub reverb_send: f32,
+    /// How much of the sound goes to the shared echo.
+    pub echo_send: f32,
+}
+
+/// What an instrument is made of.
+#[derive(Debug)]
+pub struct Definition {
+    /// The element it plays.
+    pub element: Element,
+    /// Its settings.
+    pub profile: Profile,
+    /// The effects on its track, in order.
+    pub effects: &'static [SlotSettings],
+}
+
+/// Names an instrument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum InstrumentId {
+    /// A plain tone for the drone.
+    Tone,
+}
+
+impl InstrumentId {
+    /// Every instrument.
+    pub const ALL: [Self; 1] = [Self::Tone];
+
+    /// What the instrument is made of.
+    #[must_use]
+    pub const fn definition(self) -> &'static Definition {
+        match self {
+            Self::Tone => &tone::DEFINITION,
+        }
+    }
+
+    /// Creates the instrument, silent.
+    #[must_use]
+    pub fn build(self) -> AnyInstrument {
+        match self {
+            Self::Tone => AnyInstrument::Tone(Tone::default()),
+        }
+    }
+}
+
+/// Any instrument, in a form a snapshot can hold.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum AnyInstrument {
+    /// See [`InstrumentId::Tone`].
+    Tone(Tone),
+}
+
+impl AnyInstrument {
+    /// The instrument inside.
+    #[must_use]
+    pub fn get(&self) -> &dyn Instrument {
+        match self {
+            Self::Tone(tone) => tone,
+        }
+    }
+
+    /// The instrument inside, for playing.
+    pub fn get_mut(&mut self) -> &mut dyn Instrument {
+        match self {
+            Self::Tone(tone) => tone,
+        }
+    }
+}
+
+/// A set of instruments. In messages it is a list.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+#[serde(from = "Vec<InstrumentId>", into = "Vec<InstrumentId>")]
+pub struct InstrumentSet(#[cfg_attr(feature = "typescript", tsify(type = "InstrumentId[]"))] u64);
+
+impl InstrumentSet {
+    /// Every instrument that can play this element.
+    #[must_use]
+    pub fn all_for(element: Element) -> Self {
+        InstrumentId::ALL
+            .into_iter()
+            .filter(|id| id.definition().element == element)
+            .collect()
+    }
+
+    /// Whether the set holds no instrument.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether every instrument in this set is also in `other`.
+    #[must_use]
+    pub const fn is_subset_of(self, other: Self) -> bool {
+        self.0 & !other.0 == 0
+    }
+
+    /// The instruments in the set, always in the same order.
+    pub fn iter(self) -> impl Iterator<Item = InstrumentId> {
+        InstrumentId::ALL
+            .into_iter()
+            .filter(move |&id| self.0 & (1 << id as u64) != 0)
+    }
+}
+
+impl FromIterator<InstrumentId> for InstrumentSet {
+    fn from_iter<I: IntoIterator<Item = InstrumentId>>(ids: I) -> Self {
+        Self(ids.into_iter().fold(0, |bits, id| bits | 1 << id as u64))
+    }
+}
+
+impl From<Vec<InstrumentId>> for InstrumentSet {
+    fn from(ids: Vec<InstrumentId>) -> Self {
+        ids.into_iter().collect()
+    }
+}
+
+impl From<InstrumentSet> for Vec<InstrumentId> {
+    fn from(set: InstrumentSet) -> Self {
+        set.iter().collect()
+    }
+}

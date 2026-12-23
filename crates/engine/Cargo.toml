@@ -1,0 +1,23 @@
+[package]
+name = "soundscape-engine"
+description = "Generates ambient music as blocks of audio and the events behind them"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[features]
+# TypeScript declarations for the types that reach the page.
+typescript = ["dep:tsify", "dep:wasm-bindgen"]
+
+[dependencies]
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tsify = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+
+[dev-dependencies]
+allocation-counter.workspace = true
+
+[lints]
+workspace = true
