@@ -122,11 +122,31 @@ impl Watch {
             return;
         }
         self.reported = Instant::now();
-        let (time, end) = (Time(time.0), self.end);
+        eprintln!("{}", self.progress(Time(time.0)));
+    }
+
+    fn progress(&self, time: Time) -> String {
+        let end = self.end;
         if time < end {
-            eprintln!("At {time} of {end}, {}", self.speed);
+            format!("At {time} of {end}, {}", self.speed)
         } else {
-            eprintln!("At {time}, ringing out after {end}");
+            format!("At {time}, ringing out after {end}")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn progress_tells_the_stretch_from_what_rings_out_after_it() {
+        let second = |number: u64| Time(number * 48_000);
+        let mut watch = Watch::new(second(60));
+        watch.speed.add(Duration::from_millis(1));
+        let during = watch.progress(second(59));
+        assert!(during.starts_with("At 0:59 of 1:00, "), "{during}");
+        let after = watch.progress(second(60));
+        assert_eq!(after, "At 1:00, ringing out after 1:00");
     }
 }

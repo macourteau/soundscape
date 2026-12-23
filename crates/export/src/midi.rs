@@ -86,7 +86,7 @@ impl MidiFile {
                 let text = format!("{}: {}", words(element), words(instrument));
                 self.markers.push((tick, text));
             }
-            Event::NoteOn(note) if channel(note.element).is_some() => {
+            Event::NoteOn(note) => {
                 let key = note.pitch.0.min(127);
                 // MIDI cannot tell two notes of the same key apart, so the earlier one ends here.
                 self.release(tick, |held| held.element == note.element && held.key == key);
@@ -99,7 +99,7 @@ impl MidiFile {
                 });
             }
             Event::NoteOff { id, .. } => self.release(tick, |held| held.id == id),
-            Event::Harmony(_) | Event::Instrument { .. } | Event::NoteOn(_) => {}
+            Event::Harmony(_) | Event::Instrument { .. } => {}
         }
     }
 
@@ -307,6 +307,15 @@ mod tests {
             assert!(away <= 1, "beat {index}: {away} ticks away");
             assert!((note.start - time).abs() < 0.001, "beat {index}");
         }
+    }
+
+    #[test]
+    fn clock_rounds_to_the_nearest_tick_and_tempo() {
+        // At the default tempo of 120, a tick lasts 25 samples.
+        let mut clock = Clock::new();
+        assert_eq!([12, 13, 37, 38].map(|time| clock.tick(time)), [0, 1, 1, 2]);
+        clock.set_tempo(0, Tempo::from_bpm(97));
+        assert_eq!(clock.micros_per_beat, 618_557);
     }
 
     #[test]

@@ -83,7 +83,11 @@ fn changes_are_applied_before_and_during_the_stretch() {
         let change = format!(r#"[{{ "at": "{at}", "set": {{ "tempo": 90000 }} }}]"#);
         fs::write(folder.join("changes.json"), change).expect("a written file");
         let render = "render --start 0:02 --length 2 --midi --changes changes.json";
-        notes.push(files(&folder, render).remove(0).1);
+        let [(path, bytes)] = &files(&folder, render)[..] else {
+            panic!("more than the notes");
+        };
+        assert_eq!(path, "everyday-1/notes.mid");
+        notes.push(bytes.clone());
     }
     assert!(notes[0] != notes[1] && notes[1] != notes[2] && notes[0] != notes[2]);
 }
@@ -137,7 +141,10 @@ fn change_after_the_stretch_is_reported() {
     let folder = folder("outside");
     let change = r#"[{ "at": "2", "set": { "tempo": 90000 } }]"#;
     fs::write(folder.join("changes.json"), change).expect("a written file");
-    let output = soundscape(&folder, "render --length 2 --midi --changes changes.json");
+    let output = soundscape(
+        &folder,
+        "render --start 0.5 --length 1.5 --midi --changes changes.json",
+    );
     let report = String::from_utf8(output.stderr).expect("a text");
-    assert!(report.contains("The change at 0:02 has no effect"));
+    assert!(report.contains("The change at 0:02 has no effect: the stretch ends at 0:02"));
 }

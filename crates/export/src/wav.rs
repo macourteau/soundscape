@@ -90,6 +90,8 @@ fn into_io(error: hound::Error) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Seek, SeekFrom, Write};
+
     use super::*;
     use crate::memory::Memory;
 
@@ -146,6 +148,42 @@ mod tests {
         assert_eq!(first_of_blocks("mix.wav"), [0, 1]);
         assert_eq!(first_of_blocks("mix-2.wav"), [2, 3]);
         assert_eq!(first_of_blocks("mix-3.wav"), [4]);
+    }
+
+    /// A disk without any space left.
+    struct FullDisk;
+
+    impl Storage for FullDisk {
+        type File = Self;
+
+        fn create(&mut self, _name: &str) -> io::Result<Self> {
+            Ok(Self)
+        }
+    }
+
+    impl Write for FullDisk {
+        fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::StorageFull.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Seek for FullDisk {
+        fn seek(&mut self, _to: SeekFrom) -> io::Result<u64> {
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn full_disk_is_reported_even_when_only_the_last_write_meets_it() {
+        let mut wav = WavFiles::create("mix".into(), &mut FullDisk).expect("a file");
+        let written = wav.write(&constant(0.5, 0.5), &FULL, &mut FullDisk);
+        assert!(written.is_ok(), "the block fits in the buffer");
+        let error = wav.finish().expect_err("no space");
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull);
     }
 
     #[test]

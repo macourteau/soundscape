@@ -247,7 +247,8 @@ mod tests {
 
     #[test]
     fn every_note_is_released_once_when_the_music_rings_out() {
-        let mut engine = part_way();
+        let mut engine = part_way().from_silence();
+        engine.render();
         let (time, held) = (engine.time(), engine.playing().releases().count());
         assert!(held > 0);
         engine.ring_out();
