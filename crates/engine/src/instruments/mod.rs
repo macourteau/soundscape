@@ -3,6 +3,7 @@
 //! To add one: write its module with a type that implements [`Instrument`], then add it to
 //! [`InstrumentId`] and [`AnyInstrument`]. The compiler points at every place that needs it.
 
+mod profile;
 mod tone;
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use crate::{
     event::{Note, NoteId},
     music::Music,
 };
+pub use profile::{PARTIALS, Partial, Profile, harmonics};
 use tone::Tone;
 
 /// A synthesis method that is playing.
@@ -36,21 +38,6 @@ pub trait Instrument {
 
     /// Whether every note has faded, so that an outgoing instrument can be removed.
     fn is_silent(&self) -> bool;
-}
-
-/// The settings of a synthesis method that make it a particular instrument.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Profile {
-    /// Seconds until a note is close to its full level.
-    pub attack: f32,
-    /// Seconds until a released note is close to silence.
-    pub release: f32,
-    /// Strength of the upper harmonics, from 0 to 1.
-    pub brightness: f32,
-    /// How much of the sound goes to the shared reverb.
-    pub reverb_send: f32,
-    /// How much of the sound goes to the shared echo.
-    pub echo_send: f32,
 }
 
 /// What an instrument is made of.

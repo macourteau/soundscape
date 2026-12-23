@@ -20,6 +20,7 @@ pub(super) const DEFINITION: Definition = Definition {
         brightness: 0.5,
         reverb_send: 0.4,
         echo_send: 0.2,
+        ..Profile::PLAIN
     },
     effects: &[],
 };
