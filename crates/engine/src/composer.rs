@@ -239,6 +239,15 @@ mod tests {
     }
 
     #[test]
+    fn note_starts_on_the_first_sample_of_its_beat() {
+        let mut desk = Desk::new(1);
+        let tempo = Tempo::try_from(97_000).expect("a valid tempo");
+        desk.apply(ControlChange::Tempo(tempo));
+        // Sixteen beats last 475,051.5 samples.
+        assert_eq!(notes(&desk.compose(15))[1].0, 475_052);
+    }
+
+    #[test]
     fn notes_come_from_the_seed_and_the_key() {
         let play = |seed| notes(&Desk::new(seed).compose(320));
         assert_eq!(play(1), play(1));
