@@ -10,6 +10,8 @@ Each sound's name sits level with its row. "More controls" narrows the timeline 
 
 The next 15 seconds show planned notes for bells, leads, bass and percussion only. Elements that sound continuously have none.
 
+"Save a stretch" offers one choice besides the format: "As heard" (default) or "As a finished piece". The prototype does not show it.
+
 Considered and dropped: the woven cloth, lines linking rows to controls, and an idle mode that hides the controls.
 
 ## Rules

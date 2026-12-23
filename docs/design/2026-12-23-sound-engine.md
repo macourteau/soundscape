@@ -93,7 +93,7 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 The second and third choices start a new branch where they take effect. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control. Further changes stay on the same branch until the next seek, so "Return to where I was" keeps working.
 
-An export renders the timeline as shown, which is always one branch. Audio includes the tails of earlier notes and ends with a short fade. In MIDI, a note already sounding at the start begins with the file, and one still sounding at the end stops there. A live recording captures what was heard, jumps included.
+An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice. A live recording captures what was heard, jumps included.
 
 **Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
 
@@ -116,7 +116,7 @@ An export renders the timeline as shown, which is always one branch. Audio inclu
 | `engine/instruments`, `engine/effects` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
-| `export` | Valid files read back by an independent reader; notes that cross either end | 85% |
+| `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |
 
 `cli`, `wasm` and `web/audio` are thin and are covered below, with only the page faked.
 
