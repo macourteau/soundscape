@@ -104,6 +104,7 @@ Listeners can save their own scenes.
 
 - Record, stop, download. The recording contains what was heard, including seeks, but not master volume.
 - **Save something already heard:** select a stretch of the timeline and export it.
+- **MIDI:** a stretch can also be exported as a standard MIDI file, with one track per melodic or percussive element, plus tempo and note strength. It carries the notes, not the sound: noise, timbre and effects are not part of it.
 - Long recordings are written to browser storage as they go, not held in memory.
 
 ## Running in the background
@@ -122,7 +123,7 @@ The timeline is the main visual. It shows levels, events, harmony and control ch
 
 - The repository is private. A CI build publishes the page to GitHub Pages as a standalone static site: no server, no external requests, and paths that work under a project subfolder. The published page is public even though the source is not.
 - GitHub Pages cannot send custom response headers, so the page must not need shared memory between threads (cross-origin isolation).
-- A command-line renderer that writes audio files may be run from a checkout. It is not published.
+- A command-line renderer that writes audio and MIDI files may be run from a checkout. It is not published.
 
 ## Left out
 

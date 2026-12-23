@@ -1,0 +1,16 @@
+# UX design
+
+Status: in progress. The feature set is in [feature-set.md](feature-set.md); prototypes are in [mocks](mocks/).
+
+## Direction
+
+The page is based on the Score prototype: time runs left to right, with one row per sound and shapes coloured by the chord. The timeline is the main thing on the page. The plain-language description of the sound is a quiet supporting line. It is not a control.
+
+Elements of the Woven prototype may be used where they help: yarns that link each row to its sound, and preview pictures. The Tapestry prototype is not used.
+
+## Rules
+
+- **Nothing shifts.** No element moves because another one changed its text, value or visibility. Every area, value and message has reserved space.
+- **Changes are animated.** Anything that appears, leaves or moves does so with a short transition. With reduced motion, it fades.
+- **Sliders have a fixed size.** A slider's track never depends on its value or on nearby text. While a slider is held, only the pointer moves it.
+- **The seek question may take over.** It is a call to action, so it is large and obvious. The timeline stays visible with the target marked.
