@@ -34,6 +34,8 @@
 | 30 | The reverb runs at half the sample rate | implement, step 3 | Half the work and memory; its sound is dark, so nothing audible is lost |
 | 31 | The reverb moves by mixing its delay lines, not by changing their lengths | implement, step 3 | Held notes are not bent |
 | 32 | The shared echo repeats every beat | implement, step 3 | A beat is never longer than the echo's memory, so the shorter value of decision 16 serves longer intervals only |
-| 33 | The limiter delays the output by 256 samples | implement, step 3 | It has to see a peak before it arrives; exports must line the mix up with stems and notes |
+| 33 | The limiter delays the output by 256 samples | implement, step 3 | It has to see a peak before it arrives |
 | 34 | Pads, drones and basses are sums of sines, not generated wavetables | implement, step 3 | Upper partials of a detuned table beat 2 to 8 times a second; sines detuned in hertz do not. Nothing has to be prepared, so an instrument can start at once |
 | 35 | Darkening an instrument keeps the level of its lowest partial | implement, step 3 | Brightness should not act as a volume control |
+| 36 | Each effect declares its delay, a chain adds them up, and exports shift the mix by the master chain's total | owner's suggestion | As in a DAW: the mix lines up with stems and notes, whatever effects the master has |
+| 37 | Tracks and element buses get delay compensation with the first effect there that needs it; until then a test requires their delay to be zero | owner's suggestion | Only the master has such an effect. The largest delay among all chains is known when building, so it can be fixed and never changes while playing |
