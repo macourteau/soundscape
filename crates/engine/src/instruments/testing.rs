@@ -117,6 +117,13 @@ impl Recording {
         10.0 * (band.sum::<f32>() / all).log10()
     }
 
+    /// This recording with another one straight after it.
+    pub(super) fn then(mut self, next: Self) -> Self {
+        self.left.extend(next.left);
+        self.right.extend(next.right);
+        self
+    }
+
     /// The part from one second to another.
     pub(super) fn between(&self, start: f32, end: f32) -> Self {
         let [start, end] = [start, end].map(|time| (time * SAMPLE_RATE as f32) as usize);

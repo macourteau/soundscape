@@ -348,9 +348,7 @@ mod tests {
             let mut heard = Recording::default();
             for pitch in pitches {
                 player.strike(pitch, 100);
-                let part = player.play(pause);
-                heard.left.extend(part.left);
-                heard.right.extend(part.right);
+                heard = heard.then(player.play(pause));
             }
             let loudness = heard.loudness();
             assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
@@ -633,9 +631,7 @@ mod tests {
         let mut heard = Recording::default();
         for index in 0..60 {
             player.strike(60 + (index * 7 % 12) as u8, 100);
-            let part = player.play(0.03);
-            heard.left.extend(part.left);
-            heard.right.extend(part.right);
+            heard = heard.then(player.play(0.03));
         }
         assert!(heard.peak() < 2.5, "{}", heard.peak());
         let mut single = Player::new(InstrumentId::Bronze);

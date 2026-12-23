@@ -283,9 +283,7 @@ mod tests {
         let mut heard = player.play(0.0);
         for pitch in [69, 72, 77, 74, 69, 72] {
             player.strike(pitch, 100);
-            let part = player.play(2.0);
-            heard.left.extend(part.left);
-            heard.right.extend(part.right);
+            heard = heard.then(player.play(2.0));
         }
         let loudness = heard.loudness();
         assert!((-24.5..-21.5).contains(&loudness), "{loudness}");

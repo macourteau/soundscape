@@ -165,12 +165,14 @@ impl Instrument for TunedNoise {
 mod tests {
     use crate::{
         harmony::{Chord, PitchClass},
-        instruments::{InstrumentId, testing::Player},
+        instruments::{
+            InstrumentId,
+            testing::{Player, Recording},
+        },
     };
 
     /// Mean amplitude of the bands of some notes, given as semitones above A in several octaves.
-    fn level(player: &mut Player, semitones: &[u8]) -> f32 {
-        let heard = player.play(6.0);
+    fn level(heard: &Recording, semitones: &[u8]) -> f32 {
         let hertz = semitones
             .iter()
             .flat_map(|&semitone| [440.0, 880.0].map(|a| a * (f64::from(semitone) / 12.0).exp2()));
@@ -187,17 +189,23 @@ mod tests {
         let mut player = Player::new(InstrumentId::Glassy);
         player.press(60);
         player.play(12.0);
-        let inside = level(&mut player, &first);
-        assert!(level(&mut player, &second) < inside * 0.01);
+        let before = player.play(6.0);
+        let inside = level(&before, &first);
+        assert!(level(&before, &second) < inside * 0.01);
 
         player.music.harmony.chord = Chord::new(PitchClass::D.up(2), &[7]);
-        let during = player.play(2.0);
-        assert!(during.peak() > 0.02, "no gap");
-        assert!(during.steepest() < 0.05, "no click");
-        assert!(level(&mut player, &between) < inside * 0.01, "no slide");
+        let during = player.play(1.0);
+        assert!(level(&during, &first) > inside * 0.3, "no sudden end");
+        let usual = before.steepest();
+        assert!(before.then(during).steepest() < usual * 1.5, "no click");
+        assert!(
+            level(&player.play(6.0), &between) < inside * 0.01,
+            "no slide"
+        );
         player.play(6.0);
-        assert!(level(&mut player, &second) > inside * 0.3);
-        assert!(level(&mut player, &first) < inside * 0.03);
+        let after = player.play(6.0);
+        assert!(level(&after, &second) > inside * 0.3);
+        assert!(level(&after, &first) < inside * 0.03);
     }
 
     #[test]
@@ -205,8 +213,9 @@ mod tests {
         let mut player = Player::new(InstrumentId::Airy);
         player.press(60);
         player.play(12.0);
-        let inside = level(&mut player, &[5, 0]);
-        let outside = level(&mut player, &[2, 9]);
+        let heard = player.play(6.0);
+        let inside = level(&heard, &[5, 0]);
+        let outside = level(&heard, &[2, 9]);
         let ratio = inside / outside;
         assert!((1.5..6.0).contains(&ratio), "{ratio}");
     }
