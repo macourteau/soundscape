@@ -11,11 +11,10 @@ const LANES: usize = 4;
 /// Four sines that fade by themselves, each with its own frequency and decay. For anything that is
 /// struck or plucked.
 ///
-/// Four cost about 0.08 ms per second of sound in WebAssembly. Each is a point that turns around the
-/// origin and closes in on it: four
-/// multiplications per sample and no trigonometry. The frequency cannot be changed without
-/// starting the tone again. Single precision is enough: it shifts a tone by less than a thousandth
-/// of a hertz.
+/// Each is a point that turns around the origin and closes in on it, which takes no trigonometry.
+/// The frequency cannot be changed without starting the tone again. Single precision is enough: it
+/// shifts a tone by less than a thousandth of a hertz. Four cost about 0.08 ms per second of sound
+/// in WebAssembly.
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct DecayingSines {
     x: [f32; LANES],
