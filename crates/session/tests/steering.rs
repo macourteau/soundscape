@@ -236,6 +236,24 @@ fn scene_changed_and_cancelled_while_paused_leaves_nothing_behind() {
     assert_eq!(marks(&host), [(0, SPARSE.to_owned())]);
 }
 
+#[test]
+fn scene_chosen_again_takes_back_what_was_changed_since() {
+    let mut host = Host::new(sparse());
+    host.play(2);
+    host.tell(change_scene());
+    host.play(1);
+    host.set(tempo(90));
+    host.play(1);
+    host.tell(change_scene());
+    host.play(1);
+    let mine = "Mine".to_owned();
+    let begun = [(0, SPARSE.to_owned()), (2, mine.clone()), (4, mine)];
+    assert_eq!(marks(&host), begun);
+    host.tell(change_scene());
+    host.play(1);
+    assert_eq!(marks(&host), begun, "nothing was left to change");
+}
+
 /// The listener stays with the moment at 10 seconds, and playback has come to 20.
 fn while_staying() -> (Host, Moment) {
     let mut host = Host::new(sparse());
@@ -259,6 +277,15 @@ fn staying_is_replayed_kept_or_undone_after_a_seek() {
     assert_eq!(
         temperature(&replayed).holds_until,
         Some(seconds(10 + quarter))
+    );
+
+    // Doing it during the replay takes the place of doing it at 10 seconds.
+    let mut earlier = sought(while_staying().0, 5, SeekChoice::ReplayChanges);
+    earlier.tell(Command::StayLikeThis);
+    earlier.play(3);
+    assert_eq!(
+        temperature(&earlier).holds_until,
+        Some(seconds(9 + quarter))
     );
 
     // It stays near the same moment, for as long as if that was the present one.
