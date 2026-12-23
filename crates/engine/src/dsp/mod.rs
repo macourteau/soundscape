@@ -8,20 +8,26 @@
 //! use vector instructions.
 
 mod envelope;
+mod fixed_delay;
 mod glide;
+mod half_rate;
 mod low_pass_response;
 mod noise;
 mod resonators;
 mod sines;
+mod state_variable;
 mod stereo;
 mod swells;
 
 pub(crate) use envelope::{Adsr, Envelope};
+pub(crate) use fixed_delay::FixedDelay;
 pub(crate) use glide::Glide;
+pub(crate) use half_rate::{HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate};
 pub(crate) use low_pass_response::LowPassResponse;
 pub(crate) use noise::white;
 pub(crate) use resonators::{BANDS, Resonators, Tuning};
 pub(crate) use sines::{LANES, SinePairs};
+pub(crate) use state_variable::{FLAT, StateVariable};
 pub(crate) use stereo::spread;
 pub(crate) use swells::Swells;
 

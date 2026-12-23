@@ -4,6 +4,7 @@
 //! feeds the reverb, and everything meets in the mix, which the master turns into the output.
 //! Every track and bus has an [`EffectChain`].
 
+mod chains;
 mod level;
 mod track;
 
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     audio::{BLOCK, Gain, StereoBlock},
     chance::Chance,
-    effects::{EffectChain, EffectId, SlotSettings},
+    effects::{EffectChain, SlotSettings},
     element::{Element, PerElement},
     event::{Event, TimedEvent},
     instruments::InstrumentId,
@@ -25,12 +26,6 @@ use track::Track;
 
 /// How much of the echo also goes to the reverb.
 const ECHO_TO_REVERB: f32 = 0.3;
-
-/// The effects of the echo bus.
-const ECHO: &[SlotSettings] = &[SlotSettings {
-    effect: EffectId::Echo,
-    mix: 1.0,
-}];
 
 /// A part of the mix that can be heard on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,22 +63,22 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// A silent mixer at the start of a timeline, with every control already at its value.
+    /// A silent mixer whose first block starts at `start`, with every control already at its value.
     #[must_use]
-    pub fn new(chance: Chance, controls: &Controls) -> Self {
+    pub fn new(chance: Chance, controls: &Controls, start: SampleTime) -> Self {
         Self {
             chance,
             music: Music::default(),
             brightness: Smooth::new(controls.brightness.fraction()),
             elements: PerElement::from_fn(|element| ElementBus {
                 tracks: Vec::new(),
-                level: Smooth::new(level_of(element, controls, chance, SampleTime(0))),
-                effects: EffectChain::default(),
+                level: Smooth::new(level_of(element, controls, chance, start)),
+                effects: EffectChain::new(chains::element(element)),
                 out: StereoBlock::SILENCE,
             }),
-            reverb: EffectBus::new(&[], controls.reverb.fraction()),
-            echo: EffectBus::new(ECHO, controls.echo.fraction()),
-            master: EffectChain::default(),
+            reverb: EffectBus::new(chains::REVERB, controls.reverb.fraction()),
+            echo: EffectBus::new(chains::ECHO, controls.echo.fraction()),
+            master: EffectChain::new(chains::MASTER),
             mix: StereoBlock::SILENCE,
             output: StereoBlock::SILENCE,
         }
@@ -204,8 +199,8 @@ fn level_of(element: Element, controls: &Controls, chance: Chance, time: SampleT
 /// One element: its tracks, level and effects.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ElementBus {
-    /// The last one plays new notes. Those before it are outgoing: they finish their notes and
-    /// are then removed.
+    /// The last one plays new notes. The one before it is outgoing: it finishes its notes and is
+    /// then removed. Any others are fading out quickly.
     tracks: Vec<Track>,
     level: Smooth,
     effects: EffectChain,
@@ -214,16 +209,21 @@ struct ElementBus {
 }
 
 impl ElementBus {
+    /// Gives later notes to this instrument. The previous one becomes the outgoing track, and a
+    /// track that was still outgoing has to make room for it.
     fn start_instrument(&mut self, instrument: InstrumentId) {
+        if let Some((_, outgoing)) = self.tracks.split_last_mut() {
+            outgoing.iter_mut().for_each(Track::fade_out);
+        }
         self.tracks.push(Track::new(instrument));
     }
 
-    /// Removes outgoing tracks that fell silent and empties the others for a new block.
+    /// Removes outgoing tracks that are over and empties the others for a new block.
     fn start_block(&mut self) {
         let mut remaining = self.tracks.len();
         self.tracks.retain(|track| {
             remaining -= 1;
-            remaining == 0 || !track.is_silent()
+            remaining == 0 || !track.is_over()
         });
         for track in &mut self.tracks {
             track.out.clear();
@@ -240,7 +240,7 @@ impl ElementBus {
     ) {
         self.out.clear();
         for track in &mut self.tracks {
-            track.process_effects(music);
+            let level = level.times(track.finish_block(music));
             let profile = track.profile();
             self.out.add(&track.out, level);
             reverb
@@ -254,7 +254,7 @@ impl ElementBus {
 
 /// A shared effect that tracks send part of their sound to.
 ///
-/// It returns only what its effects make of that sound, so without any effects it is silent.
+/// It returns only what its effects make of that sound.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct EffectBus {
     effects: EffectChain,
@@ -278,10 +278,8 @@ impl EffectBus {
     fn process(&mut self, music: &Music, level: f32) {
         let level = self.level.towards(level);
         self.out.clear();
-        if !self.effects.is_empty() {
-            self.effects.process(music, &mut self.input);
-            self.out.add(&self.input, level);
-        }
+        self.effects.process(music, &mut self.input);
+        self.out.add(&self.input, level);
     }
 }
 
@@ -292,6 +290,7 @@ mod tests {
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
         scenes::{Amount, ControlChange, LevelRange, Scene},
+        test_sound::{level_at, noise, run_chain, scaled, sine, steepest_step},
     };
 
     const DRONE: Stem = Stem::Element(Element::Drone);
@@ -308,7 +307,7 @@ mod tests {
             let mut controls = Scene::Everyday.controls();
             controls.apply(drone_level(level)).expect("a valid level");
             Self {
-                mixer: Mixer::new(Chance::new(1), &controls),
+                mixer: Mixer::new(Chance::new(1), &controls, SampleTime(0)),
                 controls,
                 time: SampleTime(0),
             }
@@ -382,6 +381,7 @@ mod tests {
         desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
         desk.listen(3, DRONE);
         assert!(desk.mixer.stem(Stem::Echo).peak() > 0.0);
+        assert!(desk.mixer.stem(Stem::Reverb).peak() > 0.0);
         let mut sum = StereoBlock::SILENCE;
         for stem in Stem::all() {
             sum.add(desk.mixer.stem(stem), Gain::constant(1.0));
@@ -438,6 +438,102 @@ mod tests {
             1,
             "a silent instrument stays for later notes"
         );
+    }
+
+    #[test]
+    fn third_instrument_fades_the_oldest_quickly() {
+        let mut desk = Desk::new(1000);
+        let record = |desk: &mut Desk| {
+            let mut heard = Vec::new();
+            for _ in 0..375 {
+                desk.block(&[]);
+                heard.extend(desk.mixer.stem(DRONE).left);
+            }
+            heard
+        };
+        // Three instruments one after the other, each still holding its note.
+        for id in 1..=2 {
+            desk.block(&[(5, INSTRUMENT), (5, note_on(id))]);
+            desk.listen(8, DRONE);
+        }
+        let mut heard = record(&mut desk);
+        let usual = steepest_step(&heard);
+        desk.block(&[(5, INSTRUMENT), (5, note_on(3))]);
+        heard.extend(desk.mixer.stem(DRONE).left);
+        let tracks = |desk: &Desk| desk.mixer.elements[Element::Drone].tracks.len();
+        assert_eq!(tracks(&desk), 3);
+        heard.extend(record(&mut desk));
+        let during = steepest_step(&heard);
+        assert_eq!(tracks(&desk), 2);
+        assert!(during < usual * 1.2, "{usual} {during}");
+
+        // The second instrument was not cut short.
+        desk.block(&[(0, note_off(3))]);
+        desk.listen(8, DRONE);
+        assert_eq!(tracks(&desk), 2);
+        let peak = desk.listen(1, DRONE);
+        assert!(peak > 0.05, "{peak}");
+    }
+
+    #[test]
+    fn a_quick_fade_continues_exactly_from_a_snapshot() {
+        let mut desk = Desk::new(1000);
+        for id in 1..=3 {
+            desk.block(&[(0, INSTRUMENT), (0, note_on(id))]);
+            desk.listen(1, DRONE);
+        }
+        desk.block(&[(0, INSTRUMENT)]);
+        for _ in 0..90 {
+            desk.block(&[]);
+        }
+        let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
+        let mut copy = Desk {
+            mixer: postcard::from_bytes(&bytes).expect("a valid copy"),
+            ..desk
+        };
+        for _ in 0..375 {
+            desk.block(&[]);
+            copy.block(&[]);
+            assert_eq!(desk.mixer.output(), copy.mixer.output());
+        }
+    }
+
+    #[test]
+    fn only_drone_and_bass_lose_their_width_in_the_lows() {
+        let mut mixer = Desk::new(1000).mixer;
+        for (element, bus) in mixer.elements.iter_mut() {
+            let left_only = sine(50.0, 1.0).map(|mut block| {
+                block.right = StereoBlock::SILENCE.right;
+                block
+            });
+            let heard = run_chain(&mut bus.effects, left_only);
+            let [left, right] = [&heard.left, &heard.right].map(|side| level_at(side, 50.0));
+            let is_mono = (left - right).abs() < 1.0;
+            let owns_the_lows = matches!(element, Element::Drone | Element::Bass);
+            assert_eq!(is_mono, owns_the_lows, "{element:?}: {left} {right}");
+        }
+    }
+
+    #[test]
+    fn shared_effects_get_no_deep_bass() {
+        let mut mixer = Desk::new(1000).mixer;
+        for bus in [&mut mixer.reverb, &mut mixer.echo] {
+            let mut level = |frequency| {
+                let heard = run_chain(&mut bus.effects, sine(frequency, 12.0));
+                level_at(&heard.left[480_000..], frequency)
+            };
+            assert!(level(50.0) < level(400.0) - 20.0);
+        }
+    }
+
+    #[test]
+    fn master_leaves_normal_levels_alone_and_catches_overload() {
+        let mut master = Desk::new(1000).mixer.master;
+        let normal = run_chain(&mut master, scaled(sine(300.0, 1.0), 0.25));
+        let level = level_at(&normal.left[4_800..], 300.0);
+        assert!((level - 20.0 * 0.25_f64.log10()).abs() < 0.05, "{level}");
+        let overload = run_chain(&mut master, noise(5.0, 1.0));
+        assert!((0.8..0.9).contains(&overload.peak()));
     }
 
     #[test]

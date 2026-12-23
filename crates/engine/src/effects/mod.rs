@@ -1,14 +1,26 @@
 //! Effects change the sound of a track, an element, a shared bus or the master.
 //!
 //! To add one: write its module with a type that implements [`Effect`], then add it to
-//! [`EffectId`] and [`AnyEffect`]. The compiler points at every place that needs it.
+//! [`EffectSettings`] and [`AnyEffect`]. The compiler points at every place that needs it.
 
+mod chorus;
 mod echo;
+mod filter;
+mod limiter;
+mod mono_bass;
+mod reverb;
+mod saturation;
 
 use serde::{Deserialize, Serialize};
 
 use crate::{audio::StereoBlock, music::Music};
-use echo::Echo;
+pub use chorus::{Chorus, ChorusSettings};
+pub use echo::{Echo, EchoSettings, NoteValue};
+pub use filter::{Filter, FilterSettings, FilterShape};
+pub use limiter::{Limiter, LimiterSettings};
+pub use mono_bass::MonoBass;
+pub use reverb::{Reverb, ReverbSettings};
+pub use saturation::{Saturation, SaturationSettings};
 
 /// A sound effect that is running.
 ///
@@ -20,34 +32,72 @@ pub trait Effect {
     fn process(&mut self, music: &Music, audio: &mut StereoBlock);
 }
 
-/// Names an effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum EffectId {
-    /// Dark repeats, one beat apart.
-    Echo,
+/// Names an effect and says how it is set. The same effect can be set differently in each slot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EffectSettings {
+    /// Slow stereo movement.
+    Chorus(ChorusSettings),
+    /// Dark repeats in time with the beat.
+    Echo(EchoSettings),
+    /// A low-pass or high-pass.
+    Filter(FilterSettings),
+    /// A safety net against overload, for the master.
+    Limiter(LimiterSettings),
+    /// Makes both channels the same below about 120 Hz.
+    MonoBass,
+    /// A dark, dense, long reverb, for a shared bus.
+    Reverb(ReverbSettings),
+    /// Gentle rounding of peaks.
+    Saturation(SaturationSettings),
 }
 
-impl EffectId {
+impl EffectSettings {
     /// Creates the effect, silent.
     #[must_use]
     pub fn build(self) -> AnyEffect {
         match self {
-            Self::Echo => AnyEffect::Echo(Echo::default()),
+            Self::Chorus(settings) => AnyEffect::Chorus(Chorus::new(settings)),
+            Self::Echo(settings) => AnyEffect::Echo(Echo::new(settings)),
+            Self::Filter(settings) => AnyEffect::Filter(Filter::new(settings)),
+            Self::Limiter(settings) => AnyEffect::Limiter(Limiter::new(settings)),
+            Self::MonoBass => AnyEffect::MonoBass(MonoBass::default()),
+            Self::Reverb(settings) => AnyEffect::Reverb(Reverb::new(settings)),
+            Self::Saturation(settings) => AnyEffect::Saturation(Saturation::new(settings)),
         }
     }
 }
 
 /// Any effect, in a form a snapshot can hold.
+// There are only a few dozen, so the unused space in the small ones does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AnyEffect {
-    /// See [`EffectId::Echo`].
+    /// See [`EffectSettings::Chorus`].
+    Chorus(Chorus),
+    /// See [`EffectSettings::Echo`].
     Echo(Echo),
+    /// See [`EffectSettings::Filter`].
+    Filter(Filter),
+    /// See [`EffectSettings::Limiter`].
+    Limiter(Limiter),
+    /// See [`EffectSettings::MonoBass`].
+    MonoBass(MonoBass),
+    /// See [`EffectSettings::Reverb`].
+    Reverb(Reverb),
+    /// See [`EffectSettings::Saturation`].
+    Saturation(Saturation),
 }
 
 impl AnyEffect {
     fn get_mut(&mut self) -> &mut dyn Effect {
         match self {
+            Self::Chorus(chorus) => chorus,
             Self::Echo(echo) => echo,
+            Self::Filter(filter) => filter,
+            Self::Limiter(limiter) => limiter,
+            Self::MonoBass(mono_bass) => mono_bass,
+            Self::Reverb(reverb) => reverb,
+            Self::Saturation(saturation) => saturation,
         }
     }
 }
@@ -56,9 +106,17 @@ impl AnyEffect {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlotSettings {
     /// The effect.
-    pub effect: EffectId,
+    pub effect: EffectSettings,
     /// From 0, only the original sound, to 1, only the effect.
     pub mix: f32,
+}
+
+impl SlotSettings {
+    /// A slot in which the effect replaces the original sound.
+    #[must_use]
+    pub const fn only(effect: EffectSettings) -> Self {
+        Self { effect, mix: 1.0 }
+    }
 }
 
 /// The effect slots of a track or bus, in order.
@@ -78,12 +136,6 @@ impl EffectChain {
         Self {
             slots: slots.collect(),
         }
-    }
-
-    /// Whether there are no effects, so that sound passes unchanged.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.slots.is_empty()
     }
 
     /// Runs one block of sound through every effect.
@@ -107,7 +159,7 @@ impl Slot {
         self.effect.get_mut().process(music, &mut wet);
         let blend = |original: &mut [f32], wet: &[f32]| {
             for (sample, wet) in original.iter_mut().zip(wet) {
-                *sample += (wet - *sample) * self.mix;
+                *sample = *sample * (1.0 - self.mix) + wet * self.mix;
             }
         };
         blend(&mut audio.left, &wet.left);
@@ -118,15 +170,48 @@ impl Slot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::BLOCK;
+    use crate::{
+        audio::{BLOCK, SAMPLE_RATE},
+        test_sound::{level_at, noise, sine},
+    };
+
+    /// One of each, in a typical setting.
+    const EVERY_EFFECT: [EffectSettings; 7] = [
+        EffectSettings::Chorus(ChorusSettings {
+            rate: 0.15,
+            depth: 3.0,
+        }),
+        EffectSettings::Echo(EchoSettings {
+            interval: NoteValue::Eighth,
+            feedback: 0.5,
+        }),
+        EffectSettings::Filter(FilterSettings {
+            shape: FilterShape::LowPass,
+            cutoff: 2_000.0,
+            q: 0.7,
+            steep: false,
+        }),
+        EffectSettings::Limiter(LimiterSettings {
+            ceiling: 0.5,
+            release: 0.5,
+        }),
+        EffectSettings::MonoBass,
+        EffectSettings::Reverb(ReverbSettings {
+            low_decay: 1.0,
+            decay: 1.0,
+            high_decay: 0.5,
+        }),
+        EffectSettings::Saturation(SaturationSettings { drive: 1.0 }),
+    ];
 
     #[test]
     fn mix_blends_the_original_with_the_effect() {
-        // A fresh echo is silent, so what remains is the share of the original.
-        let mut chain = EffectChain::new(&[SlotSettings {
-            effect: EffectId::Echo,
+        let settings = SlotSettings {
+            // A fresh echo is silent, so what remains is the share of the original.
+            effect: EVERY_EFFECT[1],
             mix: 0.25,
-        }]);
+        };
+        let mut chain = EffectChain::new(&[settings]);
         let mut audio = StereoBlock {
             left: [0.8; BLOCK],
             right: [-0.4; BLOCK],
@@ -134,5 +219,72 @@ mod tests {
         chain.process(&Music::default(), &mut audio);
         assert!(audio.left.iter().all(|s| (s - 0.6).abs() < 1e-6));
         assert!(audio.right.iter().all(|s| (s + 0.3).abs() < 1e-6));
+    }
+
+    #[test]
+    fn slots_apply_in_order_with_their_own_settings() {
+        let low_pass = |cutoff| {
+            SlotSettings::only(EffectSettings::Filter(FilterSettings {
+                shape: FilterShape::LowPass,
+                cutoff,
+                q: 0.7,
+                steep: false,
+            }))
+        };
+        let louder = SlotSettings::only(EffectSettings::Saturation(SaturationSettings {
+            drive: 2.0,
+        }));
+        let level = |slots: &[SlotSettings]| {
+            let mut chain = EffectChain::new(slots);
+            let blocks = sine(3_000.0, 0.5).map(|mut block| {
+                chain.process(&Music::default(), &mut block);
+                block.left
+            });
+            level_at(&blocks.flatten().collect::<Vec<_>>(), 9_000.0)
+        };
+        // The harmonic of the saturation passes only a filter that comes before it.
+        let filtered_first = level(&[low_pass(6_000.0), louder]);
+        assert!(filtered_first > level(&[louder, low_pass(6_000.0)]) + 6.0);
+        assert!(filtered_first > level(&[low_pass(1_000.0), louder]) + 6.0);
+    }
+
+    #[test]
+    fn every_effect_continues_exactly_from_a_snapshot_without_allocating() {
+        for settings in EVERY_EFFECT {
+            let mut chain = EffectChain::new(&[SlotSettings::only(settings)]);
+            let mut sound = noise(1.0, 2.0);
+            let music = Music::default();
+            for mut block in sound.by_ref().take(300) {
+                chain.process(&music, &mut block);
+            }
+            let bytes = postcard::to_allocvec(&chain).expect("effects can be written");
+            let mut restored: EffectChain = postcard::from_bytes(&bytes).expect("a valid copy");
+            for block in sound {
+                let (mut original, mut copy) = (block.clone(), block);
+                let allocations =
+                    allocation_counter::measure(|| chain.process(&music, &mut original));
+                assert_eq!(allocations.count_total, 0, "{settings:?}");
+                restored.process(&music, &mut copy);
+                assert_eq!(original, copy, "{settings:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_effect_ends_in_true_silence() {
+        for settings in EVERY_EFFECT {
+            let mut effect = settings.build();
+            let sound = noise(1.0, 0.5).chain(sine(0.0, 30.0));
+            let peaks = sound.map(|mut block| {
+                effect.get_mut().process(&Music::default(), &mut block);
+                let mut samples = block.left.iter().chain(&block.right);
+                assert!(samples.all(|sample| !sample.is_subnormal()), "{settings:?}");
+                block.peak()
+            });
+            let last_second = SAMPLE_RATE as usize / BLOCK;
+            let peaks: Vec<_> = peaks.collect();
+            let end = &peaks[peaks.len() - last_second..];
+            assert!(end.iter().all(|&peak| peak <= 0.0), "{settings:?}");
+        }
     }
 }

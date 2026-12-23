@@ -14,7 +14,7 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 - The command line renders any scene to a mix, stems and MIDI.
 - Playback continued from any snapshot is identical to uninterrupted playback in the same build, including notes and tails that began before it.
 - The browser and command line play the same notes and sound the same. Their samples may differ inaudibly.
-- An hour plays in a hidden tab without a gap in Chrome, Safari and Firefox.
+- An hour plays in a hidden tab without a gap in Chrome. Automated tests play without gaps in Chromium, Firefox and WebKit.
 - The engine runs at least 8 times faster than real time on the development machine slowed 4 times, standing in for an older laptop.
 
 ## Approach
@@ -39,7 +39,7 @@ A scene change glides every control to the new scene's value and replaces the in
 
 | Location | Responsibility |
 |---|---|
-| `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer` and `scenes` (with the controls and their ranges) |
+| `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer`, `scenes` (with the controls and their ranges) and `dsp`: filters, oscillators, envelopes and other building blocks that instruments and effects share |
 | `crates/session` | Log, branches, snapshots, seek, playback state |
 | `crates/export` | WAV, stem and MIDI writers |
 | `crates/cli` | Command-line renderer |
@@ -113,7 +113,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Unit | Tests cover | Coverage target |
 |---|---|---|
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
-| `engine/instruments`, `engine/effects` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
+| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |
@@ -135,7 +135,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 ## Build order
 
-As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in each browser, and headphone detection as a bonus; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
+As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in Chrome; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
 
 ## Out of scope
 

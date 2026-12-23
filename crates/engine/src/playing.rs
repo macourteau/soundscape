@@ -1,0 +1,182 @@
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    element::{Element, PerElement},
+    event::{Event, Note},
+    harmony::HarmonicPlan,
+    instruments::InstrumentId,
+    time::Tempo,
+};
+
+/// What is in force at one moment of the music: the tempo, the harmony, every element's instrument
+/// and the notes that are held.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct Playing {
+    tempo: Option<Tempo>,
+    harmony: Option<HarmonicPlan>,
+    instruments: PerElement<Option<InstrumentId>>,
+    /// In the order they started.
+    held: Vec<HeldNote>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct HeldNote {
+    note: Note,
+    /// The instrument that plays it, which may be an outgoing one.
+    instrument: Option<InstrumentId>,
+}
+
+impl Playing {
+    /// The events that lead from silence to this moment.
+    #[must_use]
+    pub fn events(&self) -> Vec<Event> {
+        let mut events: Vec<_> = self.tempo.map(Event::Tempo).into_iter().collect();
+        events.extend(self.harmony.map(Event::Harmony));
+        for (element, latest) in self.instruments.iter() {
+            let notes = self.held.iter().filter(|held| held.note.element == element);
+            let notes = notes.map(|held| (held.instrument, Some(held.note)));
+            let mut current = None;
+            for (instrument, note) in notes.chain([(*latest, None)]) {
+                if current != instrument {
+                    current = instrument;
+                    events.extend(instrument.map(|instrument| Event::Instrument {
+                        element,
+                        instrument,
+                    }));
+                }
+                events.extend(note.map(Event::NoteOn));
+            }
+        }
+        events
+    }
+
+    /// The releases of every held note.
+    pub(crate) fn releases(&self) -> impl Iterator<Item = Event> {
+        self.held.iter().map(|held| Event::NoteOff {
+            element: held.note.element,
+            id: held.note.id,
+        })
+    }
+
+    /// Keeps only the notes that sound for a long time by nature. Those of the other elements
+    /// belong to the moment they were played in.
+    pub(crate) fn without_short_notes(mut self) -> Self {
+        self.held.retain(|held| match held.note.element {
+            Element::Noise
+            | Element::TunedNoise
+            | Element::Drone
+            | Element::Pads
+            | Element::Bass => true,
+            Element::Bells | Element::Leads | Element::Percussion => false,
+        });
+        self
+    }
+
+    /// Takes in an event. Returns false if it means nothing at this moment: the release of a note
+    /// that is not held.
+    pub(crate) fn follow(&mut self, event: &Event) -> bool {
+        match *event {
+            Event::Tempo(tempo) => self.tempo = Some(tempo),
+            Event::Harmony(plan) => self.harmony = Some(plan),
+            Event::Instrument {
+                element,
+                instrument,
+            } => self.instruments[element] = Some(instrument),
+            Event::NoteOn(note) => self.held.push(HeldNote {
+                note,
+                instrument: self.instruments[note.element],
+            }),
+            Event::NoteOff { id, .. } => {
+                let before = self.held.len();
+                self.held.retain(|held| held.note.id != id);
+                return self.held.len() < before;
+            }
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        event::{NoteId, Velocity},
+        harmony::Pitch,
+        instruments::InstrumentSet,
+    };
+
+    fn note_on(id: u32, element: Element) -> Event {
+        Event::NoteOn(Note {
+            id: NoteId(id),
+            element,
+            pitch: Pitch(60),
+            velocity: Velocity(100),
+        })
+    }
+
+    fn note_off(id: u32, element: Element) -> Event {
+        Event::NoteOff {
+            element,
+            id: NoteId(id),
+        }
+    }
+
+    fn after(events: &[Event]) -> Playing {
+        let mut playing = Playing::default();
+        for event in events {
+            playing.follow(event);
+        }
+        playing
+    }
+
+    #[test]
+    fn gives_back_only_what_is_still_in_force() {
+        let organ = Event::Instrument {
+            element: Element::Drone,
+            instrument: InstrumentId::SlowOrgan,
+        };
+        let playing = after(&[
+            Event::Tempo(Tempo::MIN),
+            organ,
+            note_on(1, Element::Drone),
+            Event::Tempo(Tempo::MAX),
+            note_on(2, Element::Drone),
+            note_off(1, Element::Drone),
+        ]);
+        let expected = [Event::Tempo(Tempo::MAX), organ, note_on(2, Element::Drone)];
+        assert_eq!(playing.events(), expected);
+        let releases: Vec<_> = playing.releases().collect();
+        assert_eq!(releases, [note_off(2, Element::Drone)]);
+    }
+
+    #[test]
+    fn held_note_keeps_the_instrument_it_was_played_on() {
+        let element = Element::Drone;
+        let instruments = InstrumentSet::all_for(element).iter();
+        let played: Vec<_> = instruments.zip(0..).collect();
+        let changes = played.iter().flat_map(|&(instrument, id)| {
+            let change = Event::Instrument {
+                element,
+                instrument,
+            };
+            [change, note_on(id, element)]
+        });
+        let changes: Vec<_> = changes.collect();
+        assert_eq!(after(&changes).events(), changes);
+    }
+
+    #[test]
+    fn release_of_a_note_that_is_not_held_means_nothing() {
+        let mut playing = after(&[note_on(1, Element::Pads)]);
+        assert!(!playing.follow(&note_off(2, Element::Pads)));
+        assert!(playing.follow(&note_off(1, Element::Pads)));
+        assert!(!playing.follow(&note_off(1, Element::Pads)));
+    }
+
+    #[test]
+    fn bells_leads_and_percussion_are_the_short_notes() {
+        let all = Element::ALL.map(|element| note_on(element as u32, element));
+        let kept = after(&all).without_short_notes().events();
+        assert_eq!(kept, all[..5]);
+    }
+}

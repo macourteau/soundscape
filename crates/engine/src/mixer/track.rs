@@ -3,12 +3,15 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::StereoBlock,
+    audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
     effects::EffectChain,
     event::{Note, NoteId},
     instruments::{AnyInstrument, InstrumentId, Profile},
     music::Music,
 };
+
+/// Blocks in a quick fade: half a second.
+const FADE: u16 = (SAMPLE_RATE as usize / BLOCK / 2) as u16;
 
 /// An outgoing track is removed once its effects are quieter than this, 100 dB below full scale.
 const SILENT: f32 = 1e-5;
@@ -19,6 +22,8 @@ pub(super) struct Track {
     id: InstrumentId,
     instrument: AnyInstrument,
     effects: EffectChain,
+    /// Blocks that remain of a quick fade, once one has begun.
+    fade: Option<u16>,
     /// The sound of the current block, before the element's level.
     #[serde(skip)]
     pub(super) out: StereoBlock,
@@ -30,6 +35,7 @@ impl Track {
             id,
             instrument: id.build(),
             effects: EffectChain::new(id.definition().effects),
+            fade: None,
             out: StereoBlock::SILENCE,
         }
     }
@@ -55,14 +61,28 @@ impl Track {
             .render(&profile, music, self.out.slice_mut(part));
     }
 
-    /// Runs the finished block through the track's effects.
-    pub(super) fn process_effects(&mut self, music: &Music) {
+    /// Runs the finished block through the track's effects, and returns the gain at which it is
+    /// to be heard.
+    pub(super) fn finish_block(&mut self, music: &Music) -> Gain {
         self.effects.process(music, &mut self.out);
+        let Some(remaining) = &mut self.fade else {
+            return Gain::constant(1.0);
+        };
+        let from = f32::from(*remaining) / f32::from(FADE);
+        *remaining = remaining.saturating_sub(1);
+        let to = f32::from(*remaining) / f32::from(FADE);
+        Gain { from, to }
     }
 
-    /// Whether every note and the effects behind them have faded, as of the last block.
-    pub(super) fn is_silent(&self) -> bool {
-        self.instrument.get().is_silent() && self.out.peak() < SILENT
+    /// Fades the track out quickly, whatever it still plays. A fade that has begun goes on.
+    pub(super) fn fade_out(&mut self) {
+        self.fade.get_or_insert(FADE);
+    }
+
+    /// Whether an outgoing track can be removed: as of the last block, it has faded out, or every
+    /// note and the effects behind them have.
+    pub(super) fn is_over(&self) -> bool {
+        self.fade == Some(0) || self.instrument.get().is_silent() && self.out.peak() < SILENT
     }
 }
 
