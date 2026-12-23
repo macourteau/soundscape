@@ -325,6 +325,12 @@ mod tests {
             };
             voicing.is_clean(scale)
         };
+        let f = PitchClass::D.up(3);
+        assert!(clean([53, 60, 64, 69], f), "a major seventh above the root");
+        assert!(
+            !clean([52, 57, 60, 69], f),
+            "a major seventh below the drone"
+        );
         let d = PitchClass::D;
         assert!(clean([50, 57, 60, 65], d));
         assert!(!clean([50, 53, 57, 60], d), "muddy");

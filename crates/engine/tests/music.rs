@@ -4,7 +4,10 @@
 
 mod common;
 
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use common::{Desk, Played, SECOND, Transcript, amount, everyday};
 use soundscape_engine::{
@@ -390,12 +393,30 @@ fn bells_and_leads_take_turns() {
         let turn = 16 * SECOND * 60_000 / u64::from(controls.tempo.milli_bpm());
         let turns = |element| {
             let turns = music.of(element).map(move |note| note.start / turn);
-            turns.collect::<std::collections::HashSet<_>>()
+            turns.collect::<HashSet<_>>()
         };
         assert!(turns(Element::Bells).is_disjoint(&turns(Element::Leads)));
         let late = |note: &&Played| (note.end - 1) / turn != note.start / turn;
         let events = music.of(Element::Bells).chain(music.of(Element::Leads));
         assert_eq!(events.filter(late).count(), 0, "a figure ends in its turn");
+    }
+}
+
+#[test]
+fn figures_start_anywhere_and_keep_their_notes() {
+    let (controls, music) = &VARIED[1];
+    let turn = 16 * SECOND * 60_000 / u64::from(controls.tempo.milli_bpm());
+    for (element, notes, pitches) in [(Element::Bells, 1, 9), (Element::Leads, 3, 9)] {
+        let all: Vec<_> = music.of(element).collect();
+        let figures: Vec<_> = all
+            .chunk_by(|a, b| a.start / turn == b.start / turn)
+            .collect();
+        let first: HashSet<_> = figures.iter().map(|figure| figure[0].pitch).collect();
+        assert!(first.len() >= pitches, "{element:?} starts on {first:?}");
+        // At the edge of the range a line turns around instead of falling silent.
+        let whole = figures.iter().filter(|figure| figure.len() >= notes);
+        let share = whole.count() as f64 / figures.len() as f64;
+        assert_within("share of whole figures", share, 0.97..=1.0);
     }
 }
 

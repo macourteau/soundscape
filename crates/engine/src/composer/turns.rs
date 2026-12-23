@@ -238,18 +238,16 @@ fn anywhere(style: &Style, tones: PitchClassSet, place: u8) -> Option<Pitch> {
     choices(style, tones).nth(count * usize::from(place) / 256)
 }
 
-/// The note so many notes above or below another one.
+/// The note so many notes above or below another one, or as far as the range reaches. None when
+/// `from` is at its edge.
 fn step(style: &Style, tones: PitchClassSet, from: Pitch, steps: i8) -> Option<Pitch> {
-    let distance = usize::from(steps.unsigned_abs()) - 1;
+    let distance = usize::from(steps.unsigned_abs());
     if steps > 0 {
-        choices(style, tones)
-            .filter(|&pitch| pitch > from)
-            .nth(distance)
+        let above = choices(style, tones).filter(|&pitch| pitch > from);
+        above.take(distance).last()
     } else {
-        choices(style, tones)
-            .rev()
-            .filter(|&pitch| pitch < from)
-            .nth(distance)
+        let below = choices(style, tones).rev().filter(|&pitch| pitch < from);
+        below.take(distance).last()
     }
 }
 
@@ -355,6 +353,7 @@ mod tests {
             [-1, -2, -3].map(|steps| from(72, steps)),
             [67, 64, 60].map(Some)
         );
+        assert_eq!(from(64, -3), Some(60));
         assert_eq!(from(60, -1), None);
         assert_eq!(from(79, 1), None);
         let place = |place| anywhere(&LEADS, tones, place).map(|pitch| pitch.0);
