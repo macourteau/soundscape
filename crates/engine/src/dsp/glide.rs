@@ -1,0 +1,60 @@
+use serde::{Deserialize, Serialize};
+
+use crate::audio::{SAMPLE_RATE, flush};
+
+/// Time constants needed to cover 99% of the way.
+const TO_99: f32 = 6.64;
+
+/// A value that moves to its target with a gentle start and end, and never beyond it when it
+/// starts at rest.
+///
+/// It follows the exact curve of a critically damped spring, so it does not matter how the time is
+/// divided. One exponential for each call.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct Glide {
+    value: f32,
+    /// Change per sample.
+    speed: f32,
+}
+
+impl Glide {
+    pub(crate) const fn value(self) -> f32 {
+        self.value
+    }
+
+    /// Moves on by some samples, at a pace that covers 99% of any distance in `seconds`.
+    pub(crate) fn towards(&mut self, target: f32, seconds: f32, samples: usize) -> f32 {
+        let rate = TO_99 / (seconds * SAMPLE_RATE as f32);
+        let time = samples as f32;
+        let distance = self.value - target;
+        let push = self.speed + distance * rate;
+        let fade = (-rate * time).exp();
+        self.value = target + flush((distance + push * time) * fade);
+        self.speed = flush((self.speed - push * rate * time) * fade);
+        self.value
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covers_the_distance_in_time_without_overshoot() {
+        let mut glide = Glide::default();
+        let step = SAMPLE_RATE as usize / 100;
+        let path: Vec<_> = (0..200).map(|_| glide.towards(1.0, 1.0, step)).collect();
+        assert!(path[4] < 0.05, "a gentle start: {}", path[4]);
+        assert!((path[99] - 0.99).abs() < 1e-3, "{}", path[99]);
+        assert!(path.is_sorted() && path[199] <= 1.0);
+    }
+
+    #[test]
+    fn dividing_the_time_changes_nothing() {
+        let (mut whole, mut parts) = (Glide::default(), Glide::default());
+        for _ in 0..100 {
+            parts.towards(1.0, 0.2, 37);
+        }
+        assert!((whole.towards(1.0, 0.2, 3700) - parts.value).abs() < 1e-5);
+    }
+}

@@ -10,6 +10,7 @@
 pub mod audio;
 pub mod chance;
 pub mod composer;
+mod dsp;
 pub mod effects;
 pub mod element;
 mod engine;
