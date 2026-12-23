@@ -46,7 +46,7 @@ test('volume and commands change what is heard', async ({ page }) => {
   await expect.poll(() => measured(page, 'peak')).toBeGreaterThan(0.01);
   await page.getByLabel('Volume').fill('0');
   await expect.poll(() => measured(page, 'peak')).toBe(0);
-  await page.getByLabel('Tone on').uncheck();
+  await page.getByLabel('Drone on').uncheck();
   await expect(page.getByLabel('Log')).toContainText('noteOff');
   await expect(page.getByLabel('Log')).not.toContainText('Refused');
 });
