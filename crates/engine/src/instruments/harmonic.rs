@@ -264,10 +264,22 @@ mod tests {
             player.press(pitch);
         }
         player.play(1.0);
-        let before = player.play(0.5).steepest();
-        player.press(45);
-        let after = player.play(0.05).steepest();
-        assert!(after < before * 1.3, "{before} {after}");
+        let before = player.play(0.5);
+        let usual = before.steepest();
+        player.press(50);
+        let across = before.then(player.play(0.05)).steepest();
+        assert!(across < usual * 1.3, "{usual} {across}");
+    }
+
+    #[test]
+    fn partials_too_high_for_the_sample_rate_are_left_out() {
+        let mut player = player(Profile {
+            partials: harmonics(&[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
+            ..Profile::PLAIN
+        });
+        // The eighth partial of this A lies at 28 kHz and would be heard at 20 kHz.
+        player.press(105);
+        assert!(player.play(1.0).peak() <= 0.0);
     }
 
     #[test]
