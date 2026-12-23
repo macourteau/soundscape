@@ -252,3 +252,113 @@ fn step(style: &Style, tones: PitchClassSet, from: Pitch, steps: i8) -> Option<P
             .nth(distance)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harmony::PitchClass;
+
+    /// Every figure of an element for many turns, with its notes in ticks from the turn's start.
+    fn figures(style: &Style, pulse: u16) -> Vec<Vec<(f64, f64, Planned)>> {
+        let pulse = Amount::try_from(pulse).expect("a valid amount");
+        let figure = |turn| {
+            let notes = write(style, turn, pulse, Chance::new(3))
+                .into_iter()
+                .flatten();
+            let ticks = |position| (position - turn * TURN) as f64 / TICK as f64;
+            notes
+                .map(|note| (ticks(note.start), ticks(note.end), note))
+                .collect()
+        };
+        (0..2000).map(figure).collect()
+    }
+
+    #[test]
+    fn figures_fill_their_turn_and_never_leave_it() {
+        for (style, pulse) in [(&BELLS, 0), (&BELLS, 1000), (&LEADS, 0), (&LEADS, 1000)] {
+            let figures = figures(style, pulse);
+            let most = *style.notes.iter().max().expect("several choices");
+            assert!(
+                figures
+                    .iter()
+                    .all(|figure| (1..=most).contains(&figure.len()))
+            );
+            assert!(figures.iter().any(|figure| figure.len() == most));
+            let notes = || figures.iter().flatten();
+            assert!(notes().all(|(start, end, _)| start < end));
+            let first = notes().map(|note| note.0).fold(f64::MAX, f64::min);
+            let last = notes().map(|note| note.1).fold(0.0, f64::max);
+            assert!((0.0..1.0).contains(&first), "{first}");
+            assert!((168.0..=192.0).contains(&last), "{last}");
+            let strengths = || notes().map(|note| note.2.velocity.0);
+            assert_eq!(strengths().min(), Some(style.softest));
+            assert_eq!(strengths().max(), Some(style.softest + 24));
+        }
+    }
+
+    #[test]
+    fn pulse_controls_how_late_notes_come() {
+        let lateness = |pulse| {
+            let figures = figures(&BELLS, pulse).into_iter();
+            // The first note of a figure is late together with the others and on its own.
+            let first = figures.map(|figure| figure[0].0 % 12.0);
+            let (sum, count) = first.fold((0.0, 0), |(sum, count), late| (sum + late, count + 1));
+            sum / f64::from(count)
+        };
+        assert!(lateness(1000) < 1e-6);
+        // About half a beat; notes more than a beat late count from the next one.
+        assert!((5.0..7.0).contains(&lateness(0)));
+        assert!((2.8..4.0).contains(&lateness(500)));
+    }
+
+    #[test]
+    fn some_figures_have_rests_and_most_lines_fall() {
+        let figures = figures(&LEADS, 1000);
+        let pairs = || figures.iter().flat_map(|figure| figure.windows(2));
+        let rests = pairs().filter(|pair| pair[1].0 - pair[0].1 >= 6.0).count();
+        let share = rests as f64 / pairs().count() as f64;
+        assert!((0.1..0.35).contains(&share), "{share}");
+
+        let steps = figures
+            .iter()
+            .flatten()
+            .filter_map(|note| match note.2.tone {
+                Steps(steps) => Some(i32::from(steps)),
+                _ => None,
+            });
+        let steps: Vec<_> = steps.collect();
+        let mean = f64::from(steps.iter().sum::<i32>()) / steps.len() as f64;
+        assert!((-0.8..-0.3).contains(&mean), "{mean}");
+    }
+
+    #[test]
+    fn rhythm_starts_with_a_note_and_holds_the_last_one() {
+        let written = |count, rhythms: &'static [&'static [i64]]| {
+            let notes = rhythm(count, |part| rhythms[part % rhythms.len()]);
+            notes.into_iter().flatten().collect::<Vec<_>>()
+        };
+        assert_eq!(written(2, &[&[-12, 12], &[18, 6]]), [(0, 12), (12, 48)]);
+        assert_eq!(written(2, &[&[12, -12], &[24]]), [(0, 12), (24, 60)]);
+        assert_eq!(written(1, &[&[8, 8, 8]]), [(0, 36)]);
+        assert_eq!(written(8, &[&[48]]), [(0, 48), (48, 96), (96, 144)]);
+    }
+
+    #[test]
+    fn steps_count_the_notes_of_the_chord() {
+        let tones: PitchClassSet = [0, 4, 7].map(|n| PitchClass::C.up(n)).into_iter().collect();
+        let from = |pitch, steps| step(&LEADS, tones, Pitch(pitch), steps).map(|pitch| pitch.0);
+        assert_eq!(
+            [1, 2, 3].map(|steps| from(64, steps)),
+            [67, 72, 76].map(Some)
+        );
+        assert_eq!(
+            [-1, -2, -3].map(|steps| from(72, steps)),
+            [67, 64, 60].map(Some)
+        );
+        assert_eq!(from(60, -1), None);
+        assert_eq!(from(79, 1), None);
+        let place = |place| anywhere(&LEADS, tones, place).map(|pitch| pitch.0);
+        assert_eq!([0, 128, 255].map(place), [60, 72, 79].map(Some));
+        assert_eq!(anywhere(&LEADS, PitchClassSet::default(), 0), None);
+    }
+}

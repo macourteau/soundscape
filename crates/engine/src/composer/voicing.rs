@@ -250,6 +250,70 @@ mod tests {
     }
 
     #[test]
+    fn harmony_prefers_smooth_moves_and_full_chords() {
+        let key = PitchClass::D;
+        let scale = Mode::Dorian.scale(key);
+        let aim = Aim {
+            key,
+            scale,
+            leaving: PitchClassSet::default(),
+        };
+        let mut voicing = Voicing::home(key, scale);
+        let chain: Vec<_> = (0..4000)
+            .map(|step| {
+                let draw = Chance::new(4).draw(Element::Pads, step, "test");
+                voicing = voicing.next(aim, draw).expect("there is always a chord");
+                voicing
+            })
+            .collect();
+        let share = |holds: &dyn Fn(&Voicing, &Voicing) -> bool| {
+            let pairs = chain.windows(2).filter(|pair| holds(&pair[0], &pair[1]));
+            pairs.count() as f64 / chain.len() as f64
+        };
+        let distance = |a: &Voicing, b: &Voicing| -> u8 {
+            a.voices
+                .iter()
+                .zip(&b.voices)
+                .map(|(a, b)| a.0.abs_diff(b.0))
+                .sum()
+        };
+        let has = |v: &Voicing, above: &[u8]| {
+            let tones = v.chord().tones;
+            above.iter().any(|&above| tones.contains(v.root.up(above)))
+        };
+        let within = |name: &str, share: f64, range: std::ops::Range<f64>| {
+            assert!(range.contains(&share), "{name}: {share}");
+        };
+        within("steps", share(&|a, b| distance(a, b) <= 2), 0.55..0.95);
+        within("leaps", share(&|a, b| distance(a, b) > 4), 0.0..0.1);
+        within(
+            "same voice again",
+            share(&|a, b| a.moved.map(|m| m.0) == b.moved.map(|m| m.0)),
+            0.0..0.08,
+        );
+        within(
+            "four notes or more",
+            share(&|_, v| v.chord().tones.len() >= 4),
+            0.7..0.95,
+        );
+        within("fifth", share(&|_, v| has(v, &[7])), 0.75..1.0);
+        within("third", share(&|_, v| has(v, &[3, 4])), 0.4..0.8);
+        within(
+            "key note",
+            share(&|_, v| v.chord().tones.contains(key)),
+            0.8..1.0,
+        );
+        within("key as root", share(&|_, v| v.root == key), 0.35..0.7);
+        within(
+            "too high",
+            share(&|_, v| v.voices[0] > Pitch(59)),
+            0.0..0.05,
+        );
+        within("too low", share(&|_, v| v.voices[3] < Pitch(66)), 0.0..0.05);
+        within("root moves", share(&|a, b| a.root != b.root), 0.15..0.3);
+    }
+
+    #[test]
     fn clashing_or_muddy_chords_are_refused() {
         let scale = Mode::Dorian.scale(PitchClass::D);
         let clean = |voices: [u8; VOICES], root| {
