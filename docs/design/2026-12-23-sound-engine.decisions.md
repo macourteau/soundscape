@@ -16,7 +16,7 @@
 | 12 | Browser and command line need not match bit for bit | owner | Allows standard maths and FFT libraries; notes still match exactly |
 | 13 | Audio blocks go straight from Worker to player over a message channel, driven by consumption. Background work drives itself with messages, so it continues while paused | design review | No timers or page code involved, so tab throttling matters less |
 | 14 | Saving and recording stay in the one Worker | a review suggested a second | Browser storage works in the background and recordings are never force-flushed mid-play; the combined-load test decides whether this holds |
-| 15 | Media keys: a nearly silent audio element plays alongside, if the first build step confirms browsers need it | design reviews | Both reviewers say browsers give media keys only to pages playing a media element |
+| 15 | Media keys: a nearly silent audio element plays alongside | design reviews, owner's test | In Chrome on a Mac, play/pause does not reach the page without it; next and previous do |
 | 16 | An echo longer than 2 seconds uses the next shorter note value | design review | Keeps the echo on the beat within its memory |
 | 17 | The page uses React and Vite; the timeline is drawn on a canvas outside React's rendering | owner, design | Playback updates must not re-render the page |
 | 18 | More libraries: `serde` and `postcard` (snapshots), `tsify` and `serde-wasm-bindgen` (typed page messages), `thiserror`, `anyhow`, `js-sys` | implement, step 1 | Standard choices for these jobs; the page's types are generated from the Rust ones |

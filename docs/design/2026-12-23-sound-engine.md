@@ -14,7 +14,7 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 - The command line renders any scene to a mix, stems and MIDI.
 - Playback continued from any snapshot is identical to uninterrupted playback in the same build, including notes and tails that began before it.
 - The browser and command line play the same notes and sound the same. Their samples may differ inaudibly.
-- An hour plays in a hidden tab without a gap in Chrome, Safari and Firefox.
+- An hour plays in a hidden tab without a gap in Chrome. Automated tests play without gaps in Chromium, Firefox and WebKit.
 - The engine runs at least 8 times faster than real time on the development machine slowed 4 times, standing in for an older laptop.
 
 ## Approach
@@ -135,7 +135,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 ## Build order
 
-As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in each browser, and headphone detection as a bonus; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
+As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in Chrome; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
 
 ## Out of scope
 
