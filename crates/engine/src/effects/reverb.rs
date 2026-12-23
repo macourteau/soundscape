@@ -270,7 +270,7 @@ mod tests {
     use super::*;
     use crate::{
         effects::EffectSettings,
-        test_sound::{Heard, level_at, noise, peak, run, sine, spectrum},
+        test_sound::{Recording, level_at, noise, run, sine, spectrum},
     };
 
     const LONG_DECAY: ReverbSettings = ReverbSettings {
@@ -280,7 +280,7 @@ mod tests {
     };
 
     /// What follows a single click in the left channel.
-    fn click(settings: ReverbSettings, seconds: f64) -> Heard {
+    fn click(settings: ReverbSettings, seconds: f64) -> Recording {
         let mut first = true;
         let sound = sine(0.0, seconds).map(|mut block| {
             if std::mem::take(&mut first) {
@@ -402,7 +402,7 @@ mod tests {
             // The input has a level of 0.58. Half of it lies above what the reverb keeps.
             assert!((0.2..0.8).contains(&level(118)), "{decay}: {}", level(118));
             assert!(level(118) < 1.2 * level(80), "{decay}");
-            assert!(peak(&heard.left) < 4.0, "{decay}");
+            assert!(heard.peak() < 4.0, "{decay}");
         }
     }
 

@@ -260,10 +260,8 @@ mod tests {
     use super::{super::InstrumentId, *};
     use crate::{
         harmony::Chord,
-        instruments::{
-            AnyInstrument,
-            testing::{Player, Recording},
-        },
+        instruments::{AnyInstrument, testing::Player},
+        test_sound::Recording,
         time::SampleTime,
     };
 

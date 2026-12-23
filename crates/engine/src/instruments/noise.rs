@@ -113,9 +113,9 @@ impl Instrument for Noise {
 
 #[cfg(test)]
 mod tests {
-    use crate::instruments::{
-        InstrumentId,
-        testing::{Player, Recording},
+    use crate::{
+        instruments::{InstrumentId, testing::Player},
+        test_sound::Recording,
     };
 
     fn play(brightness: f32) -> Recording {

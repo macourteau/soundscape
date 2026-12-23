@@ -165,10 +165,8 @@ impl Instrument for TunedNoise {
 mod tests {
     use crate::{
         harmony::{Chord, PitchClass},
-        instruments::{
-            InstrumentId,
-            testing::{Player, Recording},
-        },
+        instruments::{InstrumentId, testing::Player},
+        test_sound::Recording,
     };
 
     /// Mean amplitude of the bands of some notes, given as semitones above A in several octaves.
