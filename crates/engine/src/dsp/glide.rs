@@ -18,6 +18,11 @@ pub(crate) struct Glide {
 }
 
 impl Glide {
+    /// A value at rest.
+    pub(crate) const fn at(value: f32) -> Self {
+        Self { value, speed: 0.0 }
+    }
+
     pub(crate) const fn value(self) -> f32 {
         self.value
     }

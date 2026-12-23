@@ -7,6 +7,7 @@
 //! Blocks that compute several values side by side do so in fixed arrays, so that the compiler can
 //! use vector instructions.
 
+mod decaying_sines;
 mod envelope;
 mod fixed_delay;
 mod glide;
@@ -19,6 +20,7 @@ mod state_variable;
 mod stereo;
 mod swells;
 
+pub(crate) use decaying_sines::DecayingSines;
 pub(crate) use envelope::{Adsr, Envelope};
 pub(crate) use fixed_delay::{FixedDelay, StereoDelay};
 pub(crate) use glide::Glide;

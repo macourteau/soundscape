@@ -23,6 +23,10 @@ const script = {
       40 * BLOCKS_PER_SECOND,
       { setControl: { level: { element: 'drone', range: { low: 0, high: 0 } } } },
     ],
+    [
+      45 * BLOCKS_PER_SECOND,
+      { setControl: { level: { element: 'drone', range: { low: 600, high: 600 } } } },
+    ],
   ] satisfies [number, Command][],
 };
 

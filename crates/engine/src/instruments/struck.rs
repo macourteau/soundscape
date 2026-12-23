@@ -1,0 +1,668 @@
+//! Struck and plucked sounds: bells, and strings that ring on.
+//!
+//! A strike starts a handful of partials that ring on by themselves, each fading at its own rate.
+//! The longest ones are close pairs of tones, which gives the slow beating of a real bell. The
+//! strike settles everything about the note, so nothing that rings ever glides, and its release
+//! changes nothing.
+
+use serde::{Deserialize, Serialize};
+
+use super::{Instrument, PARTIALS, Partial, Profile};
+use crate::{
+    audio::{SAMPLE_RATE, StereoMut},
+    dsp::DecayingSines,
+    event::{Note, NoteId},
+    harmony::{Pitch, PitchClass},
+    music::Music,
+};
+
+/// Notes that may ring at full level together. One more fades out the quietest.
+const RINGING: usize = 8;
+
+/// Voices beyond [`RINGING`] for those that are fading. Only more strikes than this within
+/// [`FADE`] would cut one off.
+const FADING: usize = 4;
+
+/// Seconds in which a voice fades when there are too many: long enough not to click.
+const FADE: f32 = 0.1;
+
+/// How many of the profile's partials a voice can play: the first ones.
+const PLAYED: usize = 8;
+
+/// How many of them, again the first ones, have a companion tone to beat with.
+const PAIRS: usize = DecayingSines::COUNT;
+
+/// Distance of each companion as a multiple of the profile's detune. All are different, so that
+/// the partials do not sway together.
+const SPREAD: [f32; PAIRS] = [0.7, 0.95, 1.25, 1.5];
+
+/// Strength of a companion next to its partial, for beating of about 2.5 dB.
+const COMPANION: f32 = 0.15;
+
+/// The damping of partials is meant for a note at this frequency. Higher ones fade faster.
+const REFERENCE: f32 = 440.0;
+
+/// Partials at whole multiples of the note, below it, or above this multiple keep their ratio. The
+/// others are strong enough to clash, so they move to the nearest note of the harmony.
+const TUNED_BELOW: f32 = 5.0;
+
+/// Partials above this frequency are left out, well before they could fold back.
+const HIGHEST: f64 = 16_000.0;
+
+/// Energy of a voice 100 dB below full scale.
+const SILENT: f32 = 1e-10;
+
+/// A profile's partials from their ratio, level and damping.
+pub(super) const fn ringing(list: &[(f32, f32, f32)]) -> [Partial; PARTIALS] {
+    let mut partials = [Partial::NONE; PARTIALS];
+    let mut index = 0;
+    while index < list.len() {
+        let (ratio, level, damping) = list[index];
+        partials[index] = Partial {
+            ratio,
+            level,
+            damping,
+        };
+        index += 1;
+    }
+    partials
+}
+
+/// The instrument.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct Struck {
+    voices: Box<[Voice; RINGING + FADING]>,
+}
+
+/// One ringing note.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Voice {
+    partials: [DecayingSines; PLAYED / DecayingSines::COUNT],
+    companions: DecayingSines,
+    /// Position in the attack, from 0 to 1, or in the fade back to 0.
+    rise: f32,
+    /// Change of `rise` per sample. Negative while the voice makes room for another.
+    slope: f32,
+    left: f32,
+    right: f32,
+}
+
+impl Instrument for Struck {
+    fn note_on(&mut self, note: Note, profile: &Profile, music: &Music) {
+        let ringing = self.voices.iter_mut().filter(|voice| voice.is_ringing());
+        if ringing.count() >= RINGING {
+            let ringing = self.voices.iter_mut().filter(|voice| voice.is_ringing());
+            if let Some(voice) = quietest(ringing) {
+                voice.slope = -1.0 / (FADE * SAMPLE_RATE as f32);
+            }
+        }
+        if let Some(voice) = quietest(self.voices.iter_mut()) {
+            *voice = Voice::strike(note, profile, music);
+        }
+    }
+
+    fn note_off(&mut self, _id: NoteId) {}
+
+    fn render(&mut self, _profile: &Profile, _music: &Music, mut out: StereoMut<'_>) {
+        for voice in &mut *self.voices {
+            if !voice.is_silent() {
+                voice.render(&mut out);
+            }
+        }
+    }
+
+    fn is_silent(&self) -> bool {
+        self.voices.iter().all(Voice::is_silent)
+    }
+}
+
+fn quietest<'a>(voices: impl Iterator<Item = &'a mut Voice>) -> Option<&'a mut Voice> {
+    voices.min_by(|a, b| a.energy().total_cmp(&b.energy()))
+}
+
+impl Voice {
+    fn strike(note: Note, profile: &Profile, music: &Music) -> Self {
+        let mut voice = Self {
+            slope: 1.0 / (profile.attack * SAMPLE_RATE as f32).max(1.0),
+            ..Self::default()
+        };
+        (voice.left, voice.right) = place(note.pitch, profile.width);
+
+        let main = music.frequency(note.pitch) as f32;
+        let strength = note.velocity.gain();
+        // A softer strike is darker, as with a real mallet.
+        let mallet = profile.filter(strength.log2() / 2.0);
+        let level = profile.level * strength;
+        let haste = (main / REFERENCE).powf(0.6).max(0.7);
+
+        let mut ratios = [0.0; PLAYED];
+        for (index, partial) in profile.partials[..PLAYED].iter().enumerate() {
+            let damping = partial.damping * haste;
+            ratios[index] = settled_ratio(partial, damping, &ratios[..index], note.pitch, music);
+            let frequency = music.frequency(note.pitch) * ratios[index];
+            if partial.level <= 0.0 || frequency > HIGHEST {
+                continue;
+            }
+            // Measured against the note itself, so that neither high nor dark notes are quieter.
+            let excited = (mallet.gain(frequency as f32) / mallet.gain(main)).min(1.0);
+            let level = level * partial.level * excited;
+            voice.partials[index / DecayingSines::COUNT].start(
+                index % DecayingSines::COUNT,
+                frequency,
+                level,
+                damping,
+            );
+            if let Some(spread) = SPREAD.get(index) {
+                let companion = frequency + f64::from(profile.detune * spread);
+                let level = level * COMPANION;
+                voice.companions.start(index, companion, level, damping);
+            }
+        }
+        voice
+    }
+
+    fn render(&mut self, out: &mut StereoMut<'_>) {
+        let Self {
+            partials: [mut low, mut high],
+            mut companions,
+            mut rise,
+            slope,
+            left: left_gain,
+            right: right_gain,
+        } = *self;
+        let mut level = 1.0;
+        for (left, right) in out.left.iter_mut().zip(out.right.iter_mut()) {
+            low.advance();
+            high.advance();
+            companions.advance();
+            if rise < 1.0 || slope < 0.0 {
+                rise = (rise + slope).clamp(0.0, 1.0);
+                level = rise * rise * (3.0 - 2.0 * rise);
+            }
+            // The companions are a quarter turn apart in the two ears, so that each ear hears the
+            // beating at another moment.
+            let main = low.sample() + high.sample();
+            *left += (main + companions.sample()) * level * left_gain;
+            *right += (main + companions.sample_ahead()) * level * right_gain;
+        }
+        self.partials = [low, high];
+        self.companions = companions;
+        self.partials.iter_mut().for_each(DecayingSines::settle);
+        self.companions.settle();
+        self.rise = rise;
+        if self.is_silent() || rise <= 0.0 {
+            *self = Self::default();
+        }
+    }
+
+    /// How strongly the note rings, without its attack or fade: a new note counts in full.
+    fn energy(&self) -> f32 {
+        let partials: f32 = self.partials.iter().map(DecayingSines::energy).sum();
+        partials + self.companions.energy()
+    }
+
+    fn is_silent(&self) -> bool {
+        self.energy() < SILENT
+    }
+
+    fn is_ringing(&self) -> bool {
+        self.slope >= 0.0 && !self.is_silent()
+    }
+}
+
+/// The ratio that a partial has in a note struck now. `others` are those of the partials before it.
+///
+/// It never changes afterwards, so a partial that rings into the next chord has to suit both.
+fn settled_ratio(
+    partial: &Partial,
+    damping: f32,
+    others: &[f64],
+    note: Pitch,
+    music: &Music,
+) -> f64 {
+    let ratio = f64::from(partial.ratio);
+    if partial.ratio < 1.0 || partial.ratio > TUNED_BELOW || ratio.fract() == 0.0 {
+        return ratio;
+    }
+    // By then it has faded by 30 dB and no longer clashes.
+    let faded = music.time + (3.45 / damping * SAMPLE_RATE as f32) as u64;
+    let harmony = &music.harmony;
+    let fits = |class: PitchClass| {
+        let now = harmony.chord.tones.contains(class);
+        let next = faded <= harmony.chord_ends || harmony.next.tones.contains(class);
+        class == note.class() || now && next
+    };
+    let semitones = |a: f64, b: f64| ((a / b).log2() * 12.0).abs();
+    // Two partials closer than a minor third sound rough together, and almost equal ones tremble.
+    let smooth = |candidate: f64| {
+        let mut distances = others.iter().map(|&other| semitones(candidate, other));
+        distances.all(|distance| !(0.001..2.9).contains(&distance))
+    };
+    let fundamental = music.frequency(note);
+    (note.0..=127)
+        .map(Pitch)
+        .filter(|pitch| fits(pitch.class()))
+        .map(|pitch| music.frequency(pitch) / fundamental)
+        .filter(|&candidate| smooth(candidate))
+        .min_by(|&a, &b| semitones(a, ratio).total_cmp(&semitones(b, ratio)))
+        .unwrap_or(1.0)
+}
+
+/// Left and right gain of a note. Like bells on a stand, each note name has its own place, and
+/// neighbours are far apart. At full width the outermost ones are at the sides.
+fn place(pitch: Pitch, width: f32) -> (f32, f32) {
+    let place = f32::from(pitch.0 % 12 * 5 % 12) / 5.5 - 1.0;
+    ((1.0 - place * width).sqrt(), (1.0 + place * width).sqrt())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{super::InstrumentId, *};
+    use crate::{
+        harmony::Chord,
+        instruments::{
+            AnyInstrument,
+            testing::{Player, Recording},
+        },
+        time::SampleTime,
+    };
+
+    const ALL: [InstrumentId; 3] = [
+        InstrumentId::SmallGlass,
+        InstrumentId::Bronze,
+        InstrumentId::SoftPluck,
+    ];
+
+    const D4: u8 = 62;
+
+    fn chord(intervals: &[u8]) -> Chord {
+        Chord::new(PitchClass::D, intervals)
+    }
+
+    /// A player in a harmony that lasts, with a chord on D.
+    fn player(id: InstrumentId, intervals: &[u8]) -> Player {
+        let mut player = Player::new(id);
+        player.music.harmony.chord = chord(intervals);
+        player.music.harmony.next = chord(intervals);
+        player.music.harmony.chord_ends = SampleTime(u64::MAX);
+        player
+    }
+
+    fn hertz(pitch: u8) -> f64 {
+        Music::default().frequency(Pitch(pitch))
+    }
+
+    fn decibels(ratio: f32) -> f32 {
+        20.0 * ratio.log10()
+    }
+
+    /// Seconds in which one frequency would fade by 60 dB, from two stretches of a recording.
+    fn ring(player: &mut Player, hertz: f64) -> f32 {
+        let first = player.play(0.5).amplitude(hertz);
+        let second = player.play(0.5).amplitude(hertz);
+        60.0 * 0.5 / decibels(first / second)
+    }
+
+    #[test]
+    fn strike_plays_its_note() {
+        for id in ALL {
+            let mut player = player(id, &[3, 7]);
+            assert!(player.is_silent());
+            player.strike(D4, 100);
+            let heard = player.play(1.0);
+            let main = heard.amplitude(hertz(D4));
+            assert!(main > 0.03, "{id:?}: {main}");
+            assert!(main > 10.0 * heard.amplitude(hertz(D4) * 1.1), "{id:?}");
+            assert!(!player.is_silent());
+        }
+    }
+
+    #[test]
+    fn lowest_and_strongest_note_rings_out_within_a_minute() {
+        for id in ALL {
+            let mut player = player(id, &[3, 7]);
+            player.strike(36, 127);
+            player.release(36);
+            let mut last = 0.0;
+            for _ in 0..60 {
+                let peak = player.play(1.0).peak();
+                last = if peak > 0.0 { peak } else { last };
+            }
+            assert!(last < 1e-4, "{id:?} is cut off at {last}");
+            assert!(player.is_silent(), "{id:?}");
+            assert!(player.play(0.1).peak() <= 0.0, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn typical_part_is_as_loud_as_other_elements() {
+        for (id, pitches, pause) in [
+            (
+                InstrumentId::SmallGlass,
+                [69, 74, 77, 72, 65, 76, 81, 69],
+                4.5,
+            ),
+            (InstrumentId::Bronze, [62, 69, 65, 72, 57, 62, 69, 60], 4.5),
+            (
+                InstrumentId::SoftPluck,
+                [69, 72, 74, 77, 74, 72, 69, 76],
+                1.0,
+            ),
+        ] {
+            let mut player = player(id, &[3, 7, 10]);
+            let mut heard = Recording::default();
+            for pitch in pitches {
+                player.strike(pitch, 100);
+                heard = heard.then(player.play(pause));
+            }
+            let loudness = heard.loudness();
+            assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
+        }
+    }
+
+    #[test]
+    fn ringing_note_does_not_tremble() {
+        for id in ALL {
+            let mut player = player(id, &[4, 7]);
+            player.strike(D4, 100);
+            player.play(0.2);
+            // The even fading is taken out first.
+            let mut heard = player.play(4.0);
+            let (first, last) = (
+                heard.between(0.0, 0.5).peak(),
+                heard.between(3.5, 4.0).peak(),
+            );
+            let rate = (first / last).ln() / 3.5 / SAMPLE_RATE as f32;
+            for (index, sample) in heard.left.iter_mut().enumerate() {
+                *sample *= (rate * index as f32).exp();
+            }
+            let depth = heard.tremble();
+            assert!(depth < 0.05, "{id:?}: {depth}");
+        }
+    }
+
+    #[test]
+    fn release_changes_nothing() {
+        let play = |release: bool| {
+            let mut player = player(InstrumentId::Bronze, &[3, 7]);
+            player.strike(D4, 100);
+            player.play(0.5);
+            if release {
+                player.release(1);
+            }
+            player.play(1.0)
+        };
+        assert_eq!(play(true), play(false));
+    }
+
+    #[test]
+    fn high_notes_and_high_partials_ring_shorter() {
+        let ring = |pitch: u8, ratio: f64| {
+            let mut player = player(InstrumentId::SoftPluck, &[3, 7]);
+            player.profile.detune = 0.0;
+            player.strike(pitch, 100);
+            player.play(0.1);
+            ring(&mut player, hertz(pitch) * ratio)
+        };
+        let low = ring(69, 1.0);
+        assert!((low - 6.91 / 2.0).abs() < 0.3, "{low}");
+        let octave_up = ring(81, 1.0);
+        assert!((0.6..0.7).contains(&(octave_up / low)), "{octave_up}");
+        let harmonic = ring(69, 2.0);
+        assert!((0.5..0.6).contains(&(harmonic / low)), "{harmonic}");
+    }
+
+    #[test]
+    fn attack_is_soft_and_clear_of_alert_sounds() {
+        for id in ALL {
+            for pitch in [60, 72, 84] {
+                let mut player = player(id, &[3, 7, 10]);
+                player.strike(pitch, 100);
+                let mut onset = player.play(0.1);
+                let share = onset.share(2000.0, 4000.0);
+                assert!(share < -16.0, "{id:?} at {pitch}: {share} dB");
+                let peak = onset.peak();
+                let rest = player.play(0.1).peak();
+                assert!(peak < rest * 1.4, "{id:?} at {pitch}: a spike");
+                onset.left.truncate(96);
+                onset.right.truncate(96);
+                assert!(onset.peak() < peak * 0.1, "{id:?} at {pitch}");
+            }
+        }
+    }
+
+    #[test]
+    fn harmony_decides_the_third_of_a_bell() {
+        let thirds = |now: &[u8], next: &[u8], seconds_left: u64| {
+            let mut player = player(InstrumentId::Bronze, now);
+            player.music.harmony.next = chord(next);
+            player.music.harmony.chord_ends = SampleTime(seconds_left * u64::from(SAMPLE_RATE));
+            player.strike(D4, 100);
+            let heard = player.play(1.0);
+            [3, 4, 5].map(|third| heard.amplitude(hertz(D4 + third)) > 0.005)
+        };
+        let (minor, major): (&[u8], &[u8]) = (&[3, 7], &[4, 7]);
+        assert_eq!(thirds(minor, minor, 0), [true, false, false]);
+        assert_eq!(thirds(major, major, 0), [false, true, false]);
+        assert_eq!(thirds(&[5, 7], &[5, 7], 0), [false, false, true]);
+        assert_eq!(thirds(major, minor, 60), [false, true, false]);
+        assert_eq!(thirds(major, minor, 2), [false, false, false]);
+    }
+
+    #[test]
+    fn partials_never_clash_or_tremble() {
+        let chords: [&[u8]; 6] = [&[], &[3, 7], &[4, 7, 11], &[2, 7], &[5, 7, 10], &[3, 6, 9]];
+        for id in ALL {
+            let partials = &id.definition().profile.partials[..PLAYED];
+            for (tones, pitch) in chords.iter().flat_map(|c| (48..96).map(move |p| (c, p))) {
+                let music = player(id, tones).music;
+                let mut ratios = Vec::new();
+                for partial in partials.iter().take_while(|partial| partial.level > 0.0) {
+                    let damping = partial.damping;
+                    let ratio = settled_ratio(partial, damping, &ratios, Pitch(pitch), &music);
+                    ratios.push(ratio);
+                }
+                for (index, a) in ratios.iter().enumerate() {
+                    for b in &ratios[..index] {
+                        let distance = (hertz(pitch) * (a - b)).abs();
+                        let fused = distance < 1e-6;
+                        assert!(
+                            fused || distance > 15.0,
+                            "{id:?} {tones:?} {pitch}: {a} {b}"
+                        );
+                    }
+                }
+            }
+            let sway = id.definition().profile.detune * SPREAD[PAIRS - 1];
+            assert!(sway < 1.0, "{id:?}: {sway} Hz");
+        }
+    }
+
+    #[test]
+    fn ringing_note_sways_a_little_and_not_in_both_ears_at_once() {
+        let mut player = player(InstrumentId::SoftPluck, &[3, 7]);
+        player.profile.partials = ringing(&[(1.0, 1.0, 0.0)]);
+        player.profile.detune = 0.5 / SPREAD[0];
+        player.strike(D4, 100);
+        player.play(0.5);
+        let parts: Vec<_> = (0..20).map(|_| player.play(0.1)).collect();
+        let sway = |side: fn(&Recording) -> f32| {
+            let levels: Vec<_> = parts.iter().map(side).collect();
+            let loudest = (0..20).max_by(|&a, &b| levels[a].total_cmp(&levels[b]));
+            let quietest = levels.iter().copied().fold(f32::MAX, f32::min);
+            let loudest = loudest.expect("there are levels");
+            (loudest, decibels(levels[loudest] / quietest))
+        };
+        let (left, left_depth) = sway(|heard| heard.amplitude(hertz(D4)));
+        let (right, right_depth) = sway(|heard| heard.swapped().amplitude(hertz(D4)));
+        assert!((1.5..3.0).contains(&left_depth), "{left_depth} dB");
+        assert!((1.5..3.0).contains(&right_depth), "{right_depth} dB");
+        // A sway lasts 20 parts, and a quarter of it 5.
+        let apart = left.abs_diff(right);
+        assert!(
+            (4..=6).contains(&apart) || (14..=16).contains(&apart),
+            "{apart}"
+        );
+    }
+
+    #[test]
+    fn note_names_have_their_own_places_within_the_width() {
+        let mut positions: Vec<_> = (60..72)
+            .map(|pitch| {
+                let (left, right) = place(Pitch(pitch), 0.4);
+                assert!(
+                    (left * left + right * right - 2.0).abs() < 1e-5,
+                    "even power"
+                );
+                assert_eq!((left, right), place(Pitch(pitch + 12), 0.4));
+                (right * right - left * left) / 2.0
+            })
+            .collect();
+        for neighbours in positions.windows(2) {
+            assert!(
+                (neighbours[0] - neighbours[1]).abs() > 0.25,
+                "{positions:?}"
+            );
+        }
+        positions.sort_by(f32::total_cmp);
+        assert!((positions[0] + 0.4).abs() < 1e-5 && (positions[11] - 0.4).abs() < 1e-5);
+        assert!(
+            positions.windows(2).all(|w| w[1] - w[0] > 0.05),
+            "{positions:?}"
+        );
+
+        // The outermost places.
+        for pitch in [60, 67] {
+            let mut player = player(InstrumentId::SmallGlass, &[3, 7]);
+            player.strike(pitch, 100);
+            let heard = player.play(0.5);
+            let balance = heard.swapped().amplitude(hertz(pitch)) / heard.amplitude(hertz(pitch));
+            let (left, right) = place(Pitch(pitch), 0.4);
+            let error = balance / (right / left) - 1.0;
+            assert!(error.abs() < 0.2, "{pitch}: {balance}");
+        }
+    }
+
+    #[test]
+    fn deep_and_high_partials_keep_their_ratio() {
+        let heard = |id, ratio: f64| {
+            let mut player = player(id, &[4, 7]);
+            player.profile.brightness = 1.0;
+            player.strike(D4, 100);
+            player.play(0.5).amplitude(hertz(D4) * ratio)
+        };
+        assert!(heard(InstrumentId::Bronze, 0.5) > 0.03);
+        assert!(heard(InstrumentId::SmallGlass, f64::from(6.63_f32)) > 0.003);
+        assert!(heard(InstrumentId::SoftPluck, 3.0) > 0.01);
+    }
+
+    #[test]
+    fn partials_too_high_to_play_are_left_out() {
+        let mut player = player(InstrumentId::SmallGlass, &[3, 7]);
+        player.profile.cutoff = 20_000.0;
+        player.strike(110, 100);
+        let folded = 48_000.0 - hertz(110) * f64::from(6.63_f32);
+        assert!(player.play(0.5).amplitude(folded) < 1e-5);
+    }
+
+    #[test]
+    fn brightness_and_pitch_hardly_change_the_level() {
+        let strength = |id, pitch: u8, brightness: f32| {
+            let mut player = player(id, &[3, 7]);
+            player.profile.brightness = brightness;
+            player.strike(pitch, 100);
+            player.play(0.3).peak()
+        };
+        for id in ALL {
+            let medium = strength(id, 72, 0.5);
+            for (pitch, brightness) in [(72, 0.0), (72, 1.0), (60, 0.5), (84, 0.5)] {
+                let change = decibels(strength(id, pitch, brightness) / medium);
+                assert!(
+                    change.abs() < 4.0,
+                    "{id:?} {pitch} {brightness}: {change} dB"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn brightness_and_strength_open_the_sound() {
+        let upper = |brightness: f32, velocity: u8| {
+            let mut player = player(InstrumentId::SmallGlass, &[3, 7]);
+            player.profile.brightness = brightness;
+            player.strike(74, velocity);
+            let heard = player.play(0.5);
+            heard.amplitude(hertz(98)) / heard.amplitude(hertz(74))
+        };
+        let medium = upper(0.5, 100);
+        assert!(upper(0.0, 100) < medium * 0.6);
+        assert!(upper(1.0, 100) > medium * 1.5);
+        let soft = upper(0.5, 70) / medium;
+        assert!((0.6..0.9).contains(&soft), "{soft}");
+    }
+
+    #[test]
+    fn extra_notes_fade_out_the_quietest_without_a_click() {
+        let mut player = player(InstrumentId::SmallGlass, &[]);
+        // The first two are far weaker than the rest.
+        for (index, pitch) in [60, 65, 71, 73, 75, 77, 79, 81].into_iter().enumerate() {
+            player.strike(pitch, if index < 2 { 20 } else { 100 });
+            player.play(0.2);
+        }
+        let mut undisturbed = player.clone();
+        undisturbed.play(0.3);
+        let expected = undisturbed.play(0.3);
+        for pitch in [60, 65] {
+            assert!(expected.amplitude(hertz(pitch)) > 0.001, "{pitch}");
+        }
+
+        let before = player.clone().play(0.3);
+        player.strike(49, 60);
+        player.strike(56, 60);
+        let during = player.play(0.3);
+        assert!(during.sharpest_bend() < before.sharpest_bend() * 1.1);
+        let after = player.play(0.3);
+        for pitch in [60, 65] {
+            assert!(after.amplitude(hertz(pitch)) < 1e-4, "{pitch}");
+        }
+        for pitch in [71, 73, 75, 77, 79, 81] {
+            let kept = after.amplitude(hertz(pitch)) / expected.amplitude(hertz(pitch));
+            assert!((0.99..1.01).contains(&kept), "{pitch}: {kept}");
+        }
+    }
+
+    #[test]
+    fn many_quick_strikes_do_not_click_or_pile_up() {
+        let mut player = player(InstrumentId::Bronze, &[3, 7]);
+        let mut heard = Recording::default();
+        for index in 0..60 {
+            player.strike(60 + (index * 7 % 12) as u8, 100);
+            heard = heard.then(player.play(0.03));
+        }
+        assert!(heard.peak() < 2.5, "{}", heard.peak());
+        let mut single = Player::new(InstrumentId::Bronze);
+        single.strike(71, 100);
+        let bend = single.play(0.5).sharpest_bend();
+        assert!(heard.sharpest_bend() < bend * 8.0);
+
+        player.play(0.2);
+        let AnyInstrument::Struck(struck) = &player.instrument else {
+            panic!("bells are struck");
+        };
+        let sounding = struck.voices.iter().filter(|voice| !voice.is_silent());
+        assert_eq!(sounding.count(), RINGING, "faded voices are free again");
+    }
+
+    #[test]
+    fn extreme_notes_and_settings_stay_in_bounds() {
+        for (pitch, velocity, brightness) in [(0, 127, 1.0), (127, 127, 1.0), (127, 1, 0.0)] {
+            for id in ALL {
+                let mut player = player(id, &[3, 7]);
+                player.profile.brightness = brightness;
+                player.strike(pitch, velocity);
+                let peak = player.play(2.0).peak();
+                assert!(peak.is_finite() && peak < 1.5, "{id:?} {pitch}: {peak}");
+            }
+        }
+    }
+}

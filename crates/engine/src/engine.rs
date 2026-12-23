@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     audio::{BLOCK, StereoBlock},
     chance::Chance,
-    composer::Composer,
+    composer::{Composer, Preview},
     event::TimedEvent,
     mixer::{BusId, Mixer},
     playing::Playing,
@@ -123,6 +123,12 @@ impl Engine {
     #[must_use]
     pub fn events(&self) -> &[TimedEvent] {
         &self.events
+    }
+
+    /// Shows the events to come, starting with the next block.
+    #[must_use]
+    pub fn preview(&self) -> Preview {
+        Preview::new(self.composer.clone(), self.controls, self.time)
     }
 
     /// What is in force at the start of the next block.
