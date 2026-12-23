@@ -6,6 +6,7 @@ use crate::{
     composer::Composer,
     event::TimedEvent,
     mixer::{Mixer, Stem},
+    playing::Playing,
     scenes::{ControlChange, ControlError, Controls},
     time::SampleTime,
 };
@@ -14,9 +15,14 @@ use crate::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Engine {
     time: SampleTime,
+    chance: Chance,
     controls: Controls,
     composer: Composer,
     mixer: Mixer,
+    playing: Playing,
+    /// What the next block starts with, in an engine that joins the music part way.
+    opening: Option<Playing>,
+    ringing_out: bool,
     #[serde(skip)]
     events: Vec<TimedEvent>,
 }
@@ -28,11 +34,36 @@ impl Engine {
         let chance = Chance::new(seed);
         Self {
             time: SampleTime(0),
+            chance,
             controls,
             composer: Composer::new(chance),
-            mixer: Mixer::new(chance, &controls),
+            mixer: Mixer::new(chance, &controls, SampleTime(0)),
+            playing: Playing::default(),
+            opening: None,
+            ringing_out: false,
             events: Vec::new(),
         }
+    }
+
+    /// An engine that joins the music at this moment from silence.
+    ///
+    /// It plays the same notes from here on, but its instruments and effects hold nothing of what
+    /// came before. Long notes that are held start again with the next block; bells, leads and
+    /// percussion that began earlier are left out.
+    #[must_use]
+    pub fn from_silence(&self) -> Self {
+        Self {
+            mixer: Mixer::new(self.chance, &self.controls, self.time),
+            playing: Playing::default(),
+            opening: Some(self.playing().clone().without_short_notes()),
+            ..self.clone()
+        }
+    }
+
+    /// Ends the music: the next block releases every note and no more begin, so that the sound
+    /// rings out.
+    pub const fn ring_out(&mut self) {
+        self.ringing_out = true;
     }
 
     /// Time of the first sample of the next block.
@@ -58,12 +89,28 @@ impl Engine {
 
     /// Produces the next block. Its parts can be read until the next call.
     pub fn render(&mut self) -> &StereoBlock {
-        self.events.clear();
-        self.composer
-            .compose(self.time, self.controls.musical(), &mut self.events);
+        self.compose();
         self.mixer.render(self.time, &self.events, &self.controls);
         self.time = self.time + BLOCK as u64;
         self.mixer.output()
+    }
+
+    fn compose(&mut self) {
+        let time = self.time;
+        let now = |event| TimedEvent { time, event };
+        self.events.clear();
+        if let Some(opening) = self.opening.take() {
+            self.events.extend(opening.events().into_iter().map(now));
+        }
+        if self.ringing_out {
+            self.events.extend(self.playing.releases().map(now));
+        } else {
+            self.composer
+                .compose(time, self.controls.musical(), &mut self.events);
+        }
+        // The composer also releases notes that this engine left out.
+        self.events
+            .retain(|timed| self.playing.follow(&timed.event));
     }
 
     /// The block rendered last.
@@ -76,6 +123,15 @@ impl Engine {
     #[must_use]
     pub fn events(&self) -> &[TimedEvent] {
         &self.events
+    }
+
+    /// What is in force at the start of the next block.
+    #[must_use]
+    pub const fn playing(&self) -> &Playing {
+        match &self.opening {
+            Some(opening) => opening,
+            None => &self.playing,
+        }
     }
 
     /// The block rendered last, before the master's effects: the sum of all stems.
@@ -134,3 +190,81 @@ impl Snapshot {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the snapshot is damaged: {0}")]
 pub struct SnapshotError(#[from] postcard::Error);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{audio::SAMPLE_RATE, event::Event, scenes::Scene};
+
+    const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
+
+    /// An engine in the middle of the music.
+    fn part_way() -> Engine {
+        let mut engine = Engine::new(5, Scene::Everyday.controls());
+        play(&mut engine, 25 * SECOND);
+        engine
+    }
+
+    fn play(engine: &mut Engine, blocks: usize) -> Vec<TimedEvent> {
+        let mut events = Vec::new();
+        for _ in 0..blocks {
+            engine.render();
+            events.extend_from_slice(engine.events());
+        }
+        events
+    }
+
+    fn starts(events: &[TimedEvent]) -> Vec<TimedEvent> {
+        let start = |timed: &&TimedEvent| matches!(timed.event, Event::NoteOn(_));
+        events.iter().filter(start).copied().collect()
+    }
+
+    #[test]
+    fn joining_from_silence_opens_with_what_is_held_and_plays_the_same_notes() {
+        let mut original = part_way();
+        let mut joined = original.from_silence();
+        assert_eq!(joined.time(), original.time());
+        let opening = joined.playing().events();
+        assert!(opening.iter().any(|e| matches!(e, Event::NoteOn(_))));
+
+        let expected = starts(&play(&mut original, 60 * SECOND));
+        let heard = play(&mut joined, 60 * SECOND);
+        let (first, rest) = heard.split_at(opening.len());
+        assert!(first.iter().all(|timed| timed.time.0 == 25 * 48_000));
+        assert_eq!(first.iter().map(|e| e.event).collect::<Vec<_>>(), opening);
+        assert_eq!(starts(rest), expected);
+    }
+
+    #[test]
+    fn joining_from_silence_leaves_earlier_echoes_behind() {
+        let mut original = part_way();
+        let mut joined = original.from_silence();
+        original.render();
+        joined.render();
+        assert!(original.stem(Stem::Echo).peak() > 0.0);
+        assert!(joined.stem(Stem::Echo).peak() <= 0.0);
+    }
+
+    #[test]
+    fn every_note_is_released_once_when_the_music_rings_out() {
+        let mut engine = part_way();
+        let (time, held) = (engine.time(), engine.playing().releases().count());
+        assert!(held > 0);
+        engine.ring_out();
+        let events = play(&mut engine, 60 * SECOND);
+        assert_eq!(events.len(), held);
+        let release = |e: &TimedEvent| e.time == time && matches!(e.event, Event::NoteOff { .. });
+        assert!(events.iter().all(release));
+    }
+
+    #[test]
+    fn snapshot_keeps_a_pending_opening_and_an_ending() {
+        let mut engine = part_way().from_silence();
+        for _ in 0..2 {
+            let mut restored = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
+            assert_eq!(play(&mut restored, SECOND), play(&mut engine, SECOND));
+            assert_eq!(restored.output(), engine.output());
+            engine.ring_out();
+        }
+    }
+}

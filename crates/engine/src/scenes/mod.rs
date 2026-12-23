@@ -22,6 +22,9 @@ pub enum Scene {
 }
 
 impl Scene {
+    /// Every scene.
+    pub const ALL: [Self; 1] = [Self::Everyday];
+
     /// The value of every control in this scene.
     #[must_use]
     pub fn controls(self) -> Controls {
