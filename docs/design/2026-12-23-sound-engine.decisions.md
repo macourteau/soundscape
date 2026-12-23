@@ -1,0 +1,14 @@
+# Sound engine: decisions taken without discussion
+
+| # | Decision | By | Why |
+|---|----------|----|-----|
+| 1 | Libraries: `realfft`, `libm`, `hound` (WAV), `midly` (MIDI), `wasm-bindgen` | design | Established, and each covers one narrow job |
+| 2 | One Worker runs live playback and background work in short slices, instead of two Workers | design | No snapshots to pass between threads; live audio always goes first |
+| 3 | A single WASM build with SIMD, no scalar variant | design | Two builds could add numbers in a different order and break exact replay |
+| 4 | Relaxed SIMD is not used | design | Its results differ between processors |
+| 5 | A tiny offset or flush keeps fading tails from reaching denormal numbers | design | WASM cannot flush them in hardware, and they slow the processor sharply |
+| 6 | Control changes are smoothed inside the engine; the smoothing is part of the snapshot | design | No clicks, and replay stays exact |
+| 7 | Notes start on their exact sample, not at the next block | design | Block size then has no effect on rhythm |
+| 8 | Recordings are streamed to the browser's private file storage from the Worker | design | Hours of audio do not fit in memory |
+| 9 | Background exports share the same time slices as seeks; a seek goes first | design | The listener is waiting for the seek |
+| 10 | Own synthesis code instead of a Rust synthesis framework | design | All state must be copyable and reproducible |

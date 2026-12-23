@@ -1,0 +1,133 @@
+# Sound engine
+
+- **Status:** Draft
+- **Date:** 2026-12-23
+
+## Problem
+
+The [feature set](../feature-set.md) needs endless generated music that plays for hours in a hidden tab, can return to any moment of the last hour exactly, and can be exported afterwards. GitHub Pages cannot send the headers that shared memory between threads needs. The sound is the largest unknown, so it must be judged before a page exists.
+
+**Goals.** One engine for browser and command line, exact replay, and instruments and effects that can be added without touching the rest.
+
+**Done when**
+
+- The command line renders any scene to a mix, stems and MIDI.
+- Playback continued from any snapshot is bit-identical to uninterrupted playback, and the browser and command line produce identical samples.
+- An hour plays in a hidden tab without a gap in Chrome, Safari and Firefox.
+- The engine runs at least 8 times faster than real time on the development machine slowed 4 times, standing in for an older laptop.
+
+## Approach
+
+![Components](diagrams/2026-12-23-sound-engine-components.svg)
+(source: diagrams/2026-12-23-sound-engine-components.mmd)
+
+**Engine.** Given a seed and timed control changes, it produces audio blocks and the events behind them. It has no clock, files or browser calls. Inside it, the *composer* emits timed notes, chord changes and instrument changes; the *mixer* turns them into sound.
+
+![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
+(source: diagrams/2026-12-23-sound-engine-signal.mmd)
+
+The routing is fixed. Any effect fits any slot on a track, an element bus, an effect bus or the master. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded.
+
+**Session.** It owns the engine and everything about time: the control log, branches, snapshots, seeking, recording and export. For a seek it runs a second engine in the background until that one reaches the target, then fades between the two. Playback always comes first; seeks and exports use the time left over.
+
+**Hosts.** In the browser, the session runs in a Web Worker about 200 ms ahead of the listener. The audio thread only plays finished blocks. Master volume and pause come after that buffer and act at once; other controls are heard about 200 ms later.
+
+### Structure
+
+| Location | Responsibility |
+|---|---|
+| `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer` and `scenes` (with the controls and their ranges) |
+| `crates/session` | Log, branches, snapshots, seek, recording |
+| `crates/export` | WAV, stem and MIDI writers |
+| `crates/cli` | Command-line renderer |
+| `crates/wasm` | Browser bindings |
+| `web/audio` | Worker, player and browser storage |
+
+### Boundaries
+
+| Boundary | Contract |
+|---|---|
+| Composer to mixer | Events carry exact sample times. The mixer never influences the composer, so muting an element cannot change the music. |
+| Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
+| Effect | Stereo in, stereo out, with the same state and memory rules. |
+| Page to session | One command per listener action in the feature set. An invalid command is refused with a reason and changes nothing. |
+| Session to page | Notes (including the next 15 seconds), chords, element levels, control values, current temperature, the seek question, progress and errors. |
+| Session to player | Audio blocks in order. If none is ready, the player outputs silence and reports the gap. |
+
+The control log stores results, not button presses: "Less of that" is stored as the new level of the element it chose.
+
+### Sound format
+
+Everything runs at 48 kHz. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
+
+Stems have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
+
+### History
+
+Snapshots are taken every 10 seconds for the last 5 minutes and every minute for the last hour, on the current branch and the one before it. A snapshot is at most 0.8 MB, so history needs up to about 140 MB. At the target speed, the slowest seek takes about 9 seconds, or 13 with "Keep current settings"; most take under 2.
+
+Each one-minute snapshot is also saved in the browser with the log up to that point, so a reopened page keeps its timeline. If the engine has been updated since, exact replay is impossible: the page keeps the scene and settings and starts a new timeline.
+
+## Critical procedures
+
+**Exact replay** (protects seeking, recording and export).
+
+- Every musical decision is computed from the seed, element, time slot and purpose, never from a running random sequence. Moving one slider therefore does not reshuffle other elements.
+- Mathematical functions are compiled into the engine, not taken from the browser or operating system.
+- Generated wavetables are a cache. Audio that needs a missing table waits for it, so timing cannot change the result.
+- The next 15 seconds of harmony are fixed. Later harmony is planned again when a harmony control, the scene or the tempo changes.
+
+**Seeking** (protects the promise that each choice sounds as labelled).
+
+1. Fix the target when the listener asks, and keep playing.
+2. If a control changed between the target and now, or a logged change is still waiting to be replayed, obtain a choice: from the listener, or "Replay my changes" when the tab is hidden.
+3. Restore the last snapshot before the target. For "Keep current settings", use one at least 30 seconds before it and apply today's values there at once, so that old echoes and reverb have faded by the target.
+4. Run silently to the target, then fade over at most 4 seconds.
+5. Record the jump in the playback journal, so that an export contains what was heard.
+
+The second and third choices start a new branch at the target. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control.
+
+**Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
+
+## Decisions
+
+| Decision | Alternatives rejected | Reason |
+|---|---|---|
+| Engine in a Worker, 200 ms ahead | Engine on the audio thread | Seeking, saving and planning can then never cause a dropout. Tested in Chromium without shared memory: no gaps at 50 to 200 ms. |
+| Fixed routing with open slots | General node graph | Gives effects at every level, with a known order and state size |
+| Reverb and echo shared by default | One per track | A second of stereo delay adds 375 KB to every snapshot |
+| Snapshots plus control log | Keeping the audio | An hour of audio needs 1.4 GB and cannot be continued differently |
+| Tuning is a replaceable table | Fixing equal or pure tuning now | Best judged by ear |
+
+## Test plan
+
+| Unit | Tests cover | Coverage target |
+|---|---|---|
+| `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
+| `engine/instruments`, `engine/effects` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
+| `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
+| `session` | Branching, seek choices, journal, invalid commands | 90% |
+| `export` | Valid files read back by an independent reader | 85% |
+
+`cli`, `wasm` and `web/audio` are thin and are covered below, with only the page faked.
+
+| Integration scenario | Proves |
+|---|---|
+| Restore at random moments, during instrument changes and after a second seek; compare samples | Exact replay |
+| Render the same session natively and in WASM; compare samples | One engine everywhere |
+| Raise and mute each element; compare other elements' notes | Elements are independent |
+| Sum stems; compare with the mix before the master | Stems are complete |
+| Drive every page command in Chromium, Firefox and WebKit, and close during a save | Page, player and storage contracts |
+| Measure speed and slowest seek on every change | Performance targets |
+
+**Manual checks:** the hidden-tab hour, and listening through whole work sessions.
+
+## Build order
+
+As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs early; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
+
+## Out of scope
+
+- The page's interface and code stack: a separate design.
+- Stems from the page, and rain, wind, surf and gongs: later versions.
+- Sharing a session by link: updates to the engine would change the sound.

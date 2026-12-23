@@ -1,0 +1,18 @@
+flowchart LR
+  subgraph Page["Browser page"]
+    UI["Controls and timeline"]
+    subgraph Worker["Web Worker (WASM)"]
+      Session["Session: control log, branches, snapshots, seek, export"]
+      Engine["Engine"]
+    end
+    Player["AudioWorklet player: plays finished blocks"]
+    Volume["Master volume"]
+    Store["Browser storage"]
+  end
+  CLI["Command-line renderer (native)"] --> Session2["Session + engine (same code)"]
+  Session2 --> Files["Mix, stems, MIDI"]
+  UI -- commands --> Session
+  Session -- "notes, levels, state" --> UI
+  Session --> Engine
+  Session -- "audio blocks" --> Player --> Volume --> Out["Output"]
+  Session --> Store

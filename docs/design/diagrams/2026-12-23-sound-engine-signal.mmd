@@ -1,0 +1,13 @@
+flowchart LR
+  Composer["Composer: harmonic plan, parts, changes"] -- "timed events" --> T1 & T2
+  subgraph E["One element, up to two tracks"]
+    T1["Track: instrument, effect slots"] --> EB["Element bus: level, effect slots"]
+    T2["Track: incoming instrument"] --> EB
+  end
+  EB --> Mix["Mix"]
+  EB -- send --> Rev["Reverb bus"]
+  EB -- send --> Echo["Echo bus"]
+  Echo -- send --> Rev
+  Rev --> Mix
+  Echo --> Mix
+  Mix --> Master["Master: effect slots, limiter"]
