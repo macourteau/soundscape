@@ -243,3 +243,54 @@ pub const fn harmonics(levels: &[f32]) -> [Partial; PARTIALS] {
     }
     partials
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drift_moves_every_setting_to_the_same_side() {
+        let steady = Profile {
+            motion: 0.5,
+            tide: 0.4,
+            ..Profile::PLAIN
+        };
+        let limits = Drift {
+            attack: 1.0,
+            release: 1.0,
+            cutoff: 1.0,
+            slope: 0.25,
+            motion: 0.25,
+            motion_time: 1.0,
+            tide: 0.25,
+        };
+        let most = steady.drifted(&limits, |_, _| 1.0);
+        let expected = Profile {
+            attack: 0.1,
+            release: 1.0,
+            cutoff: 40_000.0,
+            slope: 1.1,
+            motion: 0.75,
+            motion_time: 60.0,
+            tide: 0.65,
+            ..steady
+        };
+        assert_eq!(most, expected);
+        assert_eq!(steady.drifted(&Drift::NONE, |_, _| 1.0), steady);
+    }
+
+    #[test]
+    fn partial_that_only_one_profile_has_keeps_its_frequency() {
+        let one = Profile {
+            partials: harmonics(&[1.0]),
+            ..Profile::PLAIN
+        };
+        let two = Profile {
+            partials: harmonics(&[1.0, 0.5]),
+            ..Profile::PLAIN
+        };
+        let expected = Partial::steady(2.0, 0.25);
+        assert_eq!(one.blend(&two, 0.5).partials[1], expected);
+        assert_eq!(two.blend(&one, 0.5).partials[1], expected);
+    }
+}

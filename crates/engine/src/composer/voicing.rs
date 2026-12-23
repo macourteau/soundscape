@@ -262,7 +262,10 @@ impl Voicing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{chance::Chance, element::Element, harmony::Mode};
+    use crate::{
+        chance::Chance, element::Element, harmony::Mode, instruments::InstrumentSet,
+        time::SampleTime,
+    };
 
     fn everywhere() -> impl Iterator<Item = (PitchClass, PitchClassSet)> {
         (0..12).flat_map(|semitones| {
@@ -462,5 +465,31 @@ mod tests {
             voicing.is_open(LOW_DISTANCE)
         });
         assert!(opens.is_some());
+    }
+
+    #[test]
+    fn chord_on_the_root_of_a_moment_resists_moving_on_and_not_staying() {
+        let on = |root| Voicing {
+            voices: [50, 57, 60, 65].map(Pitch),
+            root,
+            root_age: 0,
+            moved: None,
+        };
+        let there = on(PitchClass::D);
+        let elsewhere = on(PitchClass::D.up(3));
+        let moment = Moment {
+            time: SampleTime(0),
+            key: PitchClass::D,
+            mode: Mode::Dorian,
+            chord: there.chord(),
+            instruments: InstrumentSet::default(),
+        };
+        assert_eq!(there.strain(Pull::Towards(moment)), 0);
+        assert!(elsewhere.strain(Pull::Towards(moment)) > 0);
+        assert!(there.strain(Pull::Away(moment)) > elsewhere.strain(Pull::Away(moment)));
+        assert!(
+            elsewhere.strain(Pull::Away(moment)) > 0,
+            "all notes are familiar"
+        );
     }
 }
