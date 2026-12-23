@@ -25,6 +25,10 @@ A complete copy of the engine's state at one moment, from which it continues exa
 ## Stem
 An audio file holding one element, or one shared effect, on its own.
 
+## Transport
+The tempo and the position in bars and beats at one moment, shared by everything that keeps time.
+**Not:** the play and pause controls.
+
 ## Track
 One running instrument with its own effects. An element has two tracks while one instrument replaces another.
 **Not:** a MIDI track, which holds all the notes of one element.

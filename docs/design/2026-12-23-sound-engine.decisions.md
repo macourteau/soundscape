@@ -50,3 +50,8 @@
 | 46 | In the default scene the noise is about 3 dB quieter, and noise and drone wander over wide ranges | owner, first listening | They were too static. Noise can be turned off or up against a noisy room |
 | 47 | Basses have longer releases and slightly longer attacks, and both drift over time | owner, first listening | Notes ended too abruptly |
 | 48 | 200 ms ahead is enough in a hidden tab | owner's test in Chrome | One hour, no gaps, and never less than 171 ms in reserve, on a busy computer |
+| 49 | The engine keeps the only running beat; the composer, instruments, effects and MIDI files read it. The tempo event only informs the page and MIDI files | implement, step 4 | They agree on every beat to the sample |
+| 50 | The drone's filter opens and closes by 0.4 octaves every four bars, closed on the first beat | implement, step 4 | The owner found the drone static. It takes 8 to 16 seconds, too slow for a pulse |
+| 51 | Plucked bass patterns use an instrument without sustain, long ones the others; if none suits, any allowed one plays | implement, step 4 | The style stays recognizable |
+| 52 | Every track has its place in memory from the first block, about 460 KB per engine; snapshots do not hold it | implement, step 4 | Nothing allocates while playing, instrument changes included |
+| 53 | An export names the files that clipped | implement, step 4 | Only the master has a limiter, so a stem could clip unnoticed |
