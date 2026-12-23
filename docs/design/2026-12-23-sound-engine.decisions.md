@@ -27,3 +27,7 @@
 | 23 | When the tempo changes, the echo fades between the two delay times | implement, step 1 | Moving a delay bends its pitch |
 | 24 | Instruments and effects receive the transport: tempo, bar and beat position, computed in one place | owner's suggestion | Movement can follow the beat, and the composer and MIDI export stop doing the same sum separately |
 | 25 | Shared building blocks live in `engine/dsp` and know nothing about music or controls | owner's suggestion | Synthesis and effects are composed from the same parts, with several filters where their character differs |
+| 26 | The command line uses `clap`; MIDI files are written with `midly` without its threads | implement, step 3 | Standard argument parser; exports are small enough for one thread |
+| 27 | A finished piece ends after 3 seconds below -80 dBFS, or fades out after 180 seconds | implement, step 3 | Longer than the longest echo, and never endless |
+| 28 | In a finished piece, held noise, tuned noise, drone, pads and bass start again; bells, leads and percussion do not | implement, step 3 | As the feature set describes |
+| 29 | Noise and tuned noise have no MIDI track; instrument changes are markers in the first track | implement, step 3 | They have no notes that would mean anything elsewhere |
