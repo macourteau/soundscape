@@ -29,7 +29,7 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 
 The routing is fixed. Any effect fits any slot on a track, an element bus, an effect bus or the master. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
 
-A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the values from before the change.
+A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
 **Session.** It owns the engine and everything about time: the control log, branches, snapshots, seeking, recording and export. For a seek it runs a second engine in the background until that one reaches the target, then fades between the two. Playback always comes first; seeks and exports use the time left over.
 
@@ -50,9 +50,9 @@ A scene change glides every control to the new scene's value and replaces the in
 
 | Boundary | Contract |
 |---|---|
-| Composer to mixer | Events carry exact sample times. The mixer never influences the composer, so muting an element cannot change the music. |
+| Composer to mixer | Events carry exact sample times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
 | Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
-| Effect | Stereo in, stereo out, with the same state and memory rules. |
+| Effect | Stereo in, stereo out. Receives tempo and harmony, with the same state and memory rules. |
 | Page to session | One command per listener action in the feature set. An invalid command is refused with a reason and changes nothing. |
 | Session to page | Notes, planned notes for the next 15 seconds (sent again when a control changes them), chords, element levels, control values, current temperature, the seek question, progress and errors. |
 | Session to player | Audio blocks in order. If none is ready, the player outputs silence and reports the gap. |
@@ -87,11 +87,11 @@ A reopened page continues from its saved timeline. If the engine has been update
 1. Fix the target when the listener asks, and keep playing.
 2. If a control changed between the target and now, or a logged change is still waiting to be replayed, obtain a choice: from the listener, or "Replay my changes" when the tab is hidden.
 3. Restore the last snapshot before the target.
-4. Run silently to the target. For "Keep current settings", apply today's values there at once and release the instruments they exclude.
-5. Fade over at most 4 seconds.
+4. Run silently to the target, then fade over at most 4 seconds. For "Keep current settings", controls glide to today's values during that fade, and the instruments they exclude are released.
+5. If playback is paused, do all of this but stay paused at the target.
 6. After a hidden-tab seek, offer the other two choices until playback catches up with the point the seek started from. A late choice takes effect where playback is, without another jump. It uses the settings saved at the seek or at the target, except for controls changed since.
 
-The second and third choices start a new branch where they take effect. So does changing a control during replay: that branch keeps the remaining logged changes, except those for that control. Further changes stay on the same branch until the next seek, so "Return to where I was" keeps working.
+Each seek starts at most one new branch, so "Return to where I was" keeps working. It starts at the first departure from the log: the second or third choice, or a control changed during replay. A control change keeps the remaining logged changes, except those for that control.
 
 An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice. A live recording captures what was heard, jumps included.
 
@@ -124,8 +124,8 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 |---|---|
 | Restore at random moments, during instrument changes and after a second seek; compare samples | Exact replay |
 | Render the same session natively and in WASM; notes match exactly, audio within an inaudible difference | One engine everywhere |
-| Raise and mute each element; compare other elements' notes | Elements are independent |
-| Change scene during an instrument change, then cancel | Scene changes and track limits |
+| Move each level; no notes change. Switch the bass off; the drone takes the low range | Composer and mixer are separate |
+| Change scene during an instrument change, then cancel; seek while paused | Scene changes, track limits, paused work |
 | Sum stems; compare with the mix before the master | Stems are complete |
 | Drive every page command in Chromium, Firefox and WebKit; close during a save; reopen after an engine update | Page, player and storage contracts |
 | Run the slowest seek, an export and a recording together during live playback; the player reports no gap | Playback comes first |

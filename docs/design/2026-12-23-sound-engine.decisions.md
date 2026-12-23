@@ -14,5 +14,7 @@
 | 10 | Own synthesis code instead of a Rust synthesis framework | design | All state must be copyable and reproducible |
 | 11 | The echo's delay memory runs at 24 kHz | review | The echo is dark, so nothing audible is lost, and 2 s of stereo takes 384 KB instead of 768 KB |
 | 12 | Browser and command line need not match bit for bit | owner | Allows standard maths and FFT libraries; notes still match exactly |
-| 13 | Audio blocks go straight from Worker to player over a message channel, driven by consumption | design review | No timers or page code involved, so tab throttling matters less |
+| 13 | Audio blocks go straight from Worker to player over a message channel, driven by consumption. Background work drives itself with messages, so it continues while paused | design review | No timers or page code involved, so tab throttling matters less |
 | 14 | Saving and recording stay in the one Worker | a review suggested a second | Browser storage works in the background and recordings are never force-flushed mid-play; the combined-load test decides whether this holds |
+| 15 | Media keys: a nearly silent audio element plays alongside, if the first build step confirms browsers need it | design reviews | Both reviewers say browsers give media keys only to pages playing a media element |
+| 16 | An echo longer than 2 seconds uses the next shorter note value | design review | Keeps the echo on the beat within its memory |
