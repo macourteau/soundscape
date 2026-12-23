@@ -12,6 +12,7 @@ use crate::{
 };
 
 /// An instrument with everything it needs to be played.
+#[derive(Clone)]
 pub(super) struct Player {
     pub(super) instrument: AnyInstrument,
     pub(super) profile: Profile,
@@ -32,11 +33,16 @@ impl Player {
 
     /// Starts a note at velocity 100, named after its pitch.
     pub(super) fn press(&mut self, pitch: u8) {
+        self.strike(pitch, 100);
+    }
+
+    /// Starts a note of some velocity, named after its pitch.
+    pub(super) fn strike(&mut self, pitch: u8, velocity: u8) {
         let note = Note {
             id: NoteId(pitch.into()),
             element: self.element,
             pitch: Pitch(pitch),
-            velocity: Velocity(100),
+            velocity: Velocity(velocity),
         };
         let instrument = self.instrument.get_mut();
         instrument.note_on(note, &self.profile, &self.music);
@@ -67,7 +73,7 @@ impl Player {
 }
 
 /// What an instrument played.
-#[derive(Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub(super) struct Recording {
     pub(super) left: Vec<f32>,
     pub(super) right: Vec<f32>,
@@ -85,6 +91,30 @@ impl Recording {
         pairs.fold(0.0, |steepest, pair| {
             steepest.max((pair[1] - pair[0]).abs())
         })
+    }
+
+    /// The sharpest bend between neighbouring samples. It shows a click that is too weak to be
+    /// steep.
+    pub(super) fn sharpest_bend(&self) -> f32 {
+        let triples = self.left.windows(3).chain(self.right.windows(3));
+        triples.fold(0.0, |bend, s| bend.max((s[0] - 2.0 * s[1] + s[2]).abs()))
+    }
+
+    /// The same with the sides exchanged, for measuring the right one.
+    pub(super) fn swapped(&self) -> Self {
+        Self {
+            left: self.right.clone(),
+            right: self.left.clone(),
+        }
+    }
+
+    /// Share of the left side's energy that lies between two frequencies, in decibels.
+    pub(super) fn share(&self, low: f64, high: f64) -> f32 {
+        let resolution = f64::from(SAMPLE_RATE) / self.left.len() as f64;
+        let bins = ((high - low) / resolution) as usize;
+        let band = (0..bins).map(|bin| self.amplitude(low + bin as f64 * resolution).powi(2) / 3.0);
+        let all = self.left.iter().map(|s| s * s).sum::<f32>() / self.left.len() as f32;
+        10.0 * (band.sum::<f32>() / all).log10()
     }
 
     /// This recording with another one straight after it.

@@ -5,12 +5,16 @@
 //! [`AnyInstrument`]. The compiler and a test point at every place that needs it.
 
 mod bass;
+mod bells;
 mod drone;
+mod gliding;
 mod harmonic;
 mod held_note;
+mod leads;
 mod noise;
 mod pads;
 mod profile;
+mod struck;
 #[cfg(test)]
 mod testing;
 mod tuned_noise;
@@ -24,9 +28,11 @@ use crate::{
     event::{Note, NoteId},
     music::Music,
 };
+use gliding::Gliding;
 use harmonic::Harmonic;
 use noise::Noise;
 pub use profile::{PARTIALS, Partial, Profile, harmonics};
+use struck::Struck;
 use tuned_noise::TunedNoise;
 
 /// A synthesis method that is playing.
@@ -87,11 +93,19 @@ pub enum InstrumentId {
     Rubber,
     /// A bass for long notes that is nearly a sine.
     Sub,
+    /// Struck glass bowls.
+    SmallGlass,
+    /// Small cast bells.
+    Bronze,
+    /// A dark, plucked string.
+    SoftPluck,
+    /// A sine that glides from note to note.
+    GlidingSine,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 14] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -102,6 +116,10 @@ impl InstrumentId {
         Self::Round,
         Self::Rubber,
         Self::Sub,
+        Self::SmallGlass,
+        Self::Bronze,
+        Self::SoftPluck,
+        Self::GlidingSine,
     ];
 
     /// What the instrument is made of.
@@ -118,6 +136,10 @@ impl InstrumentId {
             Self::Round => &bass::ROUND,
             Self::Rubber => &bass::RUBBER,
             Self::Sub => &bass::SUB,
+            Self::SmallGlass => &bells::SMALL_GLASS,
+            Self::Bronze => &bells::BRONZE,
+            Self::SoftPluck => &leads::SOFT_PLUCK,
+            Self::GlidingSine => &leads::GLIDING_SINE,
         }
     }
 
@@ -134,6 +156,10 @@ impl InstrumentId {
             | Self::Round
             | Self::Rubber
             | Self::Sub => AnyInstrument::Harmonic(Harmonic::default()),
+            Self::SmallGlass | Self::Bronze | Self::SoftPluck => {
+                AnyInstrument::Struck(Struck::default())
+            }
+            Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
         }
     }
 }
@@ -147,6 +173,10 @@ pub enum AnyInstrument {
     TunedNoise(TunedNoise),
     /// Held sounds made of sines.
     Harmonic(Harmonic),
+    /// Sounds that ring on after a strike.
+    Struck(Struck),
+    /// One tone that glides from note to note.
+    Gliding(Gliding),
 }
 
 impl AnyInstrument {
@@ -157,6 +187,8 @@ impl AnyInstrument {
             Self::Noise(noise) => noise,
             Self::TunedNoise(noise) => noise,
             Self::Harmonic(harmonic) => harmonic,
+            Self::Struck(struck) => struck,
+            Self::Gliding(gliding) => gliding,
         }
     }
 
@@ -166,6 +198,8 @@ impl AnyInstrument {
             Self::Noise(noise) => noise,
             Self::TunedNoise(noise) => noise,
             Self::Harmonic(harmonic) => harmonic,
+            Self::Struck(struck) => struck,
+            Self::Gliding(gliding) => gliding,
         }
     }
 }
@@ -331,7 +365,7 @@ mod tests {
 
     #[test]
     fn restored_instrument_continues_exactly_and_is_small() {
-        for id in held() {
+        for id in InstrumentId::ALL {
             let mut player = playing(id);
             player.play(player.profile.attack);
             let bytes = postcard::to_allocvec(&player.instrument).expect("it can be written");
@@ -347,7 +381,7 @@ mod tests {
 
     #[test]
     fn extreme_settings_stay_bounded() {
-        for id in held() {
+        for id in InstrumentId::ALL {
             for brightness in [0.0, 1.0] {
                 let mut player = Player::new(id);
                 player.profile.brightness = brightness;
@@ -365,7 +399,7 @@ mod tests {
 
     #[test]
     fn nothing_allocates_while_playing() {
-        for id in held() {
+        for id in InstrumentId::ALL {
             let mut player = playing(id);
             let mut block = StereoBlock::SILENCE;
             let allocations = allocation_counter::measure(|| {
