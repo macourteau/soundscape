@@ -52,9 +52,7 @@ export class Seeking {
 
   /** Goes back from the present, or from where a seek under way leads. */
   back(seconds: number): void {
-    const target = this.#model.session.value.seek?.target;
-    const from = target === undefined ? this.#model.position : target / SAMPLE_RATE;
-    this.to(from - seconds);
+    this.to(this.#model.destination - seconds);
   }
 
   to(seconds: number): void {

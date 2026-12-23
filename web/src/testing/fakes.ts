@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { Playhead } from '../../audio/playhead';
 import type { Command, ControlChange, HarmonicPlan, TimedEvent } from '../../audio/messages';
 import {
   type Extras,
@@ -50,7 +51,7 @@ export const CONTROLS: Controls = {
 
 /** A sound that only does what a test tells it to. */
 export class FakeSound implements Sound {
-  playedFrames = 0;
+  readonly #head = new Playhead();
   extras?: Extras;
   readonly sent: Command[] = [];
   readonly play = vi.fn(() => Promise.resolve());
@@ -65,6 +66,22 @@ export class FakeSound implements Sound {
     return this;
   };
 
+  get position(): number {
+    return this.#head.position;
+  }
+
+  get destination(): number {
+    return this.#head.destination;
+  }
+
+  get playedFrames(): number {
+    return this.#head.playedFrames;
+  }
+
+  set playedFrames(frames: number) {
+    this.#head.advanceTo(frames);
+  }
+
   send(command: Command): Promise<void> {
     this.sent.push(command);
     const { refusal } = this;
@@ -73,6 +90,11 @@ export class FakeSound implements Sound {
   }
 
   tell(...updates: Parameters<SoundListener['onUpdates']>[0]): void {
+    for (const update of updates) {
+      if (typeof update === 'object' && ('moved' in update || 'seek' in update)) {
+        this.#head.follow(update);
+      }
+    }
     this.listener?.onUpdates(updates);
   }
 

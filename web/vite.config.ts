@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => ({
   worker: { format: 'es' },
   build:
     mode === 'dev-page'
-      ? { outDir: 'dist-dev', rolldownOptions: { input: ['dev/index.html', 'scripted/index.html'] } }
+      ? { outDir: 'dist-dev', rolldownOptions: { input: ['dev/index.html', 'scripted/index.html', 'index.html'] } }
       : {},
   test: { include: ['{audio,src,scripted}/**/*.test.ts'] },
 }));

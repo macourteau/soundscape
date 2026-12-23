@@ -7,6 +7,8 @@ const devPort = port + 1;
 export const PAGE = `http://localhost:${port}/soundscape/`;
 /** The development page. */
 export const DEV_PAGE = `http://localhost:${devPort}/dev/`;
+/** The published page, beside the development page, which can prepare a saved timeline for it. */
+export const REAL_PAGE = `http://localhost:${devPort}/`;
 /** The page with a scripted session. */
 export const SCRIPTED_PAGE = `http://localhost:${devPort}/scripted/`;
 

@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
+import { setHidden } from './saved';
 import { openScripted, waitForStillness } from './scripted';
 
 /** The page stays open for hours, so it must do little, and nothing when nobody can see it. */
@@ -61,14 +62,9 @@ test('a paused page does not draw', async ({ page }) => {
 
 test('a hidden page does not draw, and shows the present when it is back', async ({ page }) => {
   await openScripted(page, 'playing');
-  const setHidden = (isHidden: boolean) =>
-    page.evaluate((isHidden) => {
-      Object.defineProperty(document, 'hidden', { value: isHidden, configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
-    }, isHidden);
-  await setHidden(true);
+  await setHidden(page, true);
   expect((await count(page, 1500)).drawn).toBe(0);
 
-  await setHidden(false);
+  await setHidden(page, false);
   expect((await count(page, 1500)).drawn).toBeGreaterThan(2);
 });

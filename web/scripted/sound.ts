@@ -1,3 +1,4 @@
+import { Playhead } from '../audio/playhead';
 import { instrumentsOf } from '../src/music';
 import type {
   Command,
@@ -95,7 +96,9 @@ export class ScriptedSound implements Sound {
   #temperature: Temperature = { now: 420 };
   /** When playback began, on the page's clock, if it is not paused. */
   #since: number | undefined;
+  /** Frames that had been heard then. */
   #heardBefore = 0;
+  readonly #head = new Playhead();
 
   constructor(listener: SoundListener, history: History) {
     this.#listener = listener;
@@ -108,6 +111,7 @@ export class ScriptedSound implements Sound {
     this.extras = this.#createExtras();
     // The messages of a real session arrive after the page has been put together.
     queueMicrotask(() => {
+      listener.onStart('new');
       this.#tell(
         { timeline: timelineOf(this.#branch) },
         ...this.#branch.pressed.map((pressed) => ({ pressed })),
@@ -126,12 +130,29 @@ export class ScriptedSound implements Sound {
   }
 
   get playedFrames(): number {
-    if (this.#since === undefined) return this.#heardBefore;
+    this.#listen();
+    return this.#head.playedFrames;
+  }
+
+  get position(): number {
+    this.#listen();
+    return this.#head.position;
+  }
+
+  get destination(): number {
+    this.#listen();
+    return this.#head.destination;
+  }
+
+  /** Lets time pass, as far as the clock says that something was heard. */
+  #listen(): void {
+    if (this.#since === undefined) return;
     const heard = ((performance.now() - this.#since) / 1000) * SAMPLE_RATE;
-    return Math.round(this.#heardBefore + heard);
+    this.#head.advanceTo(Math.round(this.#heardBefore + heard));
   }
 
   play(): Promise<void> {
+    this.#heardBefore = this.#head.playedFrames;
     this.#since = performance.now();
     return Promise.resolve();
   }
@@ -246,7 +267,6 @@ export class ScriptedSound implements Sound {
     const isPaused = this.#since === undefined;
     this.#time = time;
     this.#tell({ moved: { frame: this.#frame, time, dropped: isPaused } });
-    if (isPaused) this.#heardBefore = this.#frame;
   }
 
   #offer(): Offer | undefined {
@@ -324,6 +344,11 @@ export class ScriptedSound implements Sound {
   }
 
   #tell(...updates: (Update | ExtraUpdate)[]): void {
+    for (const update of updates) {
+      if (typeof update === 'object' && ('moved' in update || 'seek' in update)) {
+        this.#head.follow(update);
+      }
+    }
     this.#listener.onUpdates(structuredClone(updates));
   }
 

@@ -864,8 +864,11 @@ header .volume {
   animation: arrive 0.25s ease-out;
 }
 
+/* A text alone has room for two lines. */
 .slot.plain > span {
   grid-column: 1 / -1;
+  overflow: hidden;
+  white-space: normal;
 }
 
 .slot > button {

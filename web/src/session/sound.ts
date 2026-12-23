@@ -1,4 +1,4 @@
-import type { Amount, Command, ControlChange, SampleTime, Update } from '../../audio/messages';
+import type { Amount, Command, ControlChange, Opening, SampleTime, Update } from '../../audio/messages';
 
 export const SAMPLE_RATE = 48_000;
 
@@ -11,7 +11,11 @@ export interface Sound {
   setVolume(volume: number): void;
   /** Rejects with the reason if the command is refused. */
   send(command: Command): Promise<void>;
-  /** Frames of audio that have been heard. */
+  /** The moment of the timeline that is heard. */
+  readonly position: SampleTime;
+  /** Where playback is going: to the end of a seek under way, or nowhere else than it is. */
+  readonly destination: SampleTime;
+  /** Frames of audio that were heard, wherever on the timeline. */
   readonly playedFrames: number;
   /** Missing while the session cannot do any of it. The page then disables those controls. */
   readonly extras?: Extras;
@@ -21,8 +25,10 @@ export interface Sound {
 export interface SoundListener {
   /** Things that happened, about 200 ms before they are heard. */
   onUpdates(updates: (Update | ExtraUpdate)[]): void;
-  /** The timeline is not saved, or no longer. */
-  onNotSaving(): void;
+  /** The session is ready to play. */
+  onStart(opening: Opening): void;
+  /** The timeline is not saved, or no longer, for this reason. */
+  onNotSaving(reason: string): void;
   /** The session stopped working. */
   onFailure(reason: string): void;
 }

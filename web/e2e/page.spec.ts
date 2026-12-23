@@ -12,9 +12,8 @@ test('the published page plays under a path, without special headers', async ({ 
   const outside: string[] = [];
   const problems: string[] = [];
   page.on('request', (request) => {
-    if (!request.url().startsWith(PAGE) && !request.url().startsWith('data:')) {
-      outside.push(request.url());
-    }
+    const url = request.url();
+    if (!url.startsWith(PAGE) && !/^(data|blob):/.test(url)) outside.push(url);
   });
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('console', (message) => {

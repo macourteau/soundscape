@@ -1,4 +1,4 @@
-import type { Command, ControlChange, LoggedChange, Update } from '../../audio/messages';
+import type { Command, ControlChange, LoggedChange, Opening, Update } from '../../audio/messages';
 import {
   type Extras,
   type ExtraUpdate,
@@ -31,7 +31,10 @@ export class SoundModel {
   readonly volume = new Store(readStored('volume', isVolume) ?? DEFAULT_VOLUME);
   /** Why the sound stopped working. */
   readonly failure = new Store<string | undefined>(undefined);
-  readonly isSaving = new Store(true);
+  /** Where the timeline comes from, once the session has started. */
+  readonly opening = new Store<Opening | undefined>(undefined);
+  /** Why the timeline is not saved. */
+  readonly notSaving = new Store<string | undefined>(undefined);
 
   readonly #sound: Sound;
   readonly #hearing = new Hearing();
@@ -50,8 +53,11 @@ export class SoundModel {
       onUpdates: (updates) => {
         this.#receive(updates);
       },
-      onNotSaving: () => {
-        this.isSaving.set(false);
+      onStart: (opening) => {
+        this.opening.set(opening);
+      },
+      onNotSaving: (reason) => {
+        this.notSaving.set(reason);
       },
       onFailure: (reason) => {
         this.playing.set(false);
@@ -67,7 +73,12 @@ export class SoundModel {
 
   /** The moment that is heard, in seconds of the timeline. */
   get position(): number {
-    return this.#hearing.position(this.#sound.playedFrames) / SAMPLE_RATE;
+    return this.#sound.position / SAMPLE_RATE;
+  }
+
+  /** The moment that playback is going to, in seconds. */
+  get destination(): number {
+    return this.#sound.destination / SAMPLE_RATE;
   }
 
   /** Frames that were heard, wherever on the timeline. */

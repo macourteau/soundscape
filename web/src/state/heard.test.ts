@@ -21,9 +21,7 @@ test('a move of playback is heard at its own frame, and what follows not before 
   hearing.add(LATER, 1000);
 
   expect(hearing.take(49_999, true)).toEqual([]);
-  expect(hearing.position(49_999)).toBe(49_999);
   expect(hearing.take(50_000, true)).toEqual([move, LATER]);
-  expect(hearing.position(50_100)).toBe(480_100);
 });
 
 test('while playback is paused, updates show at once', () => {
@@ -47,5 +45,4 @@ test('a move that drops what was not heard yet counts at once during a pause', (
   hearing.add(move, 1000);
 
   expect(hearing.take(1000, false)).toEqual([move]);
-  expect(hearing.position(1000)).toBe(480_000);
 });

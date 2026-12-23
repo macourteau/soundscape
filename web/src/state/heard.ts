@@ -7,7 +7,7 @@ const LEAD = 10 * 1024;
 type Move = Extract<Update, { moved: unknown }>['moved'];
 
 /**
- * Holds back what the session reports until it is heard, and knows which moment that is.
+ * Holds back what the session reports until it is heard.
  *
  * The session does not say which frame an update belongs to, except where playback moves. All
  * others are taken to be heard after the usual delay, which is right to within a few milliseconds.
@@ -15,7 +15,6 @@ type Move = Extract<Update, { moved: unknown }>['moved'];
 export class Hearing {
   /** With the frame at which each is heard. */
   readonly #waiting: { frame: number; news: News }[] = [];
-  #last: Move = { frame: 0, time: 0, dropped: false };
 
   /** Takes in news that arrived when this many frames had been played. */
   add(news: News, playedFrames: number): void {
@@ -33,13 +32,7 @@ export class Hearing {
       return frame > playedFrames && (move ? !move.dropped : playing);
     });
     const heard = this.#waiting.splice(0, next < 0 ? this.#waiting.length : next);
-    for (const { news } of heard) this.#last = moveIn(news) ?? this.#last;
     return heard.map(({ news }) => news);
-  }
-
-  /** The moment that is heard, in samples of the timeline. */
-  position(playedFrames: number): number {
-    return this.#last.time + Math.max(0, playedFrames - this.#last.frame);
   }
 }
 

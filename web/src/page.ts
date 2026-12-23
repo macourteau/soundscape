@@ -31,8 +31,16 @@ export function createPage(start: StartSound): Page {
   model.playing.subscribe(() => {
     heartbeat.beat();
   });
-  model.isSaving.subscribe(() => {
-    said.say('The timeline cannot be saved here, so you can go back 5 minutes.');
+  model.opening.subscribe(() => {
+    const { value: opening } = model.opening;
+    if (opening === 'continued') said.say('Going on from where your last visit ended.');
+    if (opening === 'settingsKept') {
+      said.say('The saved timeline could not go on, so a new one begins with your settings.');
+    }
+  });
+  model.notSaving.subscribe(() => {
+    const reason = model.notSaving.value;
+    said.say(`This timeline is not saved, so you can go back 5 minutes: ${reason}.`, [], true);
   });
   model.failure.subscribe(() => {
     const reload = {
