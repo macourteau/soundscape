@@ -1,0 +1,169 @@
+import { expect, type Page, test } from '@playwright/test';
+import type { PlayerReport } from '../audio/chunk-queue';
+import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
+import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
+
+/** The page with the real session and player, from the first play to a visit another day. */
+
+declare global {
+  interface Window {
+    reports?: PlayerReport[];
+    mediaActions?: Partial<Record<MediaSessionAction, MediaSessionActionHandler | null>>;
+  }
+}
+
+test.beforeEach(async ({ page }) => {
+  // Listens in on what the player reports, and on what the media keys would do.
+  await page.addInitScript(() => {
+    const reports: PlayerReport[] = (window.reports = []);
+    window.AudioWorkletNode = class extends AudioWorkletNode {
+      constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
+        super(...args);
+        this.port.addEventListener('message', ({ data }: MessageEvent<PlayerReport>) => {
+          reports.push(data);
+        });
+      }
+    };
+    const actions: NonNullable<Window['mediaActions']> = (window.mediaActions = {});
+    navigator.mediaSession.setActionHandler = (action, handler) => {
+      actions[action] = handler;
+    };
+  });
+});
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const status = (page: Page) => page.locator('.slot:not(.away) > span');
+const tempo = (page: Page) => page.getByRole('slider', { name: 'Tempo' });
+
+/** Waits until this much was played since the page was opened. */
+async function played(page: Page, seconds: number): Promise<void> {
+  await page.waitForFunction(
+    (frames) => (window.reports?.at(-1)?.playedFrames ?? 0) >= frames,
+    seconds * 48_000,
+  );
+}
+
+/** The moment that is heard, in seconds, as a screen reader is told. */
+async function position(page: Page): Promise<number> {
+  const timeline = page.getByRole('slider', { name: /^Timeline/ });
+  await timeline.blur();
+  await timeline.focus();
+  return Number(await timeline.getAttribute('aria-valuenow'));
+}
+
+async function expectNoGaps(page: Page): Promise<void> {
+  const reports = await page.evaluate(() => window.reports ?? []);
+  expect(reports.at(-1)?.gaps).toBe(0);
+  expect(Math.min(...reports.map((report) => report.lowestReserveFrames))).toBeGreaterThan(0);
+}
+
+async function pressMediaKey(page: Page, action: MediaSessionAction): Promise<void> {
+  await page.evaluate((action) => {
+    window.mediaActions?.[action]?.({ action });
+  }, action);
+}
+
+test('plays, asks about a change that was made since, and returns', async ({ page }) => {
+  await page.goto(REAL_PAGE);
+  await button(page, 'Play').click();
+  await played(page, 3);
+  await tempo(page).fill('90');
+  await expect(page.locator('.tempo .value')).toHaveText('90 beats a minute');
+  await played(page, 6);
+
+  await button(page, 'Back 30 seconds').click();
+  const question = page.getByRole('group', { name: /^Go back \d s with which settings/ });
+  await expect(question).toContainText('Since then you changed tempo.');
+  await question.getByRole('button', { name: 'Go back to the settings from then' }).click();
+  await expect(status(page)).toHaveText(/^Fading to \d s back, with the settings from then\.$/);
+  await expect(tempo(page)).toHaveValue('60');
+  expect(await position(page)).toBeLessThan(4);
+
+  await button(page, 'Return to where I was').click();
+  await expect(status(page)).toHaveText('Back where you were.', { timeout: 15_000 });
+  await expect(tempo(page)).toHaveValue('90');
+  await expectNoGaps(page);
+});
+
+test('goes on from the last visit, and reaches back into it', async ({ page }) => {
+  await page.goto(DEV_PAGE);
+  await saveTimeline(page);
+  await page.goto(REAL_PAGE);
+  await expect(status(page)).toHaveText('Going on from where your last visit ended.');
+  await expect(tempo(page)).toHaveValue('90');
+  expect(await position(page)).toBe(180);
+
+  await button(page, 'Play').click();
+  await played(page, 1);
+  await button(page, 'Back 1 minute').click();
+  // The tempo was changed before that, so nothing is asked.
+  await expect(status(page)).toHaveText('Fading to 1 min back.', { timeout: 15_000 });
+  await button(page, 'Back 1 minute').click();
+  await page.getByRole('button', { name: 'Keep current settings' }).click();
+  await expect(status(page)).toHaveText(/with your current settings/, { timeout: 15_000 });
+  await expect(tempo(page)).toHaveValue('90');
+  expect(await position(page)).toBeLessThan(80);
+  await expectNoGaps(page);
+});
+
+test('moves while it is paused, before the first play', async ({ page }) => {
+  await page.goto(DEV_PAGE);
+  await saveTimeline(page);
+  await page.goto(REAL_PAGE);
+  await button(page, 'Back 1 minute').click();
+
+  await expect(status(page)).toHaveText('Fading to 1 min back.', { timeout: 15_000 });
+  expect(await position(page)).toBe(120);
+  await button(page, 'Play').click();
+  await played(page, 1);
+  expect(await position(page)).toBeGreaterThanOrEqual(121);
+});
+
+test('the media keys work, also while the tab is hidden', async ({ page }) => {
+  await page.goto(DEV_PAGE);
+  await saveTimeline(page);
+  await page.goto(REAL_PAGE);
+  await expect(tempo(page)).toHaveValue('90');
+  await pressMediaKey(page, 'play');
+  await expect(button(page, 'Pause')).toBeVisible();
+  await setHidden(page, true);
+  for (let press = 0; press < 4; press++) {
+    await pressMediaKey(page, 'previoustrack');
+    // Every press goes on from where the one before leads, once the session has said so.
+    await page.waitForTimeout(100);
+  }
+  await played(page, 8);
+  // Nothing is shown in a hidden tab. It catches up once somebody looks.
+  await setHidden(page, false);
+  await expect(tempo(page)).toHaveValue('60');
+
+  const offer = page.getByRole('group', { name: 'You went back 2 min while away' });
+  await offer.getByRole('button', { name: 'Keep the settings from before' }).click();
+  await expect(tempo(page)).toHaveValue('90');
+  await expect(status(page)).toHaveText('Using the settings from before.');
+  await pressMediaKey(page, 'pause');
+  await expect(button(page, 'Play')).toBeVisible();
+});
+
+test('says so when only the settings could be kept', async ({ page }) => {
+  await page.goto(DEV_PAGE);
+  await saveTimeline(page);
+  await pretendEngineUpdate(page);
+  await page.goto(REAL_PAGE);
+
+  await expect(status(page)).toHaveText(/could not go on, so a new one begins with your settings/);
+  await expect(tempo(page)).toHaveValue('90');
+  await expect(page.getByRole('heading', { name: 'Press play to begin' })).toBeVisible();
+});
+
+test('says so when another tab has the saved timeline', async ({ page, context }) => {
+  await page.goto(REAL_PAGE);
+  await expect(tempo(page)).toHaveValue('60');
+  const second = await context.newPage();
+  await second.goto(REAL_PAGE);
+
+  await expect(status(second)).toHaveText(
+    'This timeline is not saved, so you can go back 5 minutes: Soundscape is open in another tab.',
+  );
+  await expect(status(page)).toHaveCount(0);
+});

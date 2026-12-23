@@ -1,7 +1,7 @@
 import type { PlayerReport } from '../audio/chunk-queue';
 import type { Command, SeekChoice, TimedEvent, Update } from '../audio/messages';
 import { Playback } from '../audio/playback';
-import { createCompanion } from './companion';
+import { createCompanion } from '../audio/companion';
 import type { LoadProgress, LoadRequest, PrepareProgress } from './messages';
 
 const FRAMES_PER_MS = 48;

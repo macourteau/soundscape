@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { DEV_PAGE } from '../playwright.config';
+import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
 
 /** Reads a measurement, without its unit. */
 async function measured(page: Page, id: string): Promise<number> {
@@ -15,19 +16,6 @@ async function play(page: Page): Promise<void> {
   await expect.poll(() => measured(page, 'played')).toBeGreaterThanOrEqual(1);
 }
 
-/** Saves three minutes, with a change of tempo after half of them. */
-async function prepare(page: Page): Promise<void> {
-  await button(page, /^Save a timeline/).click();
-  await expect(page.locator('#prepared')).toContainText('done', { timeout: 30_000 });
-}
-
-/** Pretends that the tab is hidden, or visible again. */
-async function setHidden(page: Page, hidden: boolean): Promise<void> {
-  await page.evaluate((value) => {
-    Object.defineProperty(document, 'hidden', { value, configurable: true });
-  }, hidden);
-}
-
 async function expectNoGaps(page: Page): Promise<void> {
   expect(await measured(page, 'gaps')).toBe(0);
   expect(await measured(page, 'lowest')).toBeGreaterThan(0);
@@ -38,7 +26,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('a saved timeline goes on, and any choice after a seek is carried out', async ({ page }) => {
-  await prepare(page);
+  await saveTimeline(page);
   await play(page);
   await expect(page.locator('#opening')).toHaveText('continued');
   await expect(page.locator('#saving')).toHaveText('yes');
@@ -64,7 +52,7 @@ test('a saved timeline goes on, and any choice after a seek is carried out', asy
 });
 
 test('a seek in a hidden tab replays, and offers the other choices later', async ({ page }) => {
-  await prepare(page);
+  await saveTimeline(page);
   await play(page);
   await setHidden(page, true);
   await button(page, 'Back 5 min').click();
@@ -80,7 +68,7 @@ test('a seek in a hidden tab replays, and offers the other choices later', async
 });
 
 test('a seek while paused waits at the target', async ({ page }) => {
-  await prepare(page);
+  await saveTimeline(page);
   await play(page);
   await button(page, 'Pause').click();
   await expect(page.locator('#context')).toContainText('suspended');
@@ -105,23 +93,8 @@ test('closing the page during a save leaves a timeline that goes on', async ({ p
 });
 
 test('after an engine update only the settings are kept', async ({ page }) => {
-  await prepare(page);
-  await page.evaluate(async () => {
-    const request = <T>(request: IDBRequest<T>) =>
-      new Promise<T>((resolve, reject) => {
-        request.onsuccess = () => {
-          resolve(request.result);
-        };
-        request.onerror = () => {
-          reject(new Error('no answer'));
-        };
-      });
-    const database = await request(indexedDB.open('soundscape'));
-    const store = database.transaction('timeline', 'readwrite').objectStore('timeline');
-    const saved = await request(store.get(0) as IDBRequest<object>);
-    await request(store.put({ ...saved, build: 'another' }, 0));
-    database.close();
-  });
+  await saveTimeline(page);
+  await pretendEngineUpdate(page);
   await play(page);
   await expect(page.locator('#opening')).toHaveText('settingsKept');
   expect(await measured(page, 'position')).toBeLessThan(60);
@@ -129,7 +102,7 @@ test('after an engine update only the settings are kept', async ({ page }) => {
 });
 
 test('a second tab plays its own timeline and saves nothing', async ({ page, context }) => {
-  await prepare(page);
+  await saveTimeline(page);
   await play(page);
   const second = await context.newPage();
   await second.goto(DEV_PAGE);

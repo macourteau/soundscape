@@ -12,9 +12,8 @@ test('the published page plays under a path, without special headers', async ({ 
   const outside: string[] = [];
   const problems: string[] = [];
   page.on('request', (request) => {
-    if (!request.url().startsWith(PAGE) && !request.url().startsWith('data:')) {
-      outside.push(request.url());
-    }
+    const url = request.url();
+    if (!url.startsWith(PAGE) && !/^(data|blob):/.test(url)) outside.push(url);
   });
   page.on('pageerror', (error) => problems.push(error.message));
   page.on('console', (message) => {
@@ -39,7 +38,7 @@ test('the published page plays under a path, without special headers', async ({ 
 
   expect(await page.evaluate(() => window.lastReport?.gaps)).toBe(0);
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
-  await expect(page.getByRole('status')).toBeEmpty();
+  await expect(page.locator('.slot:not(.away)')).toHaveCount(0);
   expect(outside).toEqual([]);
   expect(problems).toEqual([]);
 });

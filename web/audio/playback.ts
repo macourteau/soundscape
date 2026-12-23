@@ -1,6 +1,7 @@
 import type { PlayerReport } from './chunk-queue';
 import type { Command, Opening, PageMessage, SessionMessage, Update } from './messages';
 import playerUrl from './player.ts?worker&url';
+import { Playhead } from './playhead';
 
 export const SAMPLE_RATE = 48_000;
 
@@ -24,7 +25,8 @@ export interface PlaybackListener {
 /**
  * The page's side of playback: the session in its Worker, the player, volume and pause.
  *
- * Create it and call `play` directly in a click or key handler; browsers refuse sound otherwise.
+ * The session starts at once. Call `play` directly in a click or key handler; browsers refuse
+ * sound otherwise.
  */
 export class Playback {
   readonly #context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'playback' });
@@ -33,17 +35,15 @@ export class Playback {
   readonly #worker: Worker;
   readonly #ready: Promise<void>;
   readonly #answers = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
-  /** Moments of the timeline, each with the frame that plays it. Later ones have not been heard. */
-  #moves: { frame: number; time: number }[] = [];
-  #playedFrames = 0;
-  /** Where the seek under way goes to. */
-  #target: number | undefined;
+  readonly #head = new Playhead();
   #lastId = 0;
   #playing = false;
   #failed = false;
 
   constructor(seed: number, listener: PlaybackListener, worker = createWorker()) {
     this.#worker = worker;
+    // Where sound needs no click, the browser would start playing at once.
+    void this.#context.suspend();
     this.#fade.connect(this.#volume).connect(this.#context.destination);
     this.#ready = this.#start(seed, listener);
     this.#ready.catch((error: unknown) => {
@@ -67,8 +67,17 @@ export class Playback {
 
   /** The moment of the timeline that is heard, in samples. At most a quarter of a second old. */
   get position(): number {
-    const heard = this.#moves.findLast(({ frame }) => frame <= this.#playedFrames);
-    return heard ? heard.time + this.#playedFrames - heard.frame : 0;
+    return this.#head.position;
+  }
+
+  /** The moment that playback is going to, or the one that is heard. */
+  get destination(): number {
+    return this.#head.destination;
+  }
+
+  /** Frames of audio that were heard or dropped. As old as `position`. */
+  get playedFrames(): number {
+    return this.#head.playedFrames;
   }
 
   async play(): Promise<void> {
@@ -95,9 +104,9 @@ export class Playback {
     return this.send({ seek: { to: Math.max(0, Math.round(to)), hidden: document.hidden } });
   }
 
-  /** Moves playback back, counted from where a seek under way goes to. */
+  /** Moves playback back, counted from where it is going. */
   seekBack(seconds: number): Promise<void> {
-    return this.seek((this.#target ?? this.position) - seconds * SAMPLE_RATE);
+    return this.seek(this.destination - seconds * SAMPLE_RATE);
   }
 
   /** Sets the master volume, from 0 to 1. */
@@ -134,18 +143,6 @@ export class Playback {
     listener.onFailure(reason);
   }
 
-  /** Keeps what `position` and `seekBack` need. */
-  #follow(update: Update): void {
-    if (typeof update === 'string') return;
-    if ('seek' in update) this.#target = update.seek?.target;
-    if ('moved' in update) {
-      const { frame, time, dropped } = update.moved;
-      if (dropped) this.#playedFrames = frame;
-      const heard = this.#moves.findLastIndex((move) => move.frame <= this.#playedFrames);
-      this.#moves = [...this.#moves.slice(Math.max(0, heard)), { frame, time }];
-    }
-  }
-
   #post(message: PageMessage, transfer: Transferable[] = []): void {
     this.#worker.postMessage(message, transfer);
   }
@@ -175,7 +172,7 @@ export class Playback {
             this.#answers.delete(data.id);
             break;
           case 'updates':
-            for (const update of data.updates) this.#follow(update);
+            for (const update of data.updates) this.#head.follow(update);
             listener.onUpdates?.(data.updates);
             break;
           case 'failed':
@@ -194,7 +191,7 @@ export class Playback {
       outputChannelCount: [2],
     });
     player.port.onmessage = ({ data }: MessageEvent<PlayerReport>) => {
-      this.#playedFrames = Math.max(this.#playedFrames, data.playedFrames);
+      this.#head.advanceTo(data.playedFrames);
       listener.onReport?.(data);
     };
     player.onprocessorerror = () => {

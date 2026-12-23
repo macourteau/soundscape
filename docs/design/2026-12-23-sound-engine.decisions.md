@@ -63,3 +63,7 @@
 | 59 | A reopened page resumes from the last whole minute, with a fade of 4 seconds | implement, step 6 | Saves are made once a minute |
 | 60 | The build identifier is a digest of the engine file | implement, step 6 | It changes exactly when the engine does |
 | 61 | The command line takes only the run up to the start of a stretch from the session, and exports with a plain engine | implement, step 6 | A whole session would add snapshots and planned notes that nobody reads |
+| 62 | The page draws the timeline outside React, and shows each update when it is heard, not when it arrives | implement, step 7 | Drawing stays cheap over hours, and picture and sound agree |
+| 63 | The listener's own scenes, the volume and the day or night page are kept by the page, not by the session | implement, step 7 | They are not part of a timeline |
+| 64 | Tempo runs from 30 to 120 on the page | implement, step 7 | The range of the engine; the prototype showed 40 to 90 |
+| 65 | The pictures of "Keep current settings" and "Go back to the settings from then" are a pale guess when a musical control changed since the target | implement, step 7 | Exact pictures need the notes of a future that has not been composed; the session could compose it on request later |

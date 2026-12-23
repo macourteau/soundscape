@@ -1,0 +1,223 @@
+import type { Command, ControlChange, Opening, Update } from '../../audio/messages';
+import {
+  type Extras,
+  type ExtraUpdate,
+  SAMPLE_RATE,
+  type Sound,
+  type StartSound,
+} from '../session/sound';
+import { readStored, store } from '../storage';
+import { ControlSender } from './command-sender';
+import { controlName, type Controls, middle } from './controls';
+import { Hearing } from './heard';
+import { type LevelCurve, levelCurve } from './levels';
+import { type ChangeMark, changeMarks } from './marks';
+import { isSameMoment, type Moment, momentAt } from './moment';
+import { type Score, scoreOf } from './score';
+import { follow, type News, type SessionState, SILENCE, wish } from './session-state';
+import { Store } from './store';
+import { allEvents, type TimedChange } from './timeline';
+
+const DEFAULT_VOLUME = 0.7;
+
+/** What the page knows about the sound, and the ways to change it. */
+export class SoundModel {
+  /** What the session has told, at the time it is heard. */
+  readonly session = new Store<SessionState>(SILENCE);
+  readonly moment = new Store<Moment | undefined>(undefined);
+  readonly playing = new Store(false);
+  /** Whether there is a timeline to look at. */
+  readonly hasBegun = new Store(false);
+  readonly volume = new Store(readStored('volume', isVolume) ?? DEFAULT_VOLUME);
+  /** Why the sound stopped working. */
+  readonly failure = new Store<string | undefined>(undefined);
+  /** Where the timeline comes from, once the session has started. */
+  readonly opening = new Store<Opening | undefined>(undefined);
+  /** Why the timeline is not saved. */
+  readonly notSaving = new Store<string | undefined>(undefined);
+
+  readonly #sound: Sound;
+  readonly #hearing = new Hearing();
+  readonly #sender: ControlSender;
+  readonly #listeners = new Set<(news: News) => void>();
+  /** Keys and modes that were picked, for as long as the timeline does not show them yet. */
+  #picks: TimedChange[] = [];
+  #lastCommand = 0;
+  #drawn: Drawn | undefined;
+
+  constructor(start: StartSound) {
+    this.#sender = new ControlSender((command, change) => {
+      this.#deliver(command, { setControl: change }).catch(() => undefined);
+    });
+    this.#sound = start({
+      onUpdates: (updates) => {
+        this.#receive(updates);
+      },
+      onStart: (opening) => {
+        this.opening.set(opening);
+      },
+      onNotSaving: (reason) => {
+        this.notSaving.set(reason);
+      },
+      onFailure: (reason) => {
+        this.playing.set(false);
+        this.failure.set(reason);
+      },
+    });
+    this.#sound.setVolume(this.volume.value);
+  }
+
+  get extras(): Extras | undefined {
+    return this.#sound.extras;
+  }
+
+  /** The moment that is heard, in seconds of the timeline. */
+  get position(): number {
+    return this.#sound.position / SAMPLE_RATE;
+  }
+
+  /** The moment that playback is going to, in seconds. */
+  get destination(): number {
+    return this.#sound.destination / SAMPLE_RATE;
+  }
+
+  /** Frames that were heard, wherever on the timeline. */
+  get playedFrames(): number {
+    return this.#sound.playedFrames;
+  }
+
+  /** The timeline in the form that is drawn and described. */
+  get drawn(): Drawn {
+    const { timeline, controls } = this.session.value;
+    if (this.#drawn?.timeline !== timeline || this.#drawn.controls !== controls) {
+      this.#drawn = new Drawn(timeline, controls);
+    }
+    return this.#drawn;
+  }
+
+  /** Calls back for everything that is heard, once the state includes it. Returns a function that ends it. */
+  onHeard(listener: (news: News) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** Must be called directly in a click or key handler. */
+  toggle(): void {
+    if (this.playing.value) {
+      this.playing.set(false);
+      this.#sound.pause().catch(this.#reportFailure);
+    } else {
+      this.playing.set(true);
+      this.hasBegun.set(true);
+      this.#sound.play().catch(this.#reportFailure);
+    }
+  }
+
+  setVolume(volume: number): void {
+    this.volume.set(volume);
+    this.#sound.setVolume(volume);
+    store('volume', volume);
+  }
+
+  setControl(change: ControlChange): void {
+    const command = ++this.#lastCommand;
+    this.session.update((state) => wish(state, command, change));
+    if ('key' in change || 'mode' in change) {
+      const others = this.#picks.filter((pick) => controlName(pick.change) !== controlName(change));
+      this.#picks = [...others, { time: this.position * SAMPLE_RATE, change }];
+      this.catchUp();
+    }
+    this.#sender.change(command, change);
+  }
+
+  /** Rejects with the reason if the session refuses the command. */
+  send(command: Command): Promise<void> {
+    this.#sender.flush();
+    return this.#deliver(++this.#lastCommand, command);
+  }
+
+  /** Brings the state up to what is heard now. */
+  catchUp(): void {
+    const heard = this.#hearing.take(this.#sound.playedFrames, this.playing.value);
+    this.session.update((state) => heard.reduce(follow, state));
+    if (this.position > 0) this.hasBegun.set(true);
+    this.#updateMoment();
+    for (const news of heard) for (const listener of this.#listeners) listener(news);
+  }
+
+  #receive(updates: (Update | ExtraUpdate)[]): void {
+    for (const update of updates) {
+      if (update === 'seekFailed' || 'seek' in update) {
+        // About what the listener asked for, not about what is heard.
+        this.session.update((state) => follow(state, update));
+        for (const listener of this.#listeners) listener(update);
+      } else {
+        this.#hearing.add(update, this.#sound.playedFrames);
+      }
+    }
+    this.catchUp();
+  }
+
+  async #deliver(number: number, command: Command): Promise<void> {
+    const answered: News = { answered: number };
+    try {
+      await this.#sound.send(command);
+      // The control keeps the listener's value until the session's own one is heard.
+      this.#hearing.add(answered, this.#sound.playedFrames);
+      this.catchUp();
+    } catch (error) {
+      console.warn('Refused', command, error);
+      this.session.update((state) => follow(state, answered));
+      throw error;
+    }
+  }
+
+  #updateMoment(): void {
+    const { controls, timeline } = this.session.value;
+    if (!controls) return;
+    const changes = [...timeline.changes, ...this.#picks];
+    const moment = momentAt(this.drawn.score, changes, controls, this.position);
+    if (!isSameMoment(moment, this.moment.value)) this.moment.set(moment);
+  }
+
+  readonly #reportFailure = (error: unknown): void => {
+    this.playing.set(false);
+    this.failure.set(error instanceof Error ? error.message : String(error));
+  };
+}
+
+/** What is derived from one state of the timeline, each part when it is first needed. */
+export class Drawn {
+  readonly timeline: SessionState['timeline'];
+  readonly controls: Controls | undefined;
+  /** Where the known timeline starts, in seconds. */
+  readonly start: number;
+  #score: Score | undefined;
+  #marks: ChangeMark[] | undefined;
+  #levels: LevelCurve | undefined;
+
+  constructor(timeline: SessionState['timeline'], controls: Controls | undefined) {
+    this.timeline = timeline;
+    this.controls = controls;
+    this.start = (timeline.levels[0]?.time ?? 0) / SAMPLE_RATE;
+  }
+
+  get score(): Score {
+    return (this.#score ??= scoreOf(allEvents(this.timeline)));
+  }
+
+  get marks(): ChangeMark[] {
+    return (this.#marks ??= changeMarks(this.timeline.changes, this.timeline.pressed));
+  }
+
+  get levels(): LevelCurve {
+    const level = this.controls?.level;
+    return (this.#levels ??= levelCurve(this.timeline.levels, (element) => {
+      return level ? middle(level[element]) : 0;
+    }));
+  }
+}
+
+function isVolume(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= 1;
+}

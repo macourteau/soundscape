@@ -7,18 +7,38 @@ const devPort = port + 1;
 export const PAGE = `http://localhost:${port}/soundscape/`;
 /** The development page. */
 export const DEV_PAGE = `http://localhost:${devPort}/dev/`;
+/** The published page, beside the development page, which can prepare a saved timeline for it. */
+export const REAL_PAGE = `http://localhost:${devPort}/`;
+/** The page with a scripted session. */
+export const SCRIPTED_PAGE = `http://localhost:${devPort}/scripted/`;
+
+/** Tests that need playback to keep up with real time. */
+const REAL_TIME = /(autoplay|page|playback|seeking|whole)\.spec\.ts/;
+
+const BROWSERS = [
+  { name: 'chromium', use: devices['Desktop Chrome'] },
+  { name: 'firefox', use: devices['Desktop Firefox'] },
+  { name: 'webkit', use: devices['Desktop Safari'] },
+];
 
 export default defineConfig({
   testDir: 'e2e',
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  // Playback is measured in real time, so on small machines the browsers take turns.
-  ...(process.env.CI ? { workers: 1 } : {}),
+  // Every browser is several busy processes. On small machines they take turns.
+  workers: process.env.CI ? 1 : '25%',
   reporter: 'list',
   projects: [
-    { name: 'chromium', use: devices['Desktop Chrome'] },
-    { name: 'firefox', use: devices['Desktop Firefox'] },
-    { name: 'webkit', use: devices['Desktop Safari'] },
+    ...BROWSERS.map((browser) => ({ ...browser, testIgnore: REAL_TIME })),
+    // Many busy browsers at once cause gaps that a listener would never hear. These tests
+    // therefore wait for the others, and each browser runs one at a time.
+    ...BROWSERS.map((browser) => ({
+      ...browser,
+      name: `${browser.name} in real time`,
+      testMatch: REAL_TIME,
+      workers: 1,
+      dependencies: BROWSERS.map(({ name }) => name),
+    })),
   ],
   // Vite refuses a second server for one project unless told that it is meant.
   webServer: [

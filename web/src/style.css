@@ -1,0 +1,1670 @@
+/*
+ * Nothing on this page moves because something else changed its text, value or visibility. Every
+ * box has a fixed size or place, and what comes and goes keeps its room while it is away.
+ *
+ * The limits of 720 and 1120 pixels are the ones in `components/hooks.ts`.
+ */
+
+:root {
+  --ground: #e2e9ea;
+  --heard: #cddadd;
+  --pale: #d3dedf;
+  --raised: #f2f6f6;
+  --ink: #2c1820;
+  --soft: #5a4850;
+  --hue-0: #a56d00;
+  --hue-1: #2b6a9f;
+  --hue-2: #b03e52;
+  --hue-3: #37764f;
+  --panel: #2c1820;
+  --on-panel: #eef3f3;
+  --hue: var(--hue-0);
+  --edge: 32px;
+  --quick: 0.25s cubic-bezier(0.3, 0.1, 0.2, 1);
+  color-scheme: light;
+}
+
+:root[data-page='night'] {
+  --ground: #24161a;
+  --heard: #352228;
+  --pale: #33222a;
+  --raised: #432d34;
+  --ink: #f3e4dc;
+  --soft: #c5afac;
+  --hue-0: #e3b765;
+  --hue-1: #8bb5dc;
+  --hue-2: #e58f92;
+  --hue-3: #98c4a0;
+  --panel: #4b343c;
+  --on-panel: #f3e4dc;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--ground);
+  overflow-x: hidden;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 16px/1.4 Optima, Candara, 'URW Classico', 'Gill Sans', sans-serif;
+}
+
+b {
+  font-weight: 700;
+}
+
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+:focus {
+  outline: none;
+}
+
+button:focus-visible,
+select:focus-visible,
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible,
+input[type='text']:focus-visible {
+  outline: 2.5px solid var(--ink);
+  outline-offset: 2px;
+}
+
+button {
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 20px / 50%;
+  background: none;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    background var(--quick),
+    color var(--quick),
+    opacity var(--quick);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+select:disabled,
+input:disabled {
+  opacity: 0.5;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.tint {
+  background: var(--heard);
+}
+
+.solid {
+  background: var(--ink);
+  color: var(--ground);
+}
+
+@media (hover: hover) {
+  .tint:not(.solid, :disabled):hover {
+    background: color-mix(in srgb, var(--heard) 90%, var(--ink));
+  }
+}
+
+/* What comes and goes keeps its place while it is away. */
+.fades {
+  transition:
+    opacity var(--quick),
+    background var(--quick),
+    visibility 0s;
+}
+
+.away {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--quick),
+    visibility 0s 0.25s;
+}
+
+.covered {
+  opacity: 0;
+  visibility: hidden;
+}
+
+/* ---------------------------------------------------------------- header */
+
+header {
+  position: relative;
+  height: 88px;
+  padding: 0 var(--edge);
+}
+
+header,
+.controls,
+.elements {
+  transition: opacity var(--quick);
+}
+
+.asking :is(header, .controls, .elements) {
+  opacity: 0.3;
+}
+
+.play {
+  position: absolute;
+  left: var(--edge);
+  top: 14px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--ground);
+}
+
+.play svg {
+  grid-area: 1 / 1;
+  width: 30px;
+  height: 30px;
+  fill: currentColor;
+  transition: opacity var(--quick);
+}
+
+.play .pause-sign,
+.play.on .play-sign {
+  opacity: 0;
+}
+
+.play.on .pause-sign {
+  opacity: 1;
+}
+
+.scenes {
+  position: absolute;
+  left: 112px;
+  top: 8px;
+  display: flex;
+}
+
+.scenes > button {
+  flex: none;
+  width: 72px;
+  color: var(--soft);
+  font-size: 16.5px;
+}
+
+.scenes > button:first-child {
+  width: 84px;
+}
+
+.scenes > .own {
+  width: 118px;
+}
+
+.scenes > button:hover,
+.scenes > button[aria-pressed='true'] {
+  color: var(--ink);
+}
+
+.scenes > .mark {
+  position: absolute;
+  left: 0;
+  top: 34px;
+  width: 40px;
+  height: 9px;
+  margin-left: -20px;
+  fill: var(--ink);
+  opacity: 0;
+  transition:
+    transform var(--quick),
+    opacity var(--quick);
+}
+
+.sentence {
+  position: absolute;
+  left: 125px;
+  right: 304px;
+  top: 51px;
+  height: 24px;
+  margin: 0;
+  color: var(--soft);
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sentence span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.theme {
+  color: var(--soft);
+}
+
+header .theme {
+  position: absolute;
+  right: 20px;
+  top: 8px;
+  width: 104px;
+}
+
+header .volume {
+  position: absolute;
+  right: 140px;
+  top: 5px;
+  width: 170px;
+}
+
+/* The listener's own scenes, in a sheet over the page. */
+.sheet {
+  position: absolute;
+  inset: auto;
+  width: 460px;
+  margin: 0;
+  padding: 16px 16px 14px;
+  border: 1.5px solid var(--soft);
+  border-radius: 14px;
+  background: var(--raised);
+  color: var(--ink);
+  opacity: 0;
+  transition:
+    opacity var(--quick),
+    display 0.25s allow-discrete,
+    overlay 0.25s allow-discrete;
+}
+
+.sheet:popover-open {
+  opacity: 1;
+}
+
+@starting-style {
+  .sheet:popover-open {
+    opacity: 0;
+  }
+}
+
+.sheet form {
+  display: grid;
+  grid-template-columns: 1fr 84px;
+  gap: 4px 10px;
+}
+
+.sheet label {
+  grid-column: 1 / 3;
+  font-weight: 700;
+}
+
+.sheet input {
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 12px / 50%;
+  background: var(--ground);
+}
+
+.sheet .note {
+  height: 22px;
+  margin: 6px 0 4px;
+  color: var(--soft);
+  font-size: 14.5px;
+  white-space: nowrap;
+}
+
+.shelf {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: 44px;
+  align-content: start;
+  gap: 0 16px;
+  height: 176px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.shelf:empty::before {
+  content: 'Nothing saved yet.';
+  grid-column: 1 / -1;
+  color: var(--soft);
+  line-height: 44px;
+}
+
+.shelf li {
+  display: grid;
+  grid-template-columns: 1fr 76px;
+  align-items: center;
+  gap: 4px;
+}
+
+.shelf button {
+  font-size: 14.5px;
+}
+
+.shelf button:first-child {
+  padding: 0 8px;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.shelf [aria-pressed='true'] {
+  background: var(--heard);
+}
+
+/* ---------------------------------------------------------------- sliders */
+
+.setting-box {
+  position: relative;
+  height: 54px;
+}
+
+.setting-box .name {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.setting-box .value {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: var(--slot, 80px);
+  color: var(--soft);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.tempo {
+  --slot: 124px;
+}
+
+.temperature {
+  --slot: 206px;
+}
+
+.volume {
+  --slot: 46px;
+}
+
+.wide-value {
+  --slot: 100px;
+}
+
+.setting-box .slider {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18px;
+  height: 36px;
+}
+
+.slider {
+  display: block;
+  border-radius: 8px;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.slider:has(input:focus-visible) {
+  outline: 2.5px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 16px;
+  margin-top: -8px;
+}
+
+.rail::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7.25px;
+  height: 1.5px;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.rail svg {
+  position: absolute;
+  top: 0;
+  height: 16px;
+  overflow: visible;
+  transform: translateX(-50%);
+}
+
+.rail .setting {
+  fill: var(--ground);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.rail .sounding {
+  width: 40px;
+  fill: var(--hue);
+  visibility: hidden;
+  transition: fill 6s linear;
+}
+
+/* ---------------------------------------------------------------- timeline */
+
+.stage {
+  position: relative;
+  z-index: 2;
+  background: var(--ground);
+  overflow: hidden;
+}
+
+.field {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--heard);
+  transform: scaleX(0);
+  transform-origin: 0 0;
+}
+
+.stage canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.guess {
+  transition: opacity 1.6s ease-out;
+}
+
+.begun .guess {
+  opacity: 0;
+}
+
+.surface {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--present);
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.begun .surface {
+  cursor: crosshair;
+}
+
+.surface:focus-visible {
+  outline: 2.5px solid var(--ink);
+  outline-offset: -3px;
+}
+
+.invitation {
+  position: absolute;
+  left: var(--edge);
+  top: 50%;
+  width: 330px;
+  opacity: var(--invited);
+  transform: translateY(-62%);
+  pointer-events: none;
+}
+
+.invitation > * {
+  transition: opacity 0.4s;
+}
+
+.begun .invitation > * {
+  opacity: 0;
+}
+
+.invitation h2 {
+  margin: 0 0 6px;
+  font-size: 30px;
+  font-weight: 400;
+  line-height: 1.15;
+}
+
+.invitation p {
+  margin: 0;
+  color: var(--soft);
+  line-height: 1.45;
+}
+
+.tip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  padding: 2px 10px;
+  border-radius: 10px / 50%;
+  background: var(--ink);
+  color: var(--ground);
+  font-size: 14.5px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.stretch {
+  position: absolute;
+  left: 0;
+  z-index: 4;
+  width: var(--present);
+  height: 40px;
+}
+
+.stretch .slider {
+  height: 100%;
+}
+
+.stretch .rail::before {
+  display: none;
+}
+
+/* Names and controls slide sideways as one block, so none of them passes over another. */
+.slides {
+  opacity: var(--opened);
+  transform: translateX(var(--slide));
+}
+
+.element,
+.row,
+.instrument,
+.elements .check,
+.wanders-title {
+  position: absolute;
+}
+
+.element {
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  width: 98px;
+  height: 40px;
+  margin-top: -20px;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translateX(var(--names));
+  pointer-events: none;
+}
+
+.element b {
+  line-height: 19px;
+}
+
+.element i {
+  height: 1.2em;
+  color: var(--soft);
+  font-size: 13.5px;
+  font-style: normal;
+}
+
+.row {
+  height: 40px;
+  margin-top: -20px;
+}
+
+.row .slider {
+  height: 100%;
+}
+
+.instrument {
+  width: 126px;
+  height: 36px;
+  margin-top: -18px;
+  padding: 0 4px 0 10px;
+  border: 0;
+  border-radius: 12px / 50%;
+  background: var(--heard);
+  font-size: 14.5px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  font-size: 14.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.elements .check {
+  width: 82px;
+  margin-top: -20px;
+}
+
+.wanders-title {
+  top: 0;
+  display: none;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.extras .setting-box {
+  height: 50px;
+}
+
+.extras .check {
+  position: static;
+  width: auto;
+  height: 28px;
+  margin: 0;
+  padding-left: 52px;
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  align-items: center;
+  height: 36px;
+}
+
+.choice select {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 12px / 50%;
+  background: var(--heard);
+  font-size: 15px;
+}
+
+.coming {
+  height: 18px;
+  margin: 0;
+  padding-left: 62px;
+  color: var(--soft);
+  font-size: 13.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.controls {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr) 1.52fr;
+  grid-template-rows: 40px 54px 40px;
+  gap: 14px 32px;
+  height: 200px;
+  padding: 14px var(--edge) 0;
+}
+
+.upper,
+.lower {
+  grid-column: 1 / 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.upper-right,
+.lower-right {
+  grid-column: 5;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.upper,
+.upper-right {
+  grid-row: 1;
+}
+
+.lower,
+.lower-right {
+  grid-row: 3;
+}
+
+.settings {
+  display: contents;
+}
+
+.settings .setting-box {
+  grid-row: 2;
+}
+
+.back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.back .lead {
+  width: 62px;
+  white-space: nowrap;
+}
+
+.back button {
+  width: 56px;
+}
+
+.record {
+  flex: none;
+  width: 122px;
+  margin-left: 12px;
+  padding-left: 18px;
+  text-align: left;
+}
+
+.record .dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--hue-2);
+  vertical-align: -1px;
+  transition:
+    border-radius var(--quick),
+    background var(--quick);
+}
+
+.record.solid .dot {
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.record .text {
+  display: inline-block;
+  width: 80px;
+}
+
+.less {
+  flex: none;
+  width: 118px;
+}
+
+.home {
+  flex: none;
+  width: 170px;
+  margin-left: auto;
+}
+
+/* A message, and two buttons that stay where they are when the text changes. */
+.slot {
+  flex: none;
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  line-height: 1.2;
+}
+
+.slot > * {
+  grid-row: 1;
+}
+
+.slot > span {
+  grid-column: 1;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  white-space: nowrap;
+  animation: arrive 0.25s ease-out;
+}
+
+/* A text alone has room for two lines. */
+.slot.plain > span {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  white-space: normal;
+}
+
+.slot > button {
+  grid-column: 2;
+  width: 100%;
+}
+
+.slot > button + button {
+  grid-column: 3;
+}
+
+.said {
+  grid-template-columns: 244px 84px 196px;
+  margin-left: 10px;
+}
+
+.kept {
+  grid-template-columns: 142px 92px 78px;
+  margin-left: 4px;
+  font-size: 15px;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0.15;
+  }
+}
+
+/* ---------------------------------------------------------------- the panel over the controls */
+
+.panel {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: grid;
+  grid-template-columns: minmax(230px, 1.05fr) 3fr;
+  gap: 28px;
+  height: 200px;
+  padding: 16px var(--edge) 0;
+  background: var(--panel);
+  color: var(--on-panel);
+  visibility: hidden;
+  transform: translateY(102%);
+  transition:
+    transform 0.3s cubic-bezier(0.25, 0.1, 0.2, 1),
+    opacity 0.2s,
+    visibility 0s 0.3s;
+}
+
+.panel.up {
+  visibility: visible;
+  transform: none;
+  transition-delay: 0s;
+}
+
+.panel h2 {
+  margin: 0 0 4px;
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.panel p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.panel .leave {
+  position: absolute;
+  left: var(--edge);
+  bottom: 12px;
+  width: 170px;
+  height: 40px;
+  border-radius: 4px;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.panel :is(button, input):focus-visible {
+  outline-color: var(--on-panel);
+  outline-offset: 3px;
+}
+
+.picks {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.pick {
+  display: flex;
+  flex-direction: column;
+  height: 168px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--ground);
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.25;
+  text-align: left;
+  white-space: normal;
+}
+
+.pick canvas {
+  flex: none;
+  display: block;
+  width: calc(100% + 28px);
+  height: 92px;
+  margin: -8px -14px 8px;
+  background: var(--heard);
+}
+
+.pick small {
+  color: var(--soft);
+  font-size: 14.5px;
+}
+
+@media (hover: hover) {
+  .pick:hover {
+    background: var(--raised);
+  }
+}
+
+.manners {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 168px;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+}
+
+.manners label {
+  display: flex;
+  gap: 12px;
+  font-size: 17px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.manners input {
+  margin-top: 2px;
+  accent-color: var(--on-panel);
+}
+
+.manners small {
+  display: block;
+  font-size: 14.5px;
+}
+
+/* ---------------------------------------------------------------- smaller pages */
+
+/* The timeline stays as wide as it can be. What belongs to the whole sound follows below. */
+@media (max-width: 1119px) {
+  .slot {
+    font-size: 14.5px;
+  }
+
+  .extras {
+    display: grid;
+    gap: 10px 24px;
+    padding: 14px var(--edge) 20px;
+  }
+
+  .extras :is(.check, .choice, .choice select) {
+    height: 40px;
+  }
+
+  .panel .leave {
+    bottom: auto;
+  }
+
+  .down {
+    padding: 0;
+    color: var(--soft);
+    font-size: 14.5px;
+    line-height: 18px;
+  }
+
+  .down svg {
+    width: 10px;
+    height: 14px;
+    margin-left: 3px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    vertical-align: -2px;
+  }
+
+  .record .text {
+    width: 70px;
+  }
+}
+
+@media (min-width: 720px) and (max-width: 1119px) {
+  :root {
+    --edge: 20px;
+  }
+
+  .scenes {
+    left: 92px;
+    top: 0;
+  }
+
+  .scenes > .mark {
+    top: 30px;
+  }
+
+  .scenes > button {
+    width: 58px;
+    font-size: 16px;
+  }
+
+  .scenes > button:first-child {
+    width: 78px;
+  }
+
+  .scenes > .own {
+    width: 100px;
+  }
+
+  .sentence {
+    left: 103px;
+    right: var(--edge);
+    top: 48px;
+    height: 38px;
+    font-size: 14.5px;
+    line-height: 18.5px;
+  }
+
+  header .theme {
+    right: 12px;
+    top: 0;
+    width: 92px;
+  }
+
+  .controls {
+    grid-template-columns: 1fr 1.2fr 1.2fr 0.95fr;
+    grid-template-rows: 40px 54px 54px 40px 40px;
+    gap: 10px 16px;
+    height: 288px;
+    padding-top: 12px;
+  }
+
+  .upper {
+    grid-area: 1 / 1 / 2 / 4;
+  }
+
+  .upper-right {
+    grid-area: 1 / 3 / 2 / 5;
+    justify-self: end;
+    width: min(100%, 284px);
+  }
+
+  .record {
+    width: 112px;
+    margin-left: 6px;
+    padding-left: 12px;
+  }
+
+  .back .lead {
+    width: 58px;
+  }
+
+  .lower,
+  .lower-right {
+    display: contents;
+  }
+
+  .controls :is(.lower, .lower-right) > .tint {
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  .less {
+    grid-area: 4 / 1;
+  }
+
+  .stay {
+    grid-area: 4 / 2;
+  }
+
+  .move {
+    grid-area: 4 / 3;
+  }
+
+  .home {
+    grid-area: 4 / 4;
+    font-size: 14.5px;
+  }
+
+  .slot {
+    grid-area: 5 / 1 / 6 / 5;
+    margin: 0;
+  }
+
+  .said {
+    grid-template-columns: 1fr 92px 196px;
+  }
+
+  .kept {
+    grid-template-columns: 1fr 100px 92px;
+  }
+
+  .settings .temperature {
+    grid-area: 3 / 1 / 4 / 3;
+  }
+
+  .settings .volume {
+    grid-area: 3 / 3;
+  }
+
+  .down {
+    grid-area: 3 / 4;
+    align-self: center;
+    text-align: right;
+  }
+
+  .setting-box {
+    font-size: 15px;
+  }
+
+  .extras {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .instrument {
+    width: 118px;
+  }
+
+  .panel {
+    display: block;
+    height: 288px;
+  }
+
+  .panel p {
+    width: calc(100% - 170px);
+    height: 42px;
+  }
+
+  .panel .leave {
+    left: auto;
+    right: var(--edge);
+    top: 12px;
+    width: 150px;
+    text-align: right;
+  }
+
+  .picks {
+    margin-top: 10px;
+  }
+
+  .pick {
+    height: 172px;
+  }
+}
+
+@media (max-width: 719px) {
+  :root {
+    --edge: 14px;
+  }
+
+  body {
+    padding-bottom: 84px;
+  }
+
+  header {
+    height: 106px;
+    padding: 0;
+  }
+
+  .scenes {
+    left: 0;
+    right: 0;
+    top: 2px;
+    padding: 0 4px;
+  }
+
+  .scenes > button,
+  .scenes > button:first-child,
+  .scenes > .own {
+    flex: 1 1 40px;
+    width: auto;
+    font-size: 15px;
+  }
+
+  .scenes > button:first-child {
+    flex-basis: 62px;
+  }
+
+  .scenes > .own {
+    flex-basis: 46px;
+  }
+
+  .sheet {
+    width: min(359px, 100vw - 16px);
+  }
+
+  .shelf {
+    grid-template-columns: 1fr;
+    height: 352px;
+  }
+
+  .shelf li {
+    grid-template-columns: 1fr 92px;
+  }
+
+  .sentence {
+    left: var(--edge);
+    right: var(--edge);
+    top: 47px;
+    height: 56px;
+    font-size: 14.5px;
+    line-height: 18.5px;
+  }
+
+  .sentence span {
+    height: 18.5px;
+  }
+
+  .play {
+    position: fixed;
+    left: 12px;
+    top: auto;
+    bottom: 10px;
+    z-index: 9;
+    width: 64px;
+    height: 64px;
+  }
+
+  .back {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 8;
+    height: 84px;
+    padding: 0 12px 0 86px;
+    background: var(--raised);
+  }
+
+  .back button {
+    flex: 1 1 40px;
+    width: auto;
+    height: 48px;
+    font-size: 15px;
+  }
+
+  .back .lead {
+    display: none;
+  }
+
+  .back .lead + button {
+    flex-basis: 60px;
+  }
+
+  .back .record {
+    flex: 1 0 100px;
+    margin: 0;
+    padding-left: 10px;
+    font-size: 14.5px;
+  }
+
+  .record .dot {
+    margin-right: 5px;
+  }
+
+  .controls {
+    grid-template-columns: repeat(6, 1fr);
+    grid-template-rows: 44px 44px 44px 56px 56px 56px 44px;
+    gap: 8px 12px;
+    height: auto;
+    padding: 12px var(--edge) 0;
+  }
+
+  .upper,
+  .lower,
+  .lower-right {
+    display: contents;
+  }
+
+  .controls .tint {
+    width: auto;
+    height: 44px;
+  }
+
+  .controls .back .tint {
+    height: 48px;
+  }
+
+  .upper-right {
+    grid-area: 1 / 1 / 2 / 7;
+    grid-template-columns: 1fr 1fr 84px;
+  }
+
+  .down {
+    grid-area: 1 / 1 / 2 / 7;
+    justify-self: end;
+    width: 84px;
+    height: 44px;
+    border-radius: 4px;
+    font-size: 13.5px;
+    line-height: 17px;
+    text-align: left;
+    white-space: normal;
+  }
+
+  .stay {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+
+  .move {
+    grid-area: 2 / 3 / 3 / 5;
+  }
+
+  .less {
+    grid-area: 2 / 5 / 3 / 7;
+  }
+
+  .slot {
+    grid-area: 3 / 1 / 4 / 7;
+    height: 44px;
+    margin: 0;
+    font-size: 14px;
+  }
+
+  .slot > span {
+    white-space: normal;
+  }
+
+  .slot > button {
+    height: 44px;
+    font-size: 14px;
+  }
+
+  .said {
+    grid-template-columns: 1fr 62px 136px;
+  }
+
+  .kept {
+    grid-template-columns: 1fr 88px 76px;
+  }
+
+  .settings .setting-box {
+    grid-area: 4 / 1 / 5 / 4;
+  }
+
+  .settings .setting-box:nth-child(2) {
+    grid-area: 4 / 4 / 5 / 7;
+  }
+
+  .settings .setting-box:nth-child(3) {
+    grid-area: 5 / 1 / 6 / 4;
+  }
+
+  .settings .setting-box:nth-child(4) {
+    grid-area: 5 / 4 / 6 / 7;
+  }
+
+  .settings .temperature {
+    --slot: 158px;
+    grid-area: 6 / 1 / 7 / 5;
+  }
+
+  .settings .volume {
+    grid-area: 6 / 5 / 7 / 7;
+  }
+
+  .setting-box {
+    height: 56px;
+    font-size: 14px;
+  }
+
+  .setting-box .slider {
+    top: 16px;
+    height: 40px;
+  }
+
+  .home {
+    grid-area: 7 / 1 / 8 / 7;
+    margin: 0;
+  }
+
+  .invitation {
+    width: 200px;
+  }
+
+  .invitation h2 {
+    font-size: 22px;
+  }
+
+  .invitation p {
+    font-size: 14.5px;
+    line-height: 1.4;
+  }
+
+  .element {
+    width: 92px;
+    font-size: 15px;
+  }
+
+  .element i {
+    font-size: 12.5px;
+    line-height: 16px;
+  }
+
+  /* The line with the instrument's name becomes the choice. */
+  .element.has-choice i {
+    opacity: calc(1 - var(--opened));
+  }
+
+  .instrument {
+    width: 104px;
+    height: 44px;
+    margin-top: -22px;
+    padding: 22px 14px 0 0;
+    border-radius: 4px;
+    background: conic-gradient(from -45deg at 50% 100%, currentColor 90deg, #0000 0)
+      calc(100% - 2px) 28px / 10px 5px no-repeat;
+    color: var(--soft);
+    font-size: 12.5px;
+    line-height: 16px;
+    appearance: none;
+  }
+
+  .elements .check {
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    margin-top: -22px;
+  }
+
+  .elements .check span {
+    display: none;
+  }
+
+  .wanders-title {
+    display: block;
+  }
+
+  .extras {
+    display: block;
+    padding: 8px var(--edge);
+  }
+
+  .extras .setting-box {
+    height: 58px;
+    margin-top: 6px;
+  }
+
+  .extras :is(.check, .choice, .choice select) {
+    height: 44px;
+  }
+
+  footer {
+    padding: 6px var(--edge) 16px;
+  }
+
+  footer .theme {
+    width: 90px;
+    text-align: left;
+  }
+
+  .panel {
+    display: block;
+    height: auto;
+    padding: 14px var(--edge) 6px;
+  }
+
+  .panel h2 {
+    width: calc(100% - 130px);
+    font-size: 18px;
+  }
+
+  .panel .leave {
+    left: auto;
+    right: var(--edge);
+    top: 4px;
+    width: 124px;
+    height: 44px;
+    text-align: right;
+  }
+
+  .picks {
+    display: block;
+    margin-top: 8px;
+  }
+
+  .pick {
+    display: grid;
+    grid-template-columns: 86px 1fr;
+    grid-template-rows: auto auto;
+    align-content: center;
+    column-gap: 12px;
+    width: 100%;
+    height: 66px;
+    margin-top: 7px;
+    padding: 0 10px 0 0;
+    font-size: 15.5px;
+  }
+
+  .pick canvas {
+    grid-row: 1 / 3;
+    width: 86px;
+    height: 66px;
+    margin: 0;
+  }
+
+  .pick b {
+    align-self: end;
+  }
+
+  .pick small {
+    align-self: start;
+    font-size: 13.5px;
+  }
+
+  .manners {
+    gap: 10px;
+    height: auto;
+  }
+
+  .manners small {
+    font-size: 13.5px;
+  }
+}
+
+/* ---------------------------------------------------------------- wide pages */
+
+@media (min-width: 1120px) {
+  .extras {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+}
+
+@media (min-width: 1120px) and (max-width: 1199px) {
+  .controls {
+    column-gap: 24px;
+  }
+
+  .setting-box {
+    font-size: 15px;
+  }
+}
+
+@media (min-width: 1500px) {
+  :root {
+    --edge: 48px;
+  }
+
+  .scenes {
+    left: 132px;
+  }
+
+  .sentence {
+    left: 145px;
+    right: 380px;
+    font-size: 16px;
+  }
+
+  header .volume {
+    right: 160px;
+    width: 220px;
+  }
+
+  header .theme {
+    right: 36px;
+  }
+}
+
+/* ---------------------------------------------------------------- without motion */
+
+@media (prefers-reduced-motion: reduce) {
+  .panel {
+    opacity: 0;
+    transform: none;
+    transition:
+      opacity 0.2s,
+      visibility 0s 0.2s;
+  }
+
+  .panel.up {
+    opacity: 1;
+  }
+
+  .scenes > .mark,
+  .record .dot {
+    transition: none;
+  }
+}
