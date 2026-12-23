@@ -323,7 +323,12 @@ mod tests {
             let mut player = player(id, &[3, 7]);
             player.strike(36, 127);
             player.release(36);
-            player.play(60.0);
+            let mut last = 0.0;
+            for _ in 0..60 {
+                let peak = player.play(1.0).peak();
+                last = if peak > 0.0 { peak } else { last };
+            }
+            assert!(last < 1e-4, "{id:?} is cut off at {last}");
             assert!(player.is_silent(), "{id:?}");
             assert!(player.play(0.1).peak() <= 0.0, "{id:?}");
         }
