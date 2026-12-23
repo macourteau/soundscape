@@ -1,12 +1,14 @@
 # UX design
 
-Status: in progress. The feature set is in [feature-set.md](feature-set.md); prototypes are in [mocks](mocks/).
+Status: settled, as shown by the combined prototype. The feature set is in [feature-set.md](feature-set.md); prototypes are in [mocks](mocks/).
 
 ## Direction
 
 The current prototype is [combined](mocks/combined/), based on the Score prototype: time runs left to right, with one row per sound and shapes coloured by the chord. The timeline is the main thing on the page. The plain-language description of the sound is a quiet supporting line. It is not a control.
 
 Each sound's name sits level with its row. "More controls" narrows the timeline and opens space on the right, where each sound's controls appear on the same line as its row.
+
+The next 15 seconds show planned notes for bells, leads, bass and percussion only. Elements that sound continuously have none.
 
 Considered and dropped: the woven cloth, lines linking rows to controls, and an idle mode that hides the controls.
 
