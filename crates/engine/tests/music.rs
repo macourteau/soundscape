@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 use common::{Desk, Played, SECOND, Transcript, amount, everyday};
 use soundscape_engine::{
@@ -29,6 +29,20 @@ const PITCHED: [Element; 5] = [
 fn play(seed: u32, controls: Controls, hours: u64) -> Transcript {
     Desk::new(seed, controls).play(hours * 3600).transcript()
 }
+
+/// The Everyday scene for every seed.
+static EVERYDAY: LazyLock<Vec<Transcript>> = LazyLock::new(|| {
+    let play = |seed| play(seed, everyday(), HOURS);
+    SEEDS.into_iter().map(play).collect()
+});
+
+/// The music of each of the [`settings`].
+static VARIED: LazyLock<Vec<(Controls, Transcript)>> = LazyLock::new(|| {
+    let settings = settings().into_iter().zip(SEEDS);
+    settings
+        .map(|(controls, seed)| (controls, play(seed, controls, HOURS)))
+        .collect()
+});
 
 fn seconds(samples: u64) -> f64 {
     samples as f64 / SECOND as f64
@@ -69,9 +83,8 @@ fn assert_within(name: &str, value: f64, range: std::ops::RangeInclusive<f64>) {
 
 #[test]
 fn everyday_has_the_intended_density() {
-    for seed in SEEDS {
+    for (seed, music) in SEEDS.iter().zip(EVERYDAY.iter()) {
         println!("seed {seed}");
-        let music = play(seed, everyday(), HOURS);
         let hours = HOURS as f64;
         let per_hour = |element| music.of(element).count() as f64 / hours;
         let events = |note: &&Played| matches!(note.element, Element::Bells | Element::Leads);
@@ -156,8 +169,7 @@ fn everyday_has_the_intended_density() {
 fn everyday_never_repeats_like_a_loop() {
     /// Two bars at the default tempo.
     const CELL: u64 = 8 * SECOND;
-    for seed in SEEDS {
-        let music = play(seed, everyday(), HOURS);
+    for music in EVERYDAY.iter() {
         let mut cells = vec![Vec::new(); (HOURS * 3600 * SECOND / CELL) as usize];
         for note in &music.notes {
             let start = (note.start % CELL, note.pitch, note.element as u8);
@@ -231,8 +243,7 @@ fn clash(a: Pitch, b: Pitch) -> bool {
 fn nothing_clashes_with_the_harmony_or_with_other_notes() {
     let release = InstrumentId::ALL[0].definition().profile.release;
     let tail = (release * SECOND as f32) as u64;
-    for (controls, seed) in settings().into_iter().zip(SEEDS) {
-        let music = play(seed, controls, HOURS);
+    for (_, music) in VARIED.iter() {
         let mut notes: Vec<_> = PITCHED.iter().flat_map(|&e| music.of(e)).copied().collect();
         notes.sort_by_key(|note| note.start);
         let mut sounding: Vec<Played> = Vec::new();
@@ -262,8 +273,7 @@ fn nothing_clashes_with_the_harmony_or_with_other_notes() {
 
 #[test]
 fn every_element_keeps_to_its_register() {
-    for (controls, seed) in settings().into_iter().zip(SEEDS) {
-        let music = play(seed, controls, HOURS);
+    for (_, music) in VARIED.iter() {
         for (element, range) in [
             (Element::Drone, 48..=71),
             (Element::Pads, 50..=76),
@@ -282,8 +292,7 @@ fn every_element_keeps_to_its_register() {
 #[test]
 fn bass_is_mostly_root_and_fifth() {
     let mut most_others: f64 = 0.0;
-    for (controls, seed) in settings().into_iter().zip(SEEDS) {
-        let music = play(seed, controls, HOURS);
+    for (_, music) in VARIED.iter() {
         let mut roles = [0; 4];
         for note in music.of(Element::Bass) {
             let above = note
@@ -311,8 +320,7 @@ fn bass_is_mostly_root_and_fifth() {
 
 #[test]
 fn pads_move_one_voice_at_a_time() {
-    for (controls, seed) in settings().into_iter().zip(SEEDS) {
-        let music = play(seed, controls, HOURS);
+    for (_, music) in VARIED.iter() {
         let mut starts = HashMap::new();
         for note in music.of(Element::Pads) {
             *starts.entry(note.start).or_insert(0) += 1;
@@ -349,8 +357,7 @@ fn key_and_mode_move_by_one_note_and_only_where_allowed() {
 
 #[test]
 fn bells_and_leads_take_turns() {
-    for (controls, seed) in settings().into_iter().zip(SEEDS) {
-        let music = play(seed, controls, HOURS);
+    for (controls, music) in VARIED.iter() {
         let turn = 16 * SECOND * 60_000 / u64::from(controls.tempo.milli_bpm());
         let turns = |element| {
             let turns = music.of(element).map(move |note| note.start / turn);

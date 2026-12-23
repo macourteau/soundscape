@@ -22,7 +22,7 @@ pub(super) struct Planned {
 }
 
 /// Which pitch a note takes from the harmony.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) enum Tone {
     /// The root of the chord.
     Root,

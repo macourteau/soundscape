@@ -148,7 +148,7 @@ fn write(repeat: u64, style: BassStyle, pulse: Amount, chance: Chance) -> Figure
         let end = start + length;
         let is_last = index == last;
         match variation {
-            0 if is_last && last > 0 => continue,
+            0 if is_last && index > 0 => continue,
             1 if is_last => {
                 tone = match tone {
                     Fifth => Octave,
@@ -156,7 +156,7 @@ fn write(repeat: u64, style: BassStyle, pulse: Amount, chance: Chance) -> Figure
                     _ => Root,
                 }
             }
-            2 if is_last && length > 12 => start += 6,
+            2 if is_last && index > 0 && length > 12 => start += 6,
             _ => {}
         }
         if rests && index > 0 {
@@ -208,6 +208,8 @@ fn pitch(stage: &Stage<'_>, moment: Moment) -> Pitch {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     const REPEATS: u64 = 40 * SECTION;
@@ -267,6 +269,31 @@ mod tests {
         }
         // Four patterns, each with its three variations.
         assert!((12..=16).contains(&distinct.len()), "{}", distinct.len());
+    }
+
+    #[test]
+    fn variations_change_the_last_note_only() {
+        let all = |style, pulse| {
+            let repeats = (0..REPEATS).map(|repeat| rhythm(style, pulse, repeat));
+            repeats.collect::<HashSet<_>>()
+        };
+        let mut expected = HashSet::from([vec![(0, Root)], vec![(0, Fifth)]]);
+        for last in [
+            (48, Fifth),
+            (48, Octave),
+            (54, Fifth),
+            (72, Fifth),
+            (72, Octave),
+            (78, Fifth),
+        ] {
+            expected.insert(vec![(0, Root), last]);
+        }
+        assert_eq!(all(BassStyle::Long, 0), expected);
+
+        // Short last notes do not come late.
+        let written = |note: &(u64, Tone)| PLUCKED.iter().any(|p| p.iter().any(|n| n.0 == note.0));
+        let clear_pulse = all(BassStyle::Plucked, 1000);
+        assert!(clear_pulse.iter().flatten().all(written));
     }
 
     #[test]
