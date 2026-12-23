@@ -1,0 +1,92 @@
+import { type RefObject, useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
+import { usePage } from '../page';
+import { useStore } from '../state/store';
+import type { Palette } from '../timeline/palette';
+import { useLast } from './hooks';
+import { SaveStretch } from './SaveStretch';
+import { Returned, SeekQuestion } from './SeekQuestion';
+
+/** What takes the place of the lower controls. */
+export type PanelKind = 'seek' | 'returned' | 'stretch';
+
+/** Which panel is open. A question about a seek goes before everything else. */
+export function usePanelKind(): PanelKind | undefined {
+  const { model, seeking, keeping } = usePage();
+  const isAsking = useStore(model.session, ({ seek }) => seek?.asking ?? false);
+  const canChoose = useStore(model.session, ({ offer }) => offer?.choices ?? false);
+  const isSettled = useStore(seeking.isOfferSettled, (isSettled) => isSettled);
+  const hasStretch = useStore(keeping.stretch, (stretch) => stretch !== undefined);
+  if (isAsking) return 'seek';
+  if (hasStretch) return 'stretch';
+  return canChoose && !isSettled ? 'returned' : undefined;
+}
+
+interface Props {
+  kind: PanelKind | undefined;
+  palette: Palette;
+  /** Takes the focus when the panel closes and nothing else can. */
+  fallback: RefObject<HTMLElement | null>;
+}
+
+/**
+ * The panel over the lower controls: a question about a seek, or a stretch to save.
+ *
+ * It lies over the page, so nothing makes room for it, and the timeline stays in view.
+ */
+export function Panel({ kind, palette, fallback }: Props) {
+  const { seeking, keeping } = usePage();
+  const root = useRef<HTMLElement>(null);
+  const opener = useRef<Element>(null);
+  const shown = useLast(kind);
+  const asked = useStore(seeking.asked, (asked) => asked);
+
+  // The focus goes to the first answer, and back to where it was in the end.
+  useLayoutEffect(() => {
+    if (!kind) return;
+    const panel = root.current;
+    opener.current = document.activeElement;
+    if (kind === 'seek') panel?.querySelector<HTMLElement>('.picks button')?.focus();
+    return () => {
+      const before = opener.current;
+      const focused = document.activeElement;
+      const hadFocus = focused === document.body || panel?.contains(focused);
+      if (!hadFocus) return;
+      // What was behind the panel can only take the focus once it is back in use.
+      queueMicrotask(() => {
+        const canTakeIt =
+          before instanceof HTMLElement && before.isConnected && !before.closest('[inert]');
+        const target = canTakeIt && before !== document.body ? before : fallback.current;
+        target?.focus({ preventScroll: true });
+      });
+    };
+  }, [kind, fallback]);
+
+  const close = useEffectEvent(() => {
+    if (kind === 'seek') seeking.cancel();
+    if (kind === 'returned') seeking.chooseLate('replayChanges');
+    if (kind === 'stretch') keeping.stretch.set(undefined);
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
+
+  return (
+    <section
+      ref={root}
+      className={`panel ${kind ? 'up' : ''}`}
+      role="group"
+      aria-labelledby="panel-title"
+      inert={!kind}
+    >
+      {shown === 'seek' && <SeekQuestion key={asked?.to} palette={palette} />}
+      {shown === 'returned' && <Returned palette={palette} />}
+      {shown === 'stretch' && <SaveStretch palette={palette} />}
+    </section>
+  );
+}

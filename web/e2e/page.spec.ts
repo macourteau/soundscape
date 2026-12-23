@@ -39,7 +39,7 @@ test('the published page plays under a path, without special headers', async ({ 
 
   expect(await page.evaluate(() => window.lastReport?.gaps)).toBe(0);
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
-  await expect(page.getByRole('status')).toBeEmpty();
+  await expect(page.locator('.slot:not(.away)')).toHaveCount(0);
   expect(outside).toEqual([]);
   expect(problems).toEqual([]);
 });
