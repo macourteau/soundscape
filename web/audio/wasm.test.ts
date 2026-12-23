@@ -16,6 +16,7 @@ const script = {
   seed: 7,
   blocks: 65 * BLOCKS_PER_SECOND,
   commands: [
+    [0, { setPaused: false }],
     [5 * BLOCKS_PER_SECOND, { setControl: { tempo: 97_000 } }],
     [20 * BLOCKS_PER_SECOND, { setControl: { key: 9 } }],
     [30 * BLOCKS_PER_SECOND, { setControl: { brightness: 900 } }],

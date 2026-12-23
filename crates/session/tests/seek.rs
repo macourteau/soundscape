@@ -5,7 +5,11 @@ mod common;
 use common::{
     FADED, Host, SECOND, brightness, engine_at, level, play_block, seconds, sparse, tempo,
 };
-use soundscape_engine::{element::Element, time::SampleTime};
+use soundscape_engine::{
+    audio::{Gain, StereoBlock},
+    element::Element,
+    time::SampleTime,
+};
 use soundscape_session::{Command, CommandError, Offer, SeekChoice, Update, Work};
 
 const DRONE_OFF: u16 = 0;
@@ -322,6 +326,39 @@ fn seek_while_paused_waits_at_the_target() {
         (seconds(8), brightness(100)),
     ];
     host.assert_sounds_like(sparse(), &changes, 5);
+}
+
+#[test]
+fn fade_passes_evenly_from_the_old_sound_to_the_new() {
+    let mut host = host_with_changes();
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    let mut old = engine_at(sparse(), &changes, seconds(30));
+    let mut new = engine_at(sparse(), &changes, seconds(8));
+    host.seek(8);
+    host.choose(SeekChoice::ReplayChanges);
+    host.work();
+    let distance = |a: &StereoBlock, b: &StereoBlock| {
+        let mut difference = a.clone();
+        difference.add(b, Gain::constant(-1.0));
+        difference.peak()
+    };
+    for (index, heard) in host.play_blocks(FADED * SECOND).iter().enumerate() {
+        let (old, _) = play_block(&mut old, &changes);
+        let (new, _) = play_block(&mut new, &changes);
+        if index == 0 {
+            assert!(distance(heard, &old) < 1e-4, "it begins with the old sound");
+        }
+        if index == FADED * SECOND / 2 {
+            let mut both = StereoBlock::SILENCE;
+            both.add(&old, Gain::constant(0.5));
+            both.add(&new, Gain::constant(0.5));
+            assert!(both.peak() > 0.001);
+            assert!(distance(heard, &both) < 1e-4, "both are heard half way");
+        }
+    }
 }
 
 #[test]
