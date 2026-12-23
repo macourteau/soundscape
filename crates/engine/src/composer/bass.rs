@@ -16,6 +16,7 @@ use crate::{
     element::Element,
     event::Velocity,
     harmony::Pitch,
+    instruments::InstrumentId,
     scenes::{Amount, BassStyle},
     transport::Transport,
 };
@@ -124,6 +125,16 @@ impl Bass {
         self.line.play(stage, Element::Bass, |stage, moment| {
             Some(pitch(stage, moment))
         });
+    }
+}
+
+/// Whether an instrument is made for a style: plucked patterns need notes that fade by themselves,
+/// long notes need the opposite.
+pub(super) fn suits(instrument: InstrumentId, style: BassStyle) -> bool {
+    let fades = instrument.definition().profile.sustain <= 0.0;
+    match style {
+        BassStyle::Long => !fades,
+        BassStyle::Plucked => fades,
     }
 }
 

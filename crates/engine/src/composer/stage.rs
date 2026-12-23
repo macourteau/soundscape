@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::plan::Harmony;
+use super::{bass, plan::Harmony};
 use crate::{
     chance::Chance,
     element::{Element, PerElement},
@@ -45,11 +45,15 @@ impl Stage<'_> {
     /// The instrument that plays an element's next note. None while the element is off or the
     /// engine has no instrument for it.
     pub(super) fn instrument(&self, element: Element) -> Option<InstrumentId> {
+        if !self.controls.is_on(element) {
+            return None;
+        }
         let allowed = self.controls.instruments(element);
-        allowed
-            .iter()
-            .next()
-            .filter(|_| self.controls.is_on(element))
+        let suits = |&id: &InstrumentId| {
+            element != Element::Bass || bass::suits(id, self.controls.bass_style())
+        };
+        // Any allowed instrument is better than none.
+        allowed.iter().find(suits).or_else(|| allowed.iter().next())
     }
 
     /// Whether an element can be heard.

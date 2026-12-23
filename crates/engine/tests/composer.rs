@@ -319,6 +319,35 @@ fn switched_on_elements_are_heard_at_once() {
 }
 
 #[test]
+fn bass_instrument_suits_the_style_where_the_listener_allows_it() {
+    use BassStyle::{Long, Plucked};
+    use InstrumentId::{Round, Rubber, Sub};
+    let mut desk = Desk::new(1, everyday());
+    for (allowed, style, expected) in [
+        (&[Round, Rubber, Sub][..], Long, Round),
+        (&[Round, Rubber, Sub], Plucked, Rubber),
+        (&[Rubber, Sub], Long, Sub),
+        (&[Sub], Plucked, Sub),
+        (&[Rubber], Long, Rubber),
+    ] {
+        let allowed = allowed.iter().copied().collect();
+        let element = Element::Bass;
+        desk.apply(ControlChange::Instruments { element, allowed })
+            .apply(ControlChange::BassStyle(style))
+            .play(20);
+        let changes = desk.events.iter().rev();
+        let mut announced = changes.filter_map(|timed| match timed.event {
+            Event::Instrument {
+                element: Element::Bass,
+                instrument,
+            } => Some(instrument),
+            _ => None,
+        });
+        assert_eq!(announced.next(), Some(expected), "{style:?}");
+    }
+}
+
+#[test]
 fn bass_style_changes_at_once() {
     let mut desk = Desk::new(1, everyday());
     desk.play(120)
