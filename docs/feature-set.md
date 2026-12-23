@@ -117,7 +117,7 @@ Listeners can save their own scenes.
 
 ## Visuals
 
-The timeline is the main visual. It shows levels, events, harmony and control changes over time, and it is also the seek bar. An optional 3D view may follow in a later version. Nothing flashes or pulses with the sound, and reduced-motion settings are respected.
+The timeline is the main visual. It shows levels, events, harmony and control changes over time, and it is also the seek bar. An optional 3D view, and the timeline alone in full screen or in a small floating window, may follow in a later version. Nothing flashes or pulses with the sound, and reduced-motion settings are respected.
 
 ## Delivery
 
