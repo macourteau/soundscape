@@ -46,8 +46,8 @@ pub struct Profile {
     pub motion: f32,
     /// Seconds that such a swell lasts, about.
     pub motion_time: f32,
-    /// Octaves by which the filter opens and closes again every two bars, in time with the beat. It
-    /// is furthest closed on the first beat, where the bass and new chords come in.
+    /// Octaves by which the filter opens and closes again every four bars, in time with the beat.
+    /// It is furthest closed on the first beat, where the bass and new chords come in.
     pub tide: f32,
     /// From 0, the same on both sides, to 1, as different as the method allows.
     pub width: f32,
@@ -84,8 +84,8 @@ impl Profile {
 
     /// Octaves by which the tide opens the filter at a moment.
     pub(super) fn tide(&self, transport: Transport) -> f32 {
-        // Even at the fastest tempo it takes four seconds, far too slow to be heard as a pulse.
-        const BARS: u32 = 2;
+        // Even at the fastest tempo it takes eight seconds, far too slow to be heard as a pulse.
+        const BARS: u32 = 4;
         -self.tide * (transport.phase(BARS) * TAU).cos() as f32
     }
 
