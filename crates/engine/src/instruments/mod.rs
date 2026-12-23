@@ -266,6 +266,18 @@ impl InstrumentSet {
         self.0 & (1 << id as u64) != 0
     }
 
+    /// The instruments that are also in `other`.
+    #[must_use]
+    pub const fn common(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// The instruments that are not in `other`.
+    #[must_use]
+    pub const fn without_all(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     /// The set without this instrument.
     #[must_use]
     pub const fn without(self, id: InstrumentId) -> Self {

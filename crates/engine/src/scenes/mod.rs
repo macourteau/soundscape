@@ -1,11 +1,17 @@
 //! Controls, their ranges, and the scenes that set them all at once.
 
 mod controls;
+mod course;
+mod steering;
 
 pub use controls::{
     Amount, AmountOutOfRange, BassStyle, ControlChange, ControlError, Controls, LevelRange,
     LevelRangeReversed, MusicalControls,
 };
+pub use course::{Course, Moment, Temperature};
+pub(crate) use course::{HARMONY_LEAVES, INSTRUMENTS_LEAVE, Pull};
+pub use steering::Change;
+pub(crate) use steering::Steering;
 
 use crate::{
     element::{Element, PerElement},

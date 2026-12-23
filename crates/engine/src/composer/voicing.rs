@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::held::LOW_RANGE_ENDS;
-use crate::harmony::{Chord, Pitch, PitchClass, PitchClassSet};
+use crate::{
+    harmony::{Chord, Pitch, PitchClass, PitchClassSet},
+    scenes::{Moment, Pull},
+};
 
 /// Number of notes the pads hold.
 pub(super) const VOICES: usize = 4;
@@ -14,6 +17,10 @@ const HIGHEST: Pitch = Pitch(76);
 
 /// Below this pitch, close notes sound muddy.
 const CLOSE_FROM: Pitch = Pitch(55);
+
+/// The least distance between neighbouring voices in semitones, there and above.
+const LOW_DISTANCE: u8 = 5;
+const DISTANCE: u8 = 3;
 
 /// The farthest a voice moves, in semitones.
 const LEAP: u8 = 5;
@@ -47,6 +54,11 @@ pub(super) struct Aim {
     pub(super) scale: PitchClassSet,
     /// Notes the chord should give up, because they are about to leave the scale.
     pub(super) leaving: PitchClassSet,
+    /// Whether low notes may be closer than usual. Otherwise the lowest one can be shut in between
+    /// its neighbour and the end of the range.
+    pub(super) close: bool,
+    /// The moment whose chord it should come close to or avoid.
+    pub(super) pull: Pull,
 }
 
 impl Voicing {
@@ -107,8 +119,16 @@ impl Voicing {
 
     /// Every possible next chord with its weight.
     fn successors(&self, aim: Aim) -> impl Iterator<Item = (Self, u64)> {
+        // A chord that is too close already may take more than one step to open.
+        let closest = if aim.close || !self.is_open(LOW_DISTANCE) {
+            DISTANCE
+        } else {
+            LOW_DISTANCE
+        };
         let roots = aim.scale.iter().filter(move |&root| {
-            let may_change = self.root_age >= ROOT_STAYS || !carries(self.root, aim.scale);
+            let may_change = self.root_age >= ROOT_STAYS
+                || !carries(self.root, aim.scale)
+                || matches!(aim.pull, Pull::Away(moment) if moment.chord.root == self.root);
             carries(root, aim.scale) && (root == self.root || may_change)
         });
         roots
@@ -117,8 +137,13 @@ impl Voicing {
                 let from = self.voices[voice].0;
                 (from - LEAP..=from + LEAP).map(move |to| self.moved(root, voice, Pitch(to)))
             })
-            .filter(move |next| next.voices != self.voices && next.is_clean(aim.scale))
-            .map(move |next| (next, 4096 >> self.cost(&next, aim).min(12)))
+            .filter(move |next| {
+                next.voices != self.voices && next.is_open(closest) && next.is_clean(aim.scale)
+            })
+            .map(move |next| {
+                let weight = 4096 >> self.cost(&next, aim).min(12);
+                (next, (weight << 24) >> next.strain(aim.pull))
+            })
     }
 
     fn moved(&self, root: PitchClass, voice: usize, to: Pitch) -> Self {
@@ -136,16 +161,21 @@ impl Voicing {
         }
     }
 
-    /// Whether the chord stays in the scale and the register, without mud and without clashes.
+    /// Whether neighbouring voices keep their distance. `low` is that of voices below
+    /// [`CLOSE_FROM`].
+    fn is_open(&self, low: u8) -> bool {
+        self.voices.windows(2).all(|pair| {
+            let closest = if pair[0] < CLOSE_FROM { low } else { DISTANCE };
+            (pair[0].0 + closest..=pair[0].0 + 12).contains(&pair[1].0)
+        })
+    }
+
+    /// Whether the chord stays in the scale and the register, without clashes.
     fn is_clean(&self, scale: PitchClassSet) -> bool {
         let [lowest, .., highest] = self.voices;
         if lowest < LOWEST || highest > HIGHEST {
             return false;
         }
-        let spaced = self.voices.windows(2).all(|pair| {
-            let closest = if pair[0] < CLOSE_FROM { 5 } else { 3 };
-            (pair[0].0 + closest..=pair[0].0 + 12).contains(&pair[1].0)
-        });
         // A semitone against a lower note clashes in any octave, and a tritone between two held
         // notes asks for a resolution that never comes.
         let agreeable = self.voices.iter().enumerate().all(|(index, &upper)| {
@@ -162,7 +192,24 @@ impl Voicing {
             voices_agree && agrees_with_root
         });
         let tones = self.chord().tones;
-        spaced && agreeable && tones.len() >= 3 && tones.without(scale).is_empty()
+        agreeable && tones.len() >= 3 && tones.without(scale).is_empty()
+    }
+
+    /// How much a chord resists the pull of a moment. One more makes it half as likely.
+    fn strain(&self, pull: Pull) -> u32 {
+        let tones = self.chord().tones;
+        let same_root = |moment: Moment| u32::from(moment.chord.root == self.root);
+        match pull {
+            Pull::None => 0,
+            Pull::Towards(moment) => {
+                let foreign = tones.without(moment.chord.tones).len() as u32;
+                3 * foreign + 2 * (1 - same_root(moment))
+            }
+            Pull::Away(moment) => {
+                let familiar = tones.common(moment.chord.tones).len() as u32;
+                5 * familiar + 4 * same_root(moment)
+            }
+        }
     }
 
     /// How rough the way to `next` is. One more makes it half as likely.
@@ -204,7 +251,11 @@ impl Voicing {
         } else {
             add(true, 1);
         }
-        cost + 6 * aim.leaving.common(tones).len() as u32
+        add(!next.is_open(LOW_DISTANCE), 3);
+        let leaves = |class: &PitchClass| aim.leaving.contains(*class);
+        let voices = next.voices.iter().map(|voice| voice.class());
+        let leaving = voices.chain([root]).filter(leaves).count();
+        cost + 6 * leaving as u32
     }
 }
 
@@ -224,7 +275,10 @@ mod tests {
     fn every_key_and_mode_starts_on_a_clean_chord() {
         for (key, scale) in everywhere() {
             let voicing = Voicing::home(key, scale);
-            assert!(voicing.is_clean(scale), "{voicing:?}");
+            assert!(
+                voicing.is_open(LOW_DISTANCE) && voicing.is_clean(scale),
+                "{voicing:?}"
+            );
             assert_eq!(voicing.chord().tones.len(), 3);
         }
     }
@@ -236,6 +290,8 @@ mod tests {
                 key,
                 scale,
                 leaving: PitchClassSet::default(),
+                pull: Pull::None,
+                close: false,
             };
             let mut voicing = Voicing::home(key, scale);
             for step in 0..300 {
@@ -243,7 +299,10 @@ mod tests {
                 let next = voicing.next(aim, draw).expect("there is always a chord");
                 let pairs = voicing.voices.iter().zip(&next.voices);
                 assert_eq!(pairs.filter(|(a, b)| a != b).count(), 1);
-                assert!(next.is_clean(scale), "{next:?}");
+                assert!(
+                    next.is_open(LOW_DISTANCE) && next.is_clean(scale),
+                    "{next:?}"
+                );
                 voicing = next;
             }
         }
@@ -257,6 +316,8 @@ mod tests {
             key,
             scale,
             leaving: PitchClassSet::default(),
+            pull: Pull::None,
+            close: false,
         };
         let mut voicing = Voicing::home(key, scale);
         let chain: Vec<_> = (0..4000)
@@ -323,7 +384,7 @@ mod tests {
                 root_age: 0,
                 moved: None,
             };
-            voicing.is_clean(scale)
+            voicing.is_open(LOW_DISTANCE) && voicing.is_clean(scale)
         };
         let f = PitchClass::D.up(3);
         assert!(clean([53, 60, 64, 69], f), "a major seventh above the root");
@@ -355,6 +416,8 @@ mod tests {
             key,
             scale,
             leaving: third,
+            pull: Pull::None,
+            close: false,
         };
         let given_up = (0..200).filter(|&slot| {
             let draw = Chance::new(2).draw(Element::Pads, slot, "test");
@@ -362,5 +425,42 @@ mod tests {
             next.chord().tones.common(third).is_empty()
         });
         assert!(given_up.count() > 180);
+    }
+
+    #[test]
+    fn lowest_voice_is_not_shut_in_on_the_way_to_another_key() {
+        // The D has to go. C is below the range, and the E flat is close to the G.
+        let shut_in = Voicing {
+            voices: [50, 55, 60, 72].map(Pitch),
+            root: PitchClass::D.up(3),
+            root_age: 0,
+            moved: None,
+        };
+        let without_d = |close| {
+            let c_minor = Mode::Minor.scale(PitchClass::C);
+            let aim = Aim {
+                key: PitchClass::C,
+                scale: c_minor.without([PitchClass::D].into_iter().collect()),
+                leaving: PitchClassSet::default(),
+                pull: Pull::None,
+                close,
+            };
+            shut_in.next(aim, 0).map(|next| (next, aim))
+        };
+        assert!(without_d(false).is_none());
+        let (chord, aim) = without_d(true).expect("a chord");
+        assert!(!chord.is_open(LOW_DISTANCE));
+        // From there it goes on, and opens again.
+        let mut voicing = chord;
+        let relaxed = Aim {
+            close: false,
+            ..aim
+        };
+        let opens = (0..20).position(|slot| {
+            let draw = Chance::new(3).draw(Element::Pads, slot, "test");
+            voicing = voicing.next(relaxed, draw).expect("a chord");
+            voicing.is_open(LOW_DISTANCE)
+        });
+        assert!(opens.is_some());
     }
 }

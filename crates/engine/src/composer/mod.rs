@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     chance::Chance,
     event::{Event, TimedEvent},
-    scenes::{ControlChange, ControlError, Controls, MusicalControls},
+    scenes::{Change, ControlError, MusicalControls, Steering},
     time::{SampleTime, Tempo},
     transport::Transport,
 };
@@ -28,6 +28,9 @@ use held::HeldParts;
 use plan::{Harmony, Wishes};
 use stage::Stage;
 use turns::Turns;
+
+/// The temperature of the default scene, in thousandths. The times in this module are for this one.
+const USUAL_TEMPERATURE: u16 = 420;
 
 /// Decides what is played, and when.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,7 +80,7 @@ impl Composer {
         events: &mut Vec<TimedEvent>,
     ) {
         let chance = self.chance;
-        let wishes = Wishes::of(controls);
+        let wishes = Wishes::of(controls, now.time());
         let before = self.score;
         let start = now.time();
         let mut harmony =
@@ -139,7 +142,7 @@ impl Composer {
 #[derive(Debug, Clone)]
 pub struct Preview {
     composer: Composer,
-    controls: Controls,
+    steering: Steering,
     /// The end of the block composed last.
     transport: Transport,
 }
@@ -147,28 +150,31 @@ pub struct Preview {
 impl Preview {
     /// A preview of what `composer` will write from here on.
     #[must_use]
-    pub(crate) const fn new(composer: Composer, controls: Controls, transport: Transport) -> Self {
+    pub(crate) const fn new(composer: Composer, steering: Steering, transport: Transport) -> Self {
         Self {
             composer,
-            controls,
+            steering,
             transport,
         }
     }
 
-    /// Changes one control from the next block on.
+    /// Applies a change from the next block on.
     ///
     /// # Errors
     ///
     /// When the change is invalid. Nothing changes then.
-    pub fn apply(&mut self, change: ControlChange) -> Result<(), ControlError> {
-        self.controls.apply(change)
+    pub fn apply(&mut self, change: impl Into<Change>) -> Result<(), ControlError> {
+        self.steering.apply(change.into(), self.transport.time())
     }
 
     /// Adds the events of every block that starts before `end` and has not been given yet.
     pub fn advance(&mut self, end: SampleTime, events: &mut Vec<TimedEvent>) {
         while self.transport.time() < end {
-            let now = self.transport.steer(self.controls.tempo);
-            self.composer.compose(now, self.controls.musical(), events);
+            self.steering.advance(self.transport.time());
+            let controls = self.steering.current();
+            let now = self.transport.steer(controls.tempo);
+            let controls = controls.musical(self.steering.course());
+            self.composer.compose(now, controls, events);
             self.transport = now.after_block();
         }
     }

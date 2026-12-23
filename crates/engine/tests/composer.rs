@@ -216,6 +216,33 @@ fn chosen_key_and_mode_are_reached_within_two_minutes() {
 }
 
 #[test]
+fn chosen_key_is_reached_from_any_chord() {
+    for seed in 0..40 {
+        let mut controls = everyday();
+        controls.key_may_change = true;
+        let mut desk = Desk::new(seed, controls);
+        desk.play(200 + u64::from(seed) * 13);
+        let start = desk.transport.time().0;
+        let key = PitchClass::D.up(seed as u8);
+        let mode = Mode::ALL[seed as usize % Mode::ALL.len()];
+        desk.apply(ControlChange::Key(key))
+            .apply(ControlChange::Mode(mode))
+            .play(300);
+        let chords = desk.transcript().chords();
+        let there = |plan: &HarmonicPlan| (plan.key, plan.mode) == (key, mode);
+        // Once there, it only moves on when it has an occasion.
+        let arrival = chords
+            .iter()
+            .find(|(time, plan)| *time >= start && there(plan))
+            .map(|(time, _)| (time - start) / SECOND);
+        assert!(
+            arrival.is_some_and(|time| time <= 150),
+            "seed {seed}: {arrival:?}"
+        );
+    }
+}
+
+#[test]
 fn chosen_key_is_reached_even_from_where_the_key_may_be_anyway() {
     let mut controls = everyday();
     controls.key_may_change = true;
@@ -634,20 +661,25 @@ fn listener_who_switches_elements_holds_back_other_changes() {
 
 #[test]
 fn composing_allocates_nothing() {
-    let mut desk = Desk::new(1, everyday());
+    let mut controls = full_cast();
+    controls.temperature = amount(1000);
+    let mut desk = Desk::new(1, controls);
     desk.play(1);
     desk.events.reserve(10_000);
     let allocations = allocation_counter::measure(|| {
         desk.play(600).apply(tempo(90_000)).play(10);
     });
     assert_eq!(allocations.count_total, 0);
+    assert_ne!(instrument_changes(&desk), []);
 }
 
 #[test]
 fn stored_composer_continues_exactly() {
-    let mut desk = Desk::new(8, everyday());
+    let mut controls = full_cast();
+    controls.temperature = amount(1000);
+    let mut desk = Desk::new(8, controls);
     for moment in 0..12 {
-        desk.play(20 + moment);
+        desk.play(60 + moment);
         if moment == 6 {
             desk.apply(tempo(45_000))
                 .apply(ControlChange::Key(PitchClass::C));
@@ -662,4 +694,5 @@ fn stored_composer_continues_exactly() {
         restored.play(120);
         assert!(original.events == restored.events, "moment {moment}");
     }
+    assert!(instrument_changes(&desk).len() > 2);
 }

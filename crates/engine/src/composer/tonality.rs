@@ -3,13 +3,40 @@
 use serde::{Deserialize, Serialize};
 
 use super::Wishes;
-use crate::harmony::{Mode, PitchClass, PitchClassSet};
+use crate::{
+    harmony::{Mode, PitchClass, PitchClassSet},
+    scenes::Moment,
+};
 
-/// How many fifths the key may wander from the listener's key.
-const KEY_REACH: i8 = 2;
+/// How far the harmony may wander from the listener's key and mode.
+#[derive(Debug, Clone, Copy)]
+struct Reach {
+    /// Fifths.
+    key: i8,
+    /// Modes brighter or darker.
+    mode: i8,
+}
 
-/// How many modes brighter or darker than the listener's the mode may wander.
-const MODE_REACH: i8 = 1;
+impl Reach {
+    const FARTHEST: Self = Self { key: 3, mode: 2 };
+
+    /// How far a temperature takes it.
+    const fn at(temperature: u16) -> Self {
+        match temperature {
+            0..300 => Self { key: 1, mode: 1 },
+            300..=700 => Self { key: 2, mode: 1 },
+            _ => Self::FARTHEST,
+        }
+    }
+
+    /// Without what the listener forbids.
+    const fn permitted(self, wishes: Wishes) -> Self {
+        Self {
+            key: if wishes.key_may_change { self.key } else { 0 },
+            mode: if wishes.mode_may_change { self.mode } else { 0 },
+        }
+    }
+}
 
 /// A key note and the scale on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,21 +101,41 @@ impl Tonality {
         self.key_moved(direction)
     }
 
-    /// Whether this tonality is where the listener lets the music be.
+    pub(super) const fn of(moment: Moment) -> Self {
+        Self {
+            key: moment.key,
+            mode: moment.mode,
+        }
+    }
+
+    /// Whether this tonality is where the listener lets the music be. A lower temperature does not
+    /// call back a harmony that went far while it was higher.
     pub(super) fn is_allowed(self, wishes: Wishes) -> bool {
-        let home = wishes.home;
-        let key_reach = if wishes.key_may_change { KEY_REACH } else { 0 };
-        let mode_reach = if wishes.mode_may_change {
-            MODE_REACH
-        } else {
-            0
-        };
-        circle(self.fifths() - home.fifths()).abs() <= key_reach
-            && (self.mode_height() - home.mode_height()).abs() <= mode_reach
+        self.is_within(Reach::FARTHEST.permitted(wishes), wishes.home)
+    }
+
+    fn is_within(self, reach: Reach, home: Self) -> bool {
+        let [key, mode] = self.distance(home);
+        key <= reach.key && mode <= reach.mode
+    }
+
+    /// Fifths and modes between two tonalities.
+    const fn distance(self, other: Self) -> [i8; 2] {
+        [
+            circle(self.fifths() - other.fifths()).abs(),
+            (self.mode_height() - other.mode_height()).abs(),
+        ]
     }
 
     /// Where a whim leads. None when the listener does not allow such a move.
     pub(super) fn wander(self, whim: Whim, wishes: Wishes) -> Option<Self> {
+        let home = wishes.home;
+        let reach = Reach::at(wishes.temperature).permitted(wishes);
+        let distance = |from: Self| from.distance(home).into_iter().sum::<i8>();
+        let may_go = |to: &Self| {
+            // From too far away, any step that comes nearer is welcome.
+            to.is_within(reach, home) || to.is_allowed(wishes) && distance(*to) < distance(self)
+        };
         let first = if whim.up { Up } else { Down };
         let both_ways = [first, first.reverse()];
         let moves = both_ways.map(|direction| {
@@ -100,10 +147,10 @@ impl Tonality {
             let same_notes = self
                 .mode_moved(direction.reverse())
                 .map(|mode| Self { mode, ..moved })
-                .filter(|to| whim.keep_notes && to.is_allowed(wishes));
+                .filter(|to| whim.keep_notes && may_go(to));
             Some(same_notes.unwrap_or(moved))
         });
-        moves.into_iter().flatten().find(|to| to.is_allowed(wishes))
+        moves.into_iter().flatten().find(may_go)
     }
 
     fn key_moved(self, direction: Direction) -> Self {
@@ -126,7 +173,7 @@ impl Tonality {
     }
 
     /// Position of the key note in the circle of fifths.
-    fn fifths(self) -> i8 {
+    const fn fifths(self) -> i8 {
         (self.key.above(PitchClass::C) * 7 % 12).cast_signed()
     }
 
@@ -149,7 +196,7 @@ const fn circle(distance: i8) -> i8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::Tempo;
+    use crate::{scenes::Pull, time::Tempo};
 
     fn all() -> impl Iterator<Item = Tonality> {
         (0..12).flat_map(|semitones| {
@@ -202,6 +249,8 @@ mod tests {
             key_may_change: true,
             mode_may_change: true,
             tempo: Tempo::MIN,
+            temperature: 420,
+            pull: Pull::None,
         };
         let whim = Whim {
             key: true,
@@ -230,12 +279,18 @@ mod tests {
             keep_notes: bits & 4 != 0,
         });
         let whims: Vec<_> = whims.collect();
-        for (home, permissions) in all().flat_map(|home| (0..4).map(move |bits| (home, bits))) {
+        let settings = all().flat_map(|home| (0..4).map(move |bits| (home, bits)));
+        let temperatures = [(100, 1, 1), (420, 2, 1), (1000, 3, 2)];
+        let settings =
+            settings.flat_map(|(home, bits)| temperatures.map(|reach| (home, bits, reach)));
+        for (home, permissions, (temperature, keys, modes)) in settings {
             let wishes = Wishes {
                 home,
                 key_may_change: permissions & 1 != 0,
                 mode_may_change: permissions & 2 != 0,
                 tempo: Tempo::MIN,
+                temperature,
+                pull: Pull::None,
             };
             let mut reached = vec![home];
             let mut next = 0;
@@ -258,17 +313,49 @@ mod tests {
                     }
                 }
             }
-            let modes = match home.mode {
-                Mode::Lydian | Mode::Phrygian => 2,
-                _ => 3,
-            };
+            let mode = home.mode as usize;
+            let modes = (mode + modes).min(Mode::ALL.len() - 1) - mode.saturating_sub(modes) + 1;
+            let keys = 2 * keys + 1;
             let expected = match permissions {
                 0 => 1,
-                1 => 5,
+                1 => keys,
                 2 => modes,
-                _ => 5 * modes,
+                _ => keys * modes,
             };
             assert_eq!(reached.len(), expected, "{wishes:?}");
+        }
+    }
+
+    #[test]
+    fn harmony_that_went_far_may_only_come_nearer_when_it_cools() {
+        let home = Tonality {
+            key: PitchClass::D,
+            mode: Mode::Dorian,
+        };
+        let wishes = Wishes {
+            home,
+            key_may_change: true,
+            mode_may_change: true,
+            tempo: Tempo::MIN,
+            temperature: 100,
+            pull: Pull::None,
+        };
+        let far = Tonality {
+            key: PitchClass::D.up(9),
+            ..home
+        };
+        assert!(far.is_allowed(wishes));
+        for up in [false, true] {
+            let whim = Whim {
+                key: true,
+                up,
+                keep_notes: false,
+            };
+            let nearer = Tonality {
+                key: PitchClass::D.up(2),
+                ..home
+            };
+            assert_eq!(far.wander(whim, wishes), Some(nearer));
         }
     }
 }

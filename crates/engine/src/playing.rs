@@ -4,7 +4,7 @@ use crate::{
     element::{Element, PerElement},
     event::{Event, Note},
     harmony::HarmonicPlan,
-    instruments::InstrumentId,
+    instruments::{InstrumentId, InstrumentSet},
     time::Tempo,
 };
 
@@ -34,6 +34,16 @@ impl Playing {
     pub(crate) fn make_room(&mut self) {
         self.held
             .reserve(Self::ROOM.saturating_sub(self.held.len()));
+    }
+
+    /// The harmony, once there is one.
+    pub(crate) const fn harmony(&self) -> Option<HarmonicPlan> {
+        self.harmony
+    }
+
+    /// The instrument of every element that has been heard.
+    pub(crate) fn instruments(&self) -> InstrumentSet {
+        self.instruments.iter().filter_map(|(_, &id)| id).collect()
     }
 
     /// The events that lead from silence to this moment.
@@ -123,7 +133,6 @@ mod tests {
     use crate::{
         event::{NoteId, Velocity},
         harmony::Pitch,
-        instruments::InstrumentSet,
     };
 
     fn note_on(id: u32, element: Element) -> Event {

@@ -2,25 +2,32 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::bass;
+use super::{USUAL_TEMPERATURE, bass};
 use crate::{
     audio::BLOCK,
     chance::Chance,
     element::{Element, PerElement},
     instruments::{InstrumentId, InstrumentSet},
-    scenes::MusicalControls,
+    scenes::{INSTRUMENTS_LEAVE, MusicalControls, Pull},
     time::{SampleTime, seconds},
 };
 
 /// Time in which at most one element changes its instrument, enters or leaves by itself.
 const SPACING: u64 = seconds(4 * 60);
 
-/// Time between two changes at the temperature [`USUAL`], in blocks: from 6:40 to 13:20 minutes.
-/// Twice the temperature halves it.
+/// Time between two changes at the usual temperature, in blocks: from 6:40 to 13:20 minutes. Twice
+/// the temperature halves it.
 const BETWEEN: (u32, u32) = (blocks(400), blocks(800));
 
-/// The temperature of the default scene, in thousandths.
-const USUAL: u32 = 420;
+/// The elements in the order in which they leave a moment behind.
+const LEAVING_FIRST: [Element; 6] = [
+    Element::Pads,
+    Element::Bells,
+    Element::Drone,
+    Element::Leads,
+    Element::Bass,
+    Element::TunedNoise,
+];
 
 const fn blocks(length: u32) -> u32 {
     (seconds(length) / BLOCK as u64) as u32
@@ -161,31 +168,18 @@ impl Cast {
         controls: MusicalControls<'_>,
         chance: Chance,
     ) -> Option<Turn> {
-        if now - self.last_change < SPACING || self.warmth < self.due(chance) {
+        if now - self.last_change < SPACING {
             return None;
         }
-        // Not the same element twice in a row, unless it is the only one that can change.
-        let others = |cast: &Self, element| {
-            let part = cast.part(element)?;
-            let others = suitable(element, controls).without(part.instrument);
-            (!others.is_empty()).then_some((element, others))
+        let (element, choices) = match controls.course().pull(now, INSTRUMENTS_LEAVE) {
+            Pull::Towards(moment) => self.astray(controls, moment.instruments)?,
+            Pull::Away(moment) if let Some(turn) = self.stale(controls, moment.instruments) => turn,
+            _ if self.warmth >= self.due(chance) => self.any(controls, chance)?,
+            _ => return None,
         };
-        let can_change = |but: Option<Element>| {
-            let elements = Element::ALL.into_iter();
-            elements
-                .filter(move |&element| Some(element) != but)
-                .filter_map(|element| others(self, element))
-        };
-        let but = self
-            .changed
-            .filter(|_| can_change(self.changed).next().is_some());
-        let count = can_change(but).count() as u32;
-        let slot = u64::from(self.changes);
-        let index = chance.choose(Element::Noise, slot, "element that changes", count);
-        let (element, others) = can_change(but).nth(index as usize)?;
 
         let part = self.parts[element].as_mut()?;
-        let instrument = pick(others, chance, element, part.turn + 1)?;
+        let instrument = pick(choices, chance, element, part.turn + 1)?;
         let gradual = instrument.resembles(part.instrument);
         part.turn_to(instrument, gradual, now);
         self.last_change = now;
@@ -199,12 +193,67 @@ impl Cast {
         })
     }
 
+    /// The other instruments that an element may change to, if it is heard.
+    fn others(&self, element: Element, controls: MusicalControls<'_>) -> Option<InstrumentSet> {
+        let part = self.part(element)?;
+        let others = suitable(element, controls).without(part.instrument);
+        (!others.is_empty()).then_some(others)
+    }
+
+    /// An element that no longer has its instrument of a moment, and that instrument.
+    fn astray(
+        &self,
+        controls: MusicalControls<'_>,
+        then: InstrumentSet,
+    ) -> Option<(Element, InstrumentSet)> {
+        Element::ALL.into_iter().find_map(|element| {
+            let theirs = self.others(element, controls)?.common(then);
+            let is_astray = !then.contains(self.part(element)?.instrument);
+            (is_astray && !theirs.is_empty()).then_some((element, theirs))
+        })
+    }
+
+    /// An element that still has its instrument of a moment, and others that it did not have.
+    /// The ones that make the most difference come first.
+    fn stale(
+        &self,
+        controls: MusicalControls<'_>,
+        then: InstrumentSet,
+    ) -> Option<(Element, InstrumentSet)> {
+        LEAVING_FIRST.into_iter().find_map(|element| {
+            let others = self.others(element, controls)?.without_all(then);
+            let is_stale = then.contains(self.part(element)?.instrument);
+            (is_stale && !others.is_empty()).then_some((element, others))
+        })
+    }
+
+    /// Any element, but not the same one twice in a row unless no other can change.
+    fn any(
+        &self,
+        controls: MusicalControls<'_>,
+        chance: Chance,
+    ) -> Option<(Element, InstrumentSet)> {
+        let can_change = |but: Option<Element>| {
+            Element::ALL
+                .into_iter()
+                .filter(move |&element| Some(element) != but)
+                .filter_map(|element| Some((element, self.others(element, controls)?)))
+        };
+        let but = self
+            .changed
+            .filter(|_| can_change(self.changed).next().is_some());
+        let count = can_change(but).count() as u32;
+        let slot = u64::from(self.changes);
+        let index = chance.choose(Element::Noise, slot, "element that changes", count);
+        can_change(but).nth(index as usize)
+    }
+
     /// The warmth at which the next change comes.
     fn due(&self, chance: Chance) -> u64 {
         let (shortest, longest) = BETWEEN;
         let slot = u64::from(self.changes);
         let more = chance.choose(Element::Noise, slot, "next change", longest - shortest);
-        u64::from(USUAL) * u64::from(shortest + more)
+        u64::from(USUAL_TEMPERATURE) * u64::from(shortest + more)
     }
 }
 

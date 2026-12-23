@@ -482,6 +482,12 @@ mod tests {
         desk.listen(1, DRONE);
         assert!((second_partial(&desk) - from).abs() < 0.001);
         desk.listen(89, DRONE);
+        let stored = postcard::to_allocvec(&desk.mixer).expect("a mixer can be stored");
+        let mut copy = postcard::from_bytes::<Mixer>(&stored).expect("a readable mixer");
+        copy.render(desk.now, &[], &desk.controls);
+        desk.mixer.render(desk.now, &[], &desk.controls);
+        assert!(copy.output() == desk.mixer.output(), "the morph goes on");
+        desk.now = desk.now.after_block();
         assert!((second_partial(&desk) - f32::midpoint(from, to)).abs() < 0.002);
         desk.listen(91, DRONE);
         assert_eq!(second_partial(&desk), to);

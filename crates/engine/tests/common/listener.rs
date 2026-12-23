@@ -7,7 +7,7 @@ use soundscape_engine::{
     event::Event,
     harmony::{Mode, PitchClass},
     instruments::InstrumentSet,
-    scenes::{BassStyle, ControlChange, LevelRange},
+    scenes::{BassStyle, Change, ControlChange, Course, LevelRange},
     time::Tempo,
 };
 
@@ -26,14 +26,17 @@ const CHANGING: [Element; 6] = [
     Element::Leads,
 ];
 
+/// Changes in one round.
+const CHANGES: usize = 12 + CHANGING.len();
+
 /// The changes, in order. They go round: every control moves back and forth, and every element
 /// gets the next of its instruments.
-fn change(number: usize) -> ControlChange {
-    let round = number / 16;
+fn change(engine: &Engine, number: usize) -> Change {
+    let round = number / CHANGES;
     let there = round.is_multiple_of(2);
     let [low, high] = [100, 900].map(amount);
     let moved = if there { high } else { low };
-    match number % 16 {
+    let change = match number % CHANGES {
         0 => ControlChange::Eventfulness(amount(1000)),
         1 => ControlChange::Tempo(if there { Tempo::MAX } else { Tempo::MIN }),
         2 => ControlChange::Key(PitchClass::D.up(round as u8 * 7)),
@@ -50,19 +53,27 @@ fn change(number: usize) -> ControlChange {
             range: LevelRange::new(amount(0), amount(if there { 0 } else { 700 }))
                 .expect("a valid range"),
         },
+        10 => ControlChange::Temperature(moved),
+        11 => {
+            let moment = engine.moment().expect("the music has begun");
+            let course = [Course::Stay, Course::MoveOn][round % 2];
+            return Change::Course(course(moment));
+        }
         index => {
-            let element = CHANGING[index - 10];
+            let element = CHANGING[index - 12];
             let every = || InstrumentSet::all_for(element).iter();
             let next = every().nth(round % every().count());
             let allowed = next.into_iter().collect();
             ControlChange::Instruments { element, allowed }
         }
-    }
+    };
+    Change::Set(change)
 }
 
 /// Makes the change that belongs to a second of the music.
 pub(crate) fn listen(engine: &mut Engine, second: usize) {
-    engine.apply(change(second)).expect("a valid change");
+    let change = change(engine, second);
+    engine.apply(change).expect("a valid change");
 }
 
 /// What happened in a stretch of music.
