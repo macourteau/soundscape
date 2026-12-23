@@ -63,16 +63,16 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    /// A silent mixer at the start of a timeline, with every control already at its value.
+    /// A silent mixer whose first block starts at `start`, with every control already at its value.
     #[must_use]
-    pub fn new(chance: Chance, controls: &Controls) -> Self {
+    pub fn new(chance: Chance, controls: &Controls, start: SampleTime) -> Self {
         Self {
             chance,
             music: Music::default(),
             brightness: Smooth::new(controls.brightness.fraction()),
             elements: PerElement::from_fn(|element| ElementBus {
                 tracks: Vec::new(),
-                level: Smooth::new(level_of(element, controls, chance, SampleTime(0))),
+                level: Smooth::new(level_of(element, controls, chance, start)),
                 effects: EffectChain::new(chains::element(element)),
                 out: StereoBlock::SILENCE,
             }),
@@ -307,7 +307,7 @@ mod tests {
             let mut controls = Scene::Everyday.controls();
             controls.apply(drone_level(level)).expect("a valid level");
             Self {
-                mixer: Mixer::new(Chance::new(1), &controls),
+                mixer: Mixer::new(Chance::new(1), &controls, SampleTime(0)),
                 controls,
                 time: SampleTime(0),
             }
