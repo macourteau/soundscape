@@ -31,12 +31,13 @@ pub(super) const SOFT_PLUCK: Definition = Definition {
 pub(super) const GLIDING_SINE: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.14,
+        level: 0.115,
         attack: 0.35,
         decay: 4.0,
         sustain: 0.6,
         release: 1.8,
-        partials: harmonics(&[1.0, 0.12, 0.05]),
+        partials: harmonics(&[1.0, 0.25, 0.15]),
+        cutoff: 700.0,
         detune: 0.19,
         width: 0.15,
         reverb_send: 0.5,

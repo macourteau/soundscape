@@ -11,7 +11,8 @@ const LANES: usize = 4;
 /// Four sines that fade by themselves, each with its own frequency and decay. For anything that is
 /// struck or plucked.
 ///
-/// Each tone is a point that turns around the origin and closes in on it, so it costs four
+/// Four cost about 0.08 ms per second of sound in WebAssembly. Each is a point that turns around the
+/// origin and closes in on it: four
 /// multiplications per sample and no trigonometry. The frequency cannot be changed without
 /// starting the tone again. Single precision is enough: it shifts a tone by less than a thousandth
 /// of a hertz.

@@ -1,16 +1,23 @@
 //! Instruments turn notes into sound.
 //!
-//! To add one: write its module with a type that implements [`Instrument`], then add it to
-//! [`InstrumentId`] and [`AnyInstrument`]. The compiler points at every place that needs it.
+//! To add one: write its [`Definition`] and add it to [`InstrumentId`]. If no method here can make
+//! its sound, also write a module with a type that implements [`Instrument`] and add that to
+//! [`AnyInstrument`]. The compiler and a test point at every place that needs it.
 
+mod bass;
 mod bells;
+mod drone;
 mod gliding;
+mod harmonic;
+mod held_note;
 mod leads;
-#[cfg(test)]
-mod listen;
+mod noise;
+mod pads;
 mod profile;
 mod struck;
-mod tone;
+#[cfg(test)]
+mod testing;
+mod tuned_noise;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,9 +29,11 @@ use crate::{
     music::Music,
 };
 use gliding::Gliding;
+use harmonic::Harmonic;
+use noise::Noise;
 pub use profile::{PARTIALS, Partial, Profile, harmonics};
 use struck::Struck;
-use tone::Tone;
+use tuned_noise::TunedNoise;
 
 /// A synthesis method that is playing.
 ///
@@ -64,8 +73,26 @@ pub struct Definition {
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub enum InstrumentId {
-    /// A plain tone for the drone.
-    Tone,
+    /// Noise that gets weaker towards the top.
+    Brown,
+    /// Noise with a hint of the chord.
+    Airy,
+    /// Noise so narrow that it rings on the notes of the chord.
+    Glassy,
+    /// A drone with few harmonics, like soft organ pipes.
+    SlowOrgan,
+    /// A drone with many gentle harmonics, like a harmonium.
+    SoftReed,
+    /// Pads from a dark sawtooth that opens slowly.
+    WarmAnalogue,
+    /// Pads with few, sparse partials, like bars played with a bow.
+    BowedMetal,
+    /// A bass for long notes with a soft body.
+    Round,
+    /// A bass for plucked patterns.
+    Rubber,
+    /// A bass for long notes that is nearly a sine.
+    Sub,
     /// Struck glass bowls.
     SmallGlass,
     /// Small cast bells.
@@ -78,8 +105,17 @@ pub enum InstrumentId {
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 5] = [
-        Self::Tone,
+    pub const ALL: [Self; 14] = [
+        Self::Brown,
+        Self::Airy,
+        Self::Glassy,
+        Self::SlowOrgan,
+        Self::SoftReed,
+        Self::WarmAnalogue,
+        Self::BowedMetal,
+        Self::Round,
+        Self::Rubber,
+        Self::Sub,
         Self::SmallGlass,
         Self::Bronze,
         Self::SoftPluck,
@@ -90,7 +126,16 @@ impl InstrumentId {
     #[must_use]
     pub const fn definition(self) -> &'static Definition {
         match self {
-            Self::Tone => &tone::DEFINITION,
+            Self::Brown => &noise::BROWN,
+            Self::Airy => &tuned_noise::AIRY,
+            Self::Glassy => &tuned_noise::GLASSY,
+            Self::SlowOrgan => &drone::SLOW_ORGAN,
+            Self::SoftReed => &drone::SOFT_REED,
+            Self::WarmAnalogue => &pads::WARM_ANALOGUE,
+            Self::BowedMetal => &pads::BOWED_METAL,
+            Self::Round => &bass::ROUND,
+            Self::Rubber => &bass::RUBBER,
+            Self::Sub => &bass::SUB,
             Self::SmallGlass => &bells::SMALL_GLASS,
             Self::Bronze => &bells::BRONZE,
             Self::SoftPluck => &leads::SOFT_PLUCK,
@@ -102,7 +147,15 @@ impl InstrumentId {
     #[must_use]
     pub fn build(self) -> AnyInstrument {
         match self {
-            Self::Tone => AnyInstrument::Tone(Tone::default()),
+            Self::Brown => AnyInstrument::Noise(Noise::default()),
+            Self::Airy | Self::Glassy => AnyInstrument::TunedNoise(TunedNoise::default()),
+            Self::SlowOrgan
+            | Self::SoftReed
+            | Self::WarmAnalogue
+            | Self::BowedMetal
+            | Self::Round
+            | Self::Rubber
+            | Self::Sub => AnyInstrument::Harmonic(Harmonic::default()),
             Self::SmallGlass | Self::Bronze | Self::SoftPluck => {
                 AnyInstrument::Struck(Struck::default())
             }
@@ -111,11 +164,15 @@ impl InstrumentId {
     }
 }
 
-/// Any instrument, in a form a snapshot can hold.
+/// Any synthesis method, in a form a snapshot can hold.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AnyInstrument {
-    /// See [`InstrumentId::Tone`].
-    Tone(Tone),
+    /// Noise that covers the whole range.
+    Noise(Noise),
+    /// Noise around the notes of the chord.
+    TunedNoise(TunedNoise),
+    /// Held sounds made of sines.
+    Harmonic(Harmonic),
     /// Sounds that ring on after a strike.
     Struck(Struck),
     /// One tone that glides from note to note.
@@ -127,7 +184,9 @@ impl AnyInstrument {
     #[must_use]
     pub fn get(&self) -> &dyn Instrument {
         match self {
-            Self::Tone(tone) => tone,
+            Self::Noise(noise) => noise,
+            Self::TunedNoise(noise) => noise,
+            Self::Harmonic(harmonic) => harmonic,
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
         }
@@ -136,7 +195,9 @@ impl AnyInstrument {
     /// The instrument inside, for playing.
     pub fn get_mut(&mut self) -> &mut dyn Instrument {
         match self {
-            Self::Tone(tone) => tone,
+            Self::Noise(noise) => noise,
+            Self::TunedNoise(noise) => noise,
+            Self::Harmonic(harmonic) => harmonic,
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
         }
@@ -194,5 +255,160 @@ impl From<Vec<InstrumentId>> for InstrumentSet {
 impl From<InstrumentSet> for Vec<InstrumentId> {
     fn from(set: InstrumentSet) -> Self {
         set.iter().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{testing::Player, *};
+    use crate::audio::{BLOCK, StereoBlock};
+
+    /// The instruments that hold their notes until they are released.
+    fn held() -> impl Iterator<Item = InstrumentId> {
+        let struck = |element| {
+            matches!(
+                element,
+                Element::Bells | Element::Leads | Element::Percussion
+            )
+        };
+        let every = InstrumentId::ALL.into_iter();
+        every.filter(move |id| !struck(id.definition().element))
+    }
+
+    /// Seconds after its release in which every held note must be silent.
+    const TAIL: f32 = 25.0;
+
+    /// Notes that the composer lets this element hold together.
+    const fn chord(element: Element) -> &'static [u8] {
+        match element {
+            Element::Pads => &[53, 57, 60, 64],
+            Element::Drone => &[50, 57],
+            _ => &[38],
+        }
+    }
+
+    /// A player that starts a typical chord.
+    fn playing(id: InstrumentId) -> Player {
+        let mut player = Player::new(id);
+        for &pitch in chord(id.definition().element) {
+            player.press(pitch);
+        }
+        player
+    }
+
+    #[test]
+    fn list_of_all_instruments_is_complete() {
+        // A snapshot stores an instrument as its position in the enum.
+        let read = |position| postcard::from_bytes(&[position]).ok();
+        let every: Vec<InstrumentId> = (0..).map_while(read).collect();
+        assert_eq!(every, InstrumentId::ALL);
+    }
+
+    #[test]
+    fn held_instruments_are_equally_loud() {
+        for id in held() {
+            let mut player = playing(id);
+            // Plucked notes fade by themselves, so they count from the start.
+            if player.profile.sustain > 0.0 {
+                player.play(player.profile.attack * 2.5);
+            }
+            let seconds = if player.profile.sustain > 0.0 {
+                60.0
+            } else {
+                1.0
+            };
+            let loudness = player.play(seconds).loudness();
+            assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
+        }
+    }
+
+    #[test]
+    fn notes_fade_in_and_out_and_leave_silence() {
+        for id in held() {
+            let mut player = playing(id);
+            let Profile {
+                attack, release, ..
+            } = player.profile;
+            let start = player.play(attack * 0.05).peak();
+            let full = player.play(attack * 2.0).peak();
+            assert!(start < full * 0.2, "{id:?} starts at {start} of {full}");
+            assert!(!player.is_silent(), "{id:?}");
+            for &pitch in chord(id.definition().element) {
+                player.release(pitch);
+            }
+            player.play(release);
+            let tail = player.play(0.1).peak();
+            assert!(tail < full * 0.05, "{id:?} still at {tail} of {full}");
+            // An export waits for silence.
+            player.play(TAIL - release);
+            assert!(player.is_silent(), "{id:?} still sounds after {TAIL} s");
+            assert!(player.play(0.1).peak() <= 0.0, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn tones_never_tremble() {
+        let steady = held().filter(|id| {
+            let profile = id.definition().profile;
+            profile.detune < 1.0
+                && profile.sustain > 0.0
+                && id.definition().element != Element::Noise
+        });
+        for id in steady {
+            let mut player = Player::new(id);
+            player.press(57);
+            player.play(player.profile.attack * 2.5);
+            let depth = player.play(20.0).tremble();
+            assert!(depth < 0.02, "{id:?}: {depth}");
+        }
+    }
+
+    #[test]
+    fn restored_instrument_continues_exactly_and_is_small() {
+        for id in InstrumentId::ALL {
+            let mut player = playing(id);
+            player.play(player.profile.attack);
+            let bytes = postcard::to_allocvec(&player.instrument).expect("it can be written");
+            assert!(bytes.len() < 20_000, "{id:?}: {} bytes", bytes.len());
+            let mut restored = playing(id);
+            restored.instrument = postcard::from_bytes(&bytes).expect("it can be read");
+            restored.music = player.music;
+            let (original, restored) = (player.play(1.0), restored.play(1.0));
+            assert!(original.left == restored.left, "{id:?}");
+            assert!(original.right == restored.right, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn extreme_settings_stay_bounded() {
+        for id in InstrumentId::ALL {
+            for brightness in [0.0, 1.0] {
+                let mut player = Player::new(id);
+                player.profile.brightness = brightness;
+                for round in 0..3 {
+                    // More notes than voices, from the bottom to the top of the keyboard.
+                    for pitch in (0..127).step_by(9) {
+                        player.press(pitch);
+                    }
+                    let peak = player.play(2.0).peak();
+                    assert!(peak < 2.5, "{id:?}, round {round}: {peak}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_allocates_while_playing() {
+        for id in InstrumentId::ALL {
+            let mut player = playing(id);
+            let mut block = StereoBlock::SILENCE;
+            let allocations = allocation_counter::measure(|| {
+                player.press(60);
+                let instrument = player.instrument.get_mut();
+                instrument.render(&player.profile, &player.music, block.slice_mut(0..BLOCK));
+                player.release(60);
+            });
+            assert_eq!(allocations.count_total, 0, "{id:?}");
+        }
     }
 }

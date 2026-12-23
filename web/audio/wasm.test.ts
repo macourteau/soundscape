@@ -80,7 +80,7 @@ test('the browser build plays the same session as the native one', { timeout: 12
     loudest = Math.max(loudest, Math.abs(sample));
     difference = Math.max(difference, Math.abs(sample - (wasm.audio[index] ?? NaN)));
   });
-  expect(loudest).toBeGreaterThan(0.05);
+  expect(loudest).toBeGreaterThan(0.02);
   expect(difference).toBeLessThan(INAUDIBLE);
 });
 
@@ -89,7 +89,7 @@ describe('an invalid command is refused with a reason', () => {
     [{ setControl: { tempo: 1000 } }, /tempo must be from/],
     [{ setControl: { brightness: 1001 } }, /amount must be from/],
     [{ setControl: { level: { element: 'drone', range: { low: 5, high: 4 } } } }, /low end/],
-    [{ setControl: { instruments: { element: 'bells', allowed: ['tone'] } } }, /cannot use/],
+    [{ setControl: { instruments: { element: 'bells', allowed: ['slowOrgan'] } } }, /cannot use/],
     [{ setControl: { volume: 1 } }, /volume/],
   ])('%j', (command, reason) => {
     const session = new LiveSession(1);

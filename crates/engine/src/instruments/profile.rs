@@ -1,3 +1,5 @@
+use crate::dsp::LowPassResponse;
+
 /// The most partials a sound is described with.
 pub const PARTIALS: usize = 16;
 
@@ -73,6 +75,14 @@ impl Profile {
         reverb_send: 0.0,
         echo_send: 0.0,
     };
+
+    /// The filter as far open as the brightness says, and by some octaves more.
+    pub(super) fn filter(&self, octaves: f32) -> LowPassResponse {
+        /// Octaves that the filter opens while the brightness goes from 0 to 1.
+        const BRIGHTNESS_RANGE: f32 = 3.0;
+        let octaves = octaves + (self.brightness - 0.5) * BRIGHTNESS_RANGE;
+        LowPassResponse::new(self.cutoff * octaves.exp2(), self.resonance)
+    }
 }
 
 /// One sine of a sound, or one band of tuned noise.

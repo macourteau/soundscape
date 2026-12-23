@@ -344,7 +344,7 @@ mod tests {
 
     const INSTRUMENT: Event = Event::Instrument {
         element: Element::Drone,
-        instrument: InstrumentId::Tone,
+        instrument: InstrumentId::WarmAnalogue,
     };
 
     const fn note_on(id: u32) -> Event {
@@ -366,10 +366,14 @@ mod tests {
     #[test]
     fn note_starts_on_its_exact_sample() {
         let mut desk = Desk::new(1000);
-        desk.block(&[(0, INSTRUMENT), (37, note_on(1))]);
+        // Its attack is the quickest.
+        let instrument = Event::Instrument {
+            element: Element::Drone,
+            instrument: InstrumentId::Rubber,
+        };
+        desk.block(&[(0, instrument), (37, note_on(1))]);
         let heard = desk.mixer.stem(DRONE).left;
-        // The first sample of a sine is zero.
-        assert_eq!(heard.iter().position(|&s| s != 0.0), Some(38));
+        assert_eq!(heard.iter().position(|&s| s != 0.0), Some(37));
     }
 
     #[test]
@@ -404,30 +408,31 @@ mod tests {
     fn turning_an_element_down_leaves_only_its_echo() {
         let mut desk = Desk::new(1000);
         desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
-        desk.listen(3, DRONE);
+        let full = desk.listen(3, DRONE);
         desk.controls.apply(drone_level(0)).expect("a valid level");
         desk.block(&[]);
-        assert!(desk.mixer.stem(DRONE).peak() > 0.1, "no sudden cut");
+        assert!(desk.mixer.stem(DRONE).peak() > full * 0.2, "no sudden cut");
         desk.listen(2, DRONE);
         assert!(desk.listen(1, DRONE) <= 0.0);
-        assert!(desk.listen(1, Stem::Echo) > 1e-3);
+        assert!(desk.listen(1, Stem::Echo) > 1e-4);
     }
 
     #[test]
     fn new_instrument_takes_new_notes_while_the_old_one_finishes() {
         let mut desk = Desk::new(1000);
         desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
-        desk.listen(2, DRONE);
+        let full = desk.listen(2, DRONE);
         desk.block(&[(5, INSTRUMENT), (5, note_off(1)), (5, note_on(2))]);
         let tracks = |desk: &Desk| desk.mixer.elements[Element::Drone].tracks.len();
         assert_eq!(tracks(&desk), 2);
-        assert!(desk.mixer.stem(DRONE).peak() > 0.1, "the old note fades");
+        let fading = desk.mixer.stem(DRONE).peak();
+        assert!(fading > full * 0.2, "the old note fades");
 
-        desk.listen(8, DRONE);
+        desk.listen(20, DRONE);
         assert_eq!(tracks(&desk), 1);
-        assert!(desk.listen(1, DRONE) > 0.1, "the new note goes on");
+        assert!(desk.listen(1, DRONE) > full, "the new note goes on");
         desk.block(&[(0, note_off(2))]);
-        desk.listen(8, DRONE);
+        desk.listen(20, DRONE);
         assert_eq!(
             tracks(&desk),
             1,

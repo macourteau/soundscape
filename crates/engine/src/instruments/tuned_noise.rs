@@ -1,0 +1,213 @@
+//! Noise that sounds only around the notes of the chord.
+//!
+//! Every pitch class has a few resonators, one for each partial of the profile. Those in the chord
+//! are heard. When the chord changes, leaving notes fade while entering ones appear, so that no
+//! pitch ever slides.
+
+use std::array;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Definition, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
+use crate::{
+    audio::{BLOCK, StereoMut},
+    dsp::{BANDS, Glide, Resonators, Swells, Tuning, spread, white},
+    element::Element,
+    event::{Note, NoteId},
+    harmony::Pitch,
+    music::Music,
+};
+
+/// Wide bands: air that carries a hint of the chord.
+pub(super) const AIRY: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.123,
+        attack: 5.0,
+        release: 6.0,
+        partials: octaves([1.0, 0.8, 0.5, 0.3]),
+        detune: 70.0,
+        cutoff: 1800.0,
+        motion: 0.5,
+        motion_time: 24.0,
+        width: 0.9,
+        reverb_send: 0.25,
+        ..Profile::PLAIN
+    },
+    effects: &[],
+};
+
+/// Bands so narrow that they ring like the rims of glasses.
+pub(super) const GLASSY: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.118,
+        attack: 6.0,
+        release: 7.0,
+        partials: octaves([0.5, 1.0, 0.6, 0.2]),
+        detune: 0.3,
+        cutoff: 2400.0,
+        motion: 0.4,
+        motion_time: 30.0,
+        width: 0.9,
+        reverb_send: 0.5,
+        ..Profile::PLAIN
+    },
+    effects: &[],
+};
+
+/// The lowest band of any pitch class lies in the octave above this pitch.
+const LOWEST: Pitch = Pitch(57);
+
+/// Seconds in which a note of a new chord appears.
+const FOLLOW: f32 = 5.0;
+
+/// Presence at which a pitch class has gone.
+const ABSENT: f32 = 1e-5;
+
+/// Picks the noise that [`white`] returns.
+const SOURCE: u8 = 2;
+
+/// One partial for each octave.
+const fn octaves(levels: [f32; BANDS]) -> [Partial; PARTIALS] {
+    let mut partials = [Partial::NONE; PARTIALS];
+    let mut band = 0;
+    while band < BANDS {
+        partials[band] = Partial::steady((1 << band) as f32, levels[band]);
+        band += 1;
+    }
+    partials
+}
+
+/// The instrument. It ignores the pitch of the note and follows the harmony, and uses only the
+/// first [`BANDS`] partials of the profile.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct TunedNoise {
+    note: HeldNote,
+    swells: Swells,
+    classes: Box<[Class; 12]>,
+}
+
+/// One pitch class.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Class {
+    /// From 0, not in the chord, to 1.
+    presence: Glide,
+    bands: Resonators,
+}
+
+impl Instrument for TunedNoise {
+    fn note_on(&mut self, note: Note, profile: &Profile, _music: &Music) {
+        self.note.start(note, profile);
+    }
+
+    fn note_off(&mut self, id: NoteId) {
+        self.note.release(id);
+    }
+
+    fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
+        if self.is_silent() {
+            return;
+        }
+        let samples = out.left.len();
+        let [near, far] = spread(profile.width);
+        let mut input = [[0.0; 2]; BLOCK];
+        for (index, input) in input[..samples].iter_mut().enumerate() {
+            let [a, b] = white(SOURCE, music.time.0 + index as u64);
+            *input = [a * near + b * far, b * near + a * far];
+        }
+
+        self.swells.advance(profile.motion_time, samples);
+        let filter = profile.filter(0.0);
+        let level = self.note.advance(samples);
+
+        let chord = music.harmony.chord.tones;
+        let mut power = 0.0;
+        for (pitch, class) in (LOWEST.0..).map(Pitch).zip(&mut *self.classes) {
+            let target = if chord.contains(pitch.class()) {
+                1.0
+            } else {
+                0.0
+            };
+            let presence = class.presence.towards(target, FOLLOW, samples);
+            power += presence * presence;
+        }
+        // Chords of more notes are not louder.
+        let level = level / power.max(1.0).sqrt();
+
+        for (index, class) in self.classes.iter_mut().enumerate() {
+            let pitch = Pitch(LOWEST.0 + index as u8);
+            let presence = class.presence.value();
+            if presence < ABSENT && !chord.contains(pitch.class()) {
+                // Emptied, so that it starts from silence when it returns.
+                *class = Class::default();
+                continue;
+            }
+            let lowest = music.frequency(pitch);
+            let partials: [Partial; BANDS] = array::from_fn(|band| profile.partials[band]);
+            let hertz = partials.map(|partial| lowest * f64::from(partial.ratio));
+            let gain = array::from_fn(|band| {
+                let swell = self.swells.gain(index * BANDS + band, profile.motion);
+                partials[band].level * filter.gain(hertz[band] as f32) * swell * presence * level
+            });
+            let tuning = Tuning::new(hertz, profile.detune);
+            let sides = [&mut *out.left, &mut *out.right];
+            class.bands.render(&input[..samples], &tuning, gain, sides);
+        }
+    }
+
+    fn is_silent(&self) -> bool {
+        self.note.is_silent()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        harmony::{Chord, PitchClass},
+        instruments::{InstrumentId, testing::Player},
+    };
+
+    /// Mean amplitude of the bands of some notes, given as semitones above A in several octaves.
+    fn level(player: &mut Player, semitones: &[u8]) -> f32 {
+        let heard = player.play(6.0);
+        let hertz = semitones
+            .iter()
+            .flat_map(|&semitone| [440.0, 880.0].map(|a| a * (f64::from(semitone) / 12.0).exp2()));
+        // A few points in each band, because noise is uneven.
+        let points =
+            hertz.flat_map(|hertz| (-6..=6).map(move |step| hertz + f64::from(step) * 0.2));
+        points.map(|hertz| heard.amplitude(hertz)).sum::<f32>() / semitones.len() as f32
+    }
+
+    #[test]
+    fn follows_the_chord_without_sliding() {
+        // D with its fifth, A, then E with its fifth, B.
+        let (first, second, between) = ([5, 0], [7, 2], [6, 1]);
+        let mut player = Player::new(InstrumentId::Glassy);
+        player.press(60);
+        player.play(12.0);
+        let inside = level(&mut player, &first);
+        assert!(level(&mut player, &second) < inside * 0.01);
+
+        player.music.harmony.chord = Chord::new(PitchClass::D.up(2), &[7]);
+        let during = player.play(2.0);
+        assert!(during.peak() > 0.02, "no gap");
+        assert!(during.steepest() < 0.05, "no click");
+        assert!(level(&mut player, &between) < inside * 0.01, "no slide");
+        player.play(6.0);
+        assert!(level(&mut player, &second) > inside * 0.3);
+        assert!(level(&mut player, &first) < inside * 0.03);
+    }
+
+    #[test]
+    fn airy_only_hints_at_the_chord() {
+        let mut player = Player::new(InstrumentId::Airy);
+        player.press(60);
+        player.play(12.0);
+        let inside = level(&mut player, &[5, 0]);
+        let outside = level(&mut player, &[2, 9]);
+        let ratio = inside / outside;
+        assert!((1.5..6.0).contains(&ratio), "{ratio}");
+    }
+}

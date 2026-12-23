@@ -415,12 +415,14 @@ mod tests {
             let allowed = allowed.iter().copied().collect();
             controls.apply(ControlChange::Instruments { element, allowed })
         };
-        assert_eq!(allow(Element::Drone, &[InstrumentId::Tone]), Ok(()));
         assert_eq!(allow(Element::Drone, &[]), Err(ControlError::NoInstrument));
         assert_eq!(
-            allow(Element::Bells, &[InstrumentId::Tone]),
+            allow(Element::Bells, &[InstrumentId::SlowOrgan]),
             Err(ControlError::WrongElement)
         );
-        assert_eq!(controls, before);
+        assert_eq!(allow(Element::Drone, &[InstrumentId::SoftReed]), Ok(()));
+        let mut expected = before;
+        expected.instruments[Element::Drone] = [InstrumentId::SoftReed].into_iter().collect();
+        assert_eq!(controls, expected);
     }
 }

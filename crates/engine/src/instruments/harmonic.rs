@@ -1,0 +1,311 @@
+//! Held sounds made of sines: organs, reeds, pads and basses.
+//!
+//! Each partial is a pair of tones a fraction of a hertz apart, one for each side. A pair detuned
+//! in hertz sways equally slowly in every register, while detuning a whole waveform would make its
+//! upper partials tremble. The filter is a gain for each partial.
+
+use std::array;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
+use crate::{
+    audio::{BLOCK, SAMPLE_RATE, StereoMut, flush},
+    chance::Chance,
+    dsp::{LANES, SinePairs, Swells, spread},
+    event::{Note, NoteId},
+    music::Music,
+};
+
+/// Enough for a chord of five and the tails of the one before it.
+const VOICES: usize = 10;
+
+/// Partials above this frequency are left out, well before they could fold back.
+const HIGHEST: f32 = 16_000.0;
+
+/// The instrument.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct Harmonic {
+    voices: Box<[Voice; VOICES]>,
+    swells: Swells,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Voice {
+    note: HeldNote,
+    /// Share of the filter's sweep that is still ahead.
+    sweep: f32,
+    groups: [Group; PARTIALS / LANES],
+}
+
+/// Some of the partials of a voice.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Group {
+    hertz: [f32; LANES],
+    /// Strength before the envelope, the filter and the motion.
+    level: [f32; LANES],
+    damping: [f32; LANES],
+    sines: SinePairs,
+}
+
+impl Instrument for Harmonic {
+    fn note_on(&mut self, note: Note, profile: &Profile, music: &Music) {
+        let voice = self
+            .voices
+            .iter_mut()
+            .min_by(|a, b| a.note.weight().total_cmp(&b.note.weight()))
+            .expect("there is at least one voice");
+        voice.start(note, profile, music);
+    }
+
+    fn note_off(&mut self, id: NoteId) {
+        for voice in &mut *self.voices {
+            voice.note.release(id);
+        }
+    }
+
+    fn render(&mut self, profile: &Profile, _music: &Music, out: StereoMut<'_>) {
+        let samples = out.left.len();
+        self.swells.advance(profile.motion_time, samples);
+        let mut sides = [[0.0; BLOCK]; 2];
+        for (index, voice) in self.voices.iter_mut().enumerate() {
+            if !voice.note.is_silent() {
+                let motion = |partial| self.swells.gain(index * PARTIALS + partial, profile.motion);
+                voice.render(profile, motion, &mut sides, samples);
+            }
+        }
+        let [near, far] = spread(profile.width);
+        for (index, (left, right)) in out.left.iter_mut().zip(out.right).enumerate() {
+            let [a, b] = [sides[0][index], sides[1][index]];
+            *left += a * near + b * far;
+            *right += b * near + a * far;
+        }
+    }
+
+    fn is_silent(&self) -> bool {
+        self.voices.iter().all(|voice| voice.note.is_silent())
+    }
+}
+
+impl Voice {
+    fn start(&mut self, note: Note, profile: &Profile, music: &Music) {
+        // A voice that still sounds keeps its phases, so that taking it over cannot click.
+        let fresh = self.note.is_silent();
+        self.note.start(note, profile);
+        self.sweep = 1.0;
+        let chance = Chance::new(note.id.0);
+        let random = |partial: usize, purpose| {
+            chance.draw(note.element, partial as u64, purpose) as f64 / u64::MAX as f64
+        };
+        let fundamental = music.frequency(note.pitch);
+        for (index, partial) in profile.partials.iter().enumerate() {
+            let group = &mut self.groups[index / LANES];
+            let lane = index % LANES;
+            let hertz = fundamental * f64::from(partial.ratio);
+            group.set(lane, partial, hertz as f32);
+
+            // Every pair sways at its own rate, and starts as far apart as the sound is wide.
+            let sway = f64::from(profile.detune) * (0.6 + 0.8 * random(index, "sway"));
+            let phase = random(index, "phase");
+            let apart = f64::from(profile.width) * (random(index, "apart") - 0.5);
+            let sines = &mut group.sines;
+            sines.tune(lane, [hertz - sway / 2.0, hertz + sway / 2.0]);
+            if fresh {
+                sines.place(lane, [phase - apart / 2.0, phase + apart / 2.0]);
+            }
+        }
+    }
+
+    fn render(
+        &mut self,
+        profile: &Profile,
+        motion: impl Fn(usize) -> f32,
+        sides: &mut [[f32; BLOCK]; 2],
+        samples: usize,
+    ) {
+        let seconds = samples as f32 / SAMPLE_RATE as f32;
+        self.sweep = flush(self.sweep * (-4.6 * seconds / profile.sweep_time).exp());
+        let filter = profile.filter(profile.sweep * self.sweep);
+        // The first partial keeps its level, so that a darker sound is not a quieter one and high
+        // notes are as strong as low ones.
+        let makeup = filter.gain(self.groups[0].hertz[0]).recip();
+        let envelope = self.note.advance(samples) * makeup;
+        for (index, group) in self.groups.iter_mut().enumerate() {
+            let gain = array::from_fn(|lane| {
+                let partial = index * LANES + lane;
+                group.level[lane] * filter.gain(group.hertz[lane]) * motion(partial) * envelope
+            });
+            let sides = sides.each_mut().map(|side| &mut side[..samples]);
+            group.sines.render(gain, sides);
+            group.fade(seconds);
+        }
+    }
+}
+
+impl Group {
+    fn set(&mut self, lane: usize, partial: &Partial, hertz: f32) {
+        self.hertz[lane] = hertz;
+        self.level[lane] = if hertz < HIGHEST { partial.level } else { 0.0 };
+        self.damping[lane] = partial.damping;
+    }
+
+    /// Weakens the partials that fade by themselves.
+    fn fade(&mut self, seconds: f32) {
+        for (level, damping) in self.level.iter_mut().zip(self.damping) {
+            if damping > 0.0 {
+                *level = flush(*level * (-damping * seconds).exp());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instruments::{InstrumentId, harmonics, testing::Player};
+
+    /// A plain player of this method, with only the changes given.
+    fn player(profile: Profile) -> Player {
+        let mut player = Player::new(InstrumentId::SlowOrgan);
+        player.profile = profile;
+        player
+    }
+
+    #[test]
+    fn plays_the_partials_of_the_profile_at_their_pitch() {
+        let mut player = player(Profile {
+            partials: harmonics(&[1.0, 0.0, 0.5]),
+            ..Profile::PLAIN
+        });
+        player.press(69);
+        player.play(0.5);
+        let heard = player.play(1.0);
+        let strength = 100.0 / 127.0;
+        for (hertz, level) in [(440.0, 1.0), (880.0, 0.0), (1320.0, 0.5), (441.0, 0.5)] {
+            // The Hann window shows half of a tone that is one cycle off.
+            let level = level * strength * std::f32::consts::SQRT_2;
+            let amplitude = heard.amplitude(hertz);
+            assert!((amplitude - level).abs() < 0.03, "{hertz}: {amplitude}");
+        }
+    }
+
+    #[test]
+    fn sounding_note_keeps_its_partials_and_envelope() {
+        let mut player = player(Profile {
+            sustain: 0.5,
+            ..Profile::PLAIN
+        });
+        player.press(69);
+        player.play(2.0);
+        let before = player.play(1.0);
+        player.profile.partials = harmonics(&[0.2, 1.0]);
+        player.profile.sustain = 1.0;
+        player.profile.level = 2.0;
+        let after = player.play(1.0);
+        assert!((before.amplitude(440.0) - after.amplitude(440.0)).abs() < 1e-3);
+        assert!(after.amplitude(880.0) < 1e-3);
+    }
+
+    #[test]
+    fn brightness_opens_the_filter_of_a_sounding_note() {
+        let mut player = player(Profile {
+            partials: harmonics(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]),
+            cutoff: 800.0,
+            ..Profile::PLAIN
+        });
+        player.press(57);
+        let levels = [0.0, 0.5, 1.0].map(|brightness| {
+            player.profile.brightness = brightness;
+            player.play(0.5);
+            let heard = player.play(1.0);
+            [220.0, 1760.0].map(|hertz| heard.amplitude(hertz))
+        });
+        assert!(levels[1][1] > levels[0][1] * 3.0, "{levels:?}");
+        assert!(levels[2][1] > levels[1][1] * 3.0, "{levels:?}");
+        assert!((levels[2][0] / levels[0][0] - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn sweep_closes_the_filter_and_damping_removes_partials() {
+        let upper = |profile| {
+            let mut player = player(Profile {
+                partials: harmonics(&[1.0, 1.0]),
+                cutoff: 300.0,
+                ..profile
+            });
+            player.press(69);
+            let heard = player.play(3.0);
+            [0.1, 2.5].map(|start| heard.between(start, start + 0.2).amplitude(880.0))
+        };
+        let [early, late] = upper(Profile {
+            sweep: 2.0,
+            sweep_time: 1.0,
+            ..Profile::PLAIN
+        });
+        assert!(early > late * 1.5, "sweep: {early} {late}");
+        let mut damped = harmonics(&[1.0, 1.0]);
+        damped[1].damping = 2.0;
+        let mut player = player(Profile {
+            partials: damped,
+            ..Profile::PLAIN
+        });
+        player.press(69);
+        let heard = player.play(2.2);
+        let level = |start, hertz| heard.between(start, start + 0.2).amplitude(hertz);
+        let fall = level(1.9, 880.0) / level(0.9, 880.0);
+        assert!((fall - (-2.0_f32).exp()).abs() < 0.02, "damping: {fall}");
+        assert!((level(1.9, 440.0) / level(0.9, 440.0) - 1.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn taking_over_a_voice_does_not_click() {
+        let mut player = player(Profile::PLAIN);
+        for pitch in 40..40 + VOICES as u8 {
+            player.press(pitch);
+        }
+        player.play(1.0);
+        let before = player.play(0.5).steepest();
+        player.press(45);
+        let after = player.play(0.05).steepest();
+        assert!(after < before * 1.3, "{before} {after}");
+    }
+
+    #[test]
+    fn new_note_takes_a_released_voice_before_a_held_one() {
+        let mut player = player(Profile {
+            release: 5.0,
+            ..Profile::PLAIN
+        });
+        for pitch in 60..60 + VOICES as u8 {
+            player.press(pitch);
+        }
+        player.play(1.0);
+        player.release(64);
+        player.press(90);
+        player.play(0.5);
+        let heard = player.play(1.0);
+        let hertz = |pitch: f64| 440.0 * ((pitch - 69.0) / 12.0).exp2();
+        for held in (60..60 + VOICES as u8).filter(|&pitch| pitch != 64) {
+            assert!(heard.amplitude(hertz(held.into())) > 1.0, "{held}");
+        }
+        assert!(heard.amplitude(hertz(64.0)) < 0.1);
+    }
+
+    #[test]
+    fn width_and_detune_set_the_sides_apart() {
+        let sides = |width| {
+            let mut player = player(Profile {
+                width,
+                detune: 0.5,
+                ..Profile::PLAIN
+            });
+            player.press(69);
+            player.play(1.0);
+            let heard = player.play(2.0);
+            let pairs = heard.left.iter().zip(&heard.right);
+            pairs.fold(0.0, |apart: f32, (l, r)| apart.max((l - r).abs()))
+        };
+        assert!(sides(0.0) < 1e-6);
+        assert!(sides(1.0) > 0.5);
+    }
+}
