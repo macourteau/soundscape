@@ -19,8 +19,12 @@ pub mod harmony;
 pub mod instruments;
 pub mod mixer;
 mod music;
+mod playing;
 pub mod scenes;
+#[cfg(test)]
+mod test_sound;
 pub mod time;
 
 pub use engine::{Engine, Snapshot, SnapshotError};
 pub use music::Music;
+pub use playing::Playing;

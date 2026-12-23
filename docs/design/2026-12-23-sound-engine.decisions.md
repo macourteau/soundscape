@@ -2,7 +2,7 @@
 
 | # | Decision | By | Why |
 |---|----------|----|-----|
-| 1 | Libraries: `realfft`, `hound` (WAV), `midly` (MIDI), `wasm-bindgen` | design | Established, and each covers one narrow job |
+| 1 | Libraries: `hound` (WAV), `midly` (MIDI), `wasm-bindgen` | design | Established, and each covers one narrow job |
 | 2 | One Worker runs live playback and background work in short slices, instead of two Workers | design | No snapshots to pass between threads; live audio always goes first |
 | 3 | A single WASM build with SIMD, no scalar variant | design | Current browsers all support it, and one build is simpler to test |
 | 4 | Relaxed SIMD is not used | design | Its results differ between processors, for a small gain |
@@ -16,7 +16,7 @@
 | 12 | Browser and command line need not match bit for bit | owner | Allows standard maths and FFT libraries; notes still match exactly |
 | 13 | Audio blocks go straight from Worker to player over a message channel, driven by consumption. Background work drives itself with messages, so it continues while paused | design review | No timers or page code involved, so tab throttling matters less |
 | 14 | Saving and recording stay in the one Worker | a review suggested a second | Browser storage works in the background and recordings are never force-flushed mid-play; the combined-load test decides whether this holds |
-| 15 | Media keys: a nearly silent audio element plays alongside, if the first build step confirms browsers need it | design reviews | Both reviewers say browsers give media keys only to pages playing a media element |
+| 15 | Media keys: a nearly silent audio element plays alongside | design reviews, owner's test | In Chrome on a Mac, play/pause does not reach the page without it; next and previous do |
 | 16 | An echo longer than 2 seconds uses the next shorter note value | design review | Keeps the echo on the beat within its memory |
 | 17 | The page uses React and Vite; the timeline is drawn on a canvas outside React's rendering | owner, design | Playback updates must not re-render the page |
 | 18 | More libraries: `serde` and `postcard` (snapshots), `tsify` and `serde-wasm-bindgen` (typed page messages), `thiserror`, `anyhow`, `js-sys` | implement, step 1 | Standard choices for these jobs; the page's types are generated from the Rust ones |
@@ -24,4 +24,20 @@
 | 20 | The seed is 32-bit | implement, step 1 | JavaScript numbers hold it exactly |
 | 21 | Levels wander as a function of seed and time | implement, step 1 | Needs no stored state, so it replays exactly |
 | 22 | Continuous elements, noise included, play long held notes | implement, step 1 | One kind of event for every element |
-| 23 | When the tempo changes, the echo fades between the two delay times | implement, step 1 | Moving a delay bends its pitch |
+| 23 | When the tempo changes, the echo fades between the two delay times over one second | implement, step 1 | Moving a delay bends its pitch |
+| 24 | Instruments and effects receive the transport: tempo, bar and beat position, computed in one place | owner's suggestion | Movement can follow the beat, and the composer and MIDI export stop doing the same sum separately |
+| 25 | Shared building blocks live in `engine/dsp` and know nothing about music or controls | owner's suggestion | Synthesis and effects are composed from the same parts, with several filters where their character differs |
+| 26 | The command line uses `clap`; MIDI files are written with `midly` without its threads | implement, step 3 | Standard argument parser; exports are small enough for one thread |
+| 27 | A finished piece ends after 3 seconds below -80 dBFS, or fades out after 180 seconds | implement, step 3 | Longer than the longest echo, and never endless |
+| 28 | In a finished piece, held noise, tuned noise, drone, pads and bass start again; bells, leads and percussion do not | implement, step 3 | As the feature set describes |
+| 29 | Noise and tuned noise have no MIDI track; instrument changes are markers in the first track | implement, step 3 | They have no notes that would mean anything elsewhere |
+| 30 | The reverb runs at half the sample rate | implement, step 3 | Half the work and memory; its sound is dark, so nothing audible is lost |
+| 31 | The reverb moves by mixing its delay lines, not by changing their lengths | implement, step 3 | Held notes are not bent |
+| 32 | The shared echo repeats every beat | implement, step 3 | A beat is never longer than the echo's memory, so the shorter value of decision 16 serves longer intervals only |
+| 33 | The limiter delays the output by 256 samples | implement, step 3 | It has to see a peak before it arrives |
+| 34 | Pads, drones and basses are sums of sines, not generated wavetables | implement, step 3 | Upper partials of a detuned table beat 2 to 8 times a second; sines detuned in hertz do not. Nothing has to be prepared, so an instrument can start at once |
+| 35 | Darkening an instrument keeps the level of its lowest partial | implement, step 3 | Brightness should not act as a volume control |
+| 36 | Each effect declares its delay, a chain adds them up, and exports shift the mix by the master chain's total | owner's suggestion | As in a DAW: the mix lines up with stems and notes, whatever effects the master has |
+| 37 | The mixer delays paths that meet to match the latest one, tracks included; a slot that blends an effect with the original delays the original too | owner's suggestion | The largest latency among all chains is known when building, so it never changes while playing |
+| 38 | Each bus has a destination, a bus or the master, and sends to other buses; loops are refused when the engine starts | owner's request | One general pass replaces special cases for the echo and the reverb |
+| 39 | The level of an element applies after its bus effects | implement, step 4 | As a fader in a DAW: moving a slider does not change how an effect responds |

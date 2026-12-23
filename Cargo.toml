@@ -9,11 +9,15 @@ publish = false
 
 [workspace.dependencies]
 soundscape-engine = { path = "crates/engine" }
+soundscape-export = { path = "crates/export" }
 soundscape-session = { path = "crates/session" }
 
 allocation-counter = "0.8"
 anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+hound = "3"
 js-sys = "0.3"
+midly = { version = "0.5", default-features = false, features = ["std"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde-wasm-bindgen = "0.6"

@@ -14,7 +14,7 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 - The command line renders any scene to a mix, stems and MIDI.
 - Playback continued from any snapshot is identical to uninterrupted playback in the same build, including notes and tails that began before it.
 - The browser and command line play the same notes and sound the same. Their samples may differ inaudibly.
-- An hour plays in a hidden tab without a gap in Chrome, Safari and Firefox.
+- An hour plays in a hidden tab without a gap in Chrome. Automated tests play without gaps in Chromium, Firefox and WebKit.
 - The engine runs at least 8 times faster than real time on the development machine slowed 4 times, standing in for an older laptop.
 
 ## Approach
@@ -27,7 +27,7 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 ![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
 (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
-The routing is fixed. Any effect fits any slot on a track, an element bus, an effect bus or the master. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
 
 A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
@@ -39,7 +39,7 @@ A scene change glides every control to the new scene's value and replaces the in
 
 | Location | Responsibility |
 |---|---|
-| `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer` and `scenes` (with the controls and their ranges) |
+| `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer`, `scenes` (with the controls and their ranges) and `dsp`: filters, oscillators, envelopes and other building blocks that instruments and effects share |
 | `crates/session` | Log, branches, snapshots, seek, playback state |
 | `crates/export` | WAV, stem and MIDI writers |
 | `crates/cli` | Command-line renderer |
@@ -79,7 +79,6 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 - Every musical decision is computed from the seed, element, time slot and purpose, never from a running random sequence. Moving one slider therefore does not reshuffle other elements.
 - Musical decisions use whole-number arithmetic, so small rounding differences between processors never change a note.
-- Generated wavetables are a cache. An instrument the listener picks starts once its tables are ready, and the log records that moment. Automatic changes are planned early enough to prepare them. A seek waits for the tables it needs.
 - The next 15 seconds of harmony are fixed. Later harmony is planned again when a harmony control, the scene or the tempo changes.
 
 **Seeking** (protects the promise that each choice sounds as labelled).
@@ -102,7 +101,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Decision | Alternatives rejected | Reason |
 |---|---|---|
 | Engine in a Worker, 200 ms ahead | Engine on the audio thread | Seeking, saving and planning can then never cause a dropout. Tested in Chromium without shared memory: no gaps at 50 to 200 ms. |
-| Fixed routing with open slots | General node graph | Gives effects at every level, with a known order and state size |
+| Buses with a destination and sends, set in a table | Routing the listener can change | Any bus can feed another, with a known order and state size. Feedback stays inside effects such as the echo |
 | Reverb and echo shared by default | One per track | A second of stereo delay adds 375 KB to every snapshot |
 | Snapshots plus control log | Keeping the audio | An hour of audio needs 1.4 GB and cannot be continued differently |
 | "Keep current settings" takes effect at the target | Applying it 30 seconds earlier | Every branch then replays exactly, and one procedure serves all three choices. Echoes of the old settings fade within seconds. |
@@ -113,7 +112,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Unit | Tests cover | Coverage target |
 |---|---|---|
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
-| `engine/instruments`, `engine/effects` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
+| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |
@@ -135,7 +134,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 ## Build order
 
-As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in each browser, and headphone detection as a bonus; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
+As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in Chrome; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
 
 ## Out of scope
 

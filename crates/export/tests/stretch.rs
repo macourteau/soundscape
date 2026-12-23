@@ -1,0 +1,370 @@
+//! Exports a stretch in both manners and compares the files with what the engine plays.
+
+mod common;
+
+use std::{collections::BTreeMap, fs, path::Path, sync::LazyLock};
+
+use common::{
+    memory::Memory,
+    score::{Entry, Score},
+    tools,
+};
+use soundscape_engine::{
+    Engine,
+    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    element::Element,
+    event::Event,
+    scenes::{ControlChange, Scene},
+};
+use soundscape_export::{Contents, Export, Manner};
+
+const SECOND: u64 = SAMPLE_RATE as u64;
+
+/// Start and length of the stretch, in seconds. Notes sound across both of its ends.
+const START: u64 = 10;
+const LENGTH: u64 = 12;
+
+const STEMS: [&str; 10] = [
+    "noise.wav",
+    "tuned-noise.wav",
+    "drone.wav",
+    "pads.wav",
+    "bass.wav",
+    "bells.wav",
+    "leads.wav",
+    "percussion.wav",
+    "reverb.wav",
+    "echo.wav",
+];
+
+/// An engine at the start of the stretch.
+fn at_start() -> Engine {
+    let mut engine = Engine::new(5, Scene::Everyday.controls());
+    while engine.time().0 < START * SECOND {
+        engine.render();
+    }
+    engine
+}
+
+/// Everything exported in this manner. Rendered once for all tests.
+fn export(manner: Manner) -> &'static Memory {
+    static HEARD: LazyLock<Memory> = LazyLock::new(|| render(Manner::AsHeard));
+    static FINISHED: LazyLock<Memory> = LazyLock::new(|| render(Manner::FinishedPiece));
+    match manner {
+        Manner::AsHeard => &HEARD,
+        Manner::FinishedPiece => &FINISHED,
+    }
+}
+
+fn render(manner: Manner) -> Memory {
+    let contents = Contents {
+        mix: true,
+        stems: true,
+        midi: true,
+    };
+    let length = LENGTH * SECOND;
+    let mut export =
+        Export::new(at_start(), length, manner, contents, Memory::default()).expect("new files");
+    while !export.is_done() {
+        export.render().expect("a written block");
+    }
+    export.finish().expect("finished files")
+}
+
+/// The samples of a file, left and right alternating.
+fn samples(files: &Memory, name: &str) -> Vec<f32> {
+    let bytes = files.file(name);
+    let reader = hound::WavReader::new(&*bytes).expect("a WAV file");
+    let samples = reader.into_samples::<i32>();
+    samples
+        .map(|sample| sample.expect("a sample") as f32 / 8_388_608.0)
+        .collect()
+}
+
+/// Plays `blocks` blocks and collects one kind of output, left and right alternating. The output
+/// is late by `latency` samples.
+fn play(
+    engine: &mut Engine,
+    blocks: usize,
+    latency: usize,
+    output: fn(&Engine) -> &StereoBlock,
+) -> Vec<f32> {
+    let mut samples = Vec::new();
+    for _ in 0..latency / BLOCK {
+        engine.render();
+    }
+    for _ in 0..blocks {
+        engine.render();
+        let block = output(engine);
+        let frames = block.left.iter().zip(&block.right);
+        samples.extend(frames.flat_map(|(left, right)| [*left, *right]));
+    }
+    samples
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0, |peak, s| peak.max(s.abs()))
+}
+
+fn assert_close(actual: &[f32], expected: &[f32], tolerance: f32) {
+    assert_eq!(actual.len(), expected.len());
+    let difference = actual.iter().zip(expected).map(|(a, b)| a - b);
+    let largest = peak(&difference.collect::<Vec<_>>());
+    assert!(largest <= tolerance, "samples differ by {largest}");
+}
+
+/// Samples of both channels in this many seconds.
+const fn both_channels(seconds: u64) -> usize {
+    (seconds * 2 * SECOND) as usize
+}
+
+/// Blocks in this many seconds.
+const fn blocks(seconds: u64) -> usize {
+    seconds as usize * SECOND as usize / BLOCK
+}
+
+#[test]
+fn stems_add_up_to_the_mix_before_the_master() {
+    for manner in [Manner::AsHeard, Manner::FinishedPiece] {
+        // The engine to compare with, and the seconds in which no fade applies.
+        let (mut engine, whole) = match manner {
+            Manner::AsHeard => (at_start(), 2..LENGTH - 2),
+            Manner::FinishedPiece => (at_start().from_silence(), 0..LENGTH),
+        };
+        let files = export(manner);
+        let mut sum = vec![0.0; samples(files, "mix.wav").len()];
+        for name in STEMS {
+            let stem = samples(files, name);
+            assert_eq!(stem.len(), sum.len(), "{name}");
+            sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
+        }
+        let latency = engine.mix_latency();
+        let mix = play(&mut engine, blocks(LENGTH), latency, Engine::mix);
+        let range = both_channels(whole.start)..both_channels(whole.end);
+        assert!(peak(&mix[range.clone()]) > 0.01, "nothing to compare");
+        assert_close(&sum[range.clone()], &mix[range], 3e-6);
+    }
+}
+
+#[test]
+fn mix_lines_up_with_the_stems() {
+    for manner in [Manner::AsHeard, Manner::FinishedPiece] {
+        let files = export(manner);
+        let mix = samples(files, "mix.wav");
+        let mut sum = vec![0.0; mix.len()];
+        for name in STEMS {
+            let stem = samples(files, name);
+            sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
+        }
+        // At normal levels the master changes next to nothing, so only a shift could.
+        let difference: Vec<_> = mix.iter().zip(&sum).map(|(mix, sum)| mix - sum).collect();
+        assert!(peak(&difference) < peak(&sum) * 0.01, "{manner:?}");
+    }
+}
+
+#[test]
+fn stretch_as_heard_is_what_played_with_a_fade_at_each_end() {
+    let heard = samples(export(Manner::AsHeard), "mix.wav");
+    let mut engine = at_start();
+    let latency = engine.output_latency();
+    let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
+    let middle = both_channels(2)..both_channels(LENGTH - 2);
+    assert_close(&heard[middle.clone()], &played[middle], 1e-6);
+    let quarter = both_channels(1) / 2;
+    for (heard, played) in [
+        (&heard[..quarter], &played[..quarter]),
+        (
+            &heard[heard.len() - quarter..],
+            &played[played.len() - quarter..],
+        ),
+    ] {
+        assert!(peak(heard) < peak(played) * 0.2);
+    }
+}
+
+#[test]
+fn finished_piece_builds_up_from_silence_and_rings_out() {
+    let piece = samples(export(Manner::FinishedPiece), "mix.wav");
+    let mut engine = at_start().from_silence();
+    let latency = engine.output_latency();
+    let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
+    let (stretch, ringing) = piece.split_at(played.len());
+    assert_close(stretch, &played, 1e-6);
+    assert!(peak(&ringing[..both_channels(1)]) > 0.001, "no sudden end");
+    let last = &ringing[ringing.len() - both_channels(3)..];
+    assert!(peak(last) < 1.1e-4, "still heard at the end");
+    // The limit applies only to sounds that would never end.
+    assert!(ringing.len() < both_channels(180));
+}
+
+#[test]
+fn control_changes_belong_to_the_stretch_only() {
+    let contents = Contents {
+        mix: false,
+        stems: false,
+        midi: false,
+    };
+    let manner = Manner::FinishedPiece;
+    let mut export = Export::new(at_start(), 1, manner, contents, Memory::default()).expect("none");
+    let invalid = ControlChange::Instruments {
+        element: Element::Drone,
+        allowed: Vec::new().into(),
+    };
+    assert!(export.apply(invalid).is_err());
+    // The length is rounded up to one block.
+    export.render().expect("a block");
+    assert!(!export.is_done());
+    assert!(export.apply(invalid).is_ok());
+    assert_eq!(export.finish().expect("no files").names(), [""; 0]);
+}
+
+/// A note as (track, key, start, end), in seconds from the start of the stretch.
+type PlainNote = (String, u8, f64, f64);
+
+/// The notes the engine plays in the stretch, cut off at both ends, and how many of them were
+/// already sounding or go on after it.
+fn played_notes(manner: Manner) -> (Vec<PlainNote>, usize, usize) {
+    let mut engine = at_start();
+    let start = engine.time();
+    let opening = engine.playing().events().into_iter();
+    let mut events: Vec<_> = opening.map(|event| (0, event)).collect();
+    let is_short = |e| matches!(e, Element::Bells | Element::Leads | Element::Percussion);
+    if manner == Manner::FinishedPiece {
+        events.retain(|(_, e)| !matches!(e, Event::NoteOn(note) if is_short(note.element)));
+    }
+    let earlier = events.len();
+    for _ in 0..blocks(LENGTH) {
+        engine.render();
+        let timed = engine.events().iter();
+        events.extend(timed.map(|timed| (timed.time - start, timed.event)));
+    }
+
+    let mut crossing = (0, 0);
+    let mut notes = Vec::new();
+    for (index, (from, event)) in events.iter().enumerate() {
+        let Event::NoteOn(note) = event else { continue };
+        if matches!(note.element, Element::Noise | Element::TunedNoise) {
+            continue;
+        }
+        // The same key struck again ends a note too.
+        let end = events[index + 1..].iter().find(|(_, later)| match later {
+            Event::NoteOff { id, .. } => *id == note.id,
+            Event::NoteOn(other) => (other.element, other.pitch) == (note.element, note.pitch),
+            _ => false,
+        });
+        crossing.0 += usize::from(index < earlier);
+        crossing.1 += usize::from(end.is_none());
+        let end = end.map_or(LENGTH * SECOND, |(time, _)| *time);
+        let [from, end] = [*from, end].map(|time| time as f64 / SECOND as f64);
+        let track = format!("{:?}", note.element).to_lowercase();
+        notes.push((track, note.pitch.0, from, end));
+    }
+    (notes, crossing.0, crossing.1)
+}
+
+#[test]
+fn midi_holds_the_notes_of_the_stretch_cut_at_both_ends() {
+    for manner in [Manner::AsHeard, Manner::FinishedPiece] {
+        let files = export(manner);
+        let score = Score::read(&files.file("notes.mid"));
+        let (played, before, after) = played_notes(manner);
+        assert!(before > 0 && after > 0, "no note crosses an end");
+
+        let mut expected: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (track, key, start, end) in played {
+            // Notes too short for one tick may be missing.
+            if end - start > 0.003 {
+                expected.entry(track).or_default().push((key, start, end));
+            }
+        }
+        for (track, notes) in &score.tracks {
+            let mut expected = expected.remove(track).unwrap_or_default();
+            expected.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            let mut notes: Vec<_> = notes.iter().map(|n| (n.key, n.start, n.end)).collect();
+            notes.retain(|(_, start, end)| end - start > 0.003);
+            notes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+            assert_eq!(notes.len(), expected.len(), "{track}");
+            for (note, expected) in notes.iter().zip(&expected) {
+                assert_eq!(note.0, expected.0, "{track}");
+                assert!((note.1 - expected.1).abs() < 0.0015, "{track}");
+                assert!((note.2 - expected.2).abs() < 0.0015, "{track}");
+            }
+        }
+        assert_eq!(expected.len(), 0, "notes without a track");
+        assert!(score.markers.iter().any(|(time, _)| *time <= 0.0));
+
+        let mix = samples(files, "mix.wav");
+        let length = mix.len() as f64 / both_channels(1) as f64;
+        assert!((score.length - length).abs() < 0.0015);
+    }
+}
+
+/// The entries of a MIDI file as the program `midicsv` lists them.
+fn entries(csv: &str) -> Vec<(usize, u64, Entry)> {
+    let entry = |line: &str| {
+        let fields: Vec<_> = line.splitn(4, ", ").collect();
+        let numbers = || fields[3].split(", ").map(|n| n.parse().expect("a number"));
+        let byte = |index| numbers().nth(index).map(|n: u32| n as u8).expect("a field");
+        let text = || fields[3].trim_matches('"').to_owned();
+        let entry = match fields[2] {
+            "Header" | "Start_track" | "End_of_file" => return None,
+            "Title_t" => Entry::Name(text()),
+            "Tempo" => Entry::Tempo(numbers().next().expect("a tempo")),
+            "Marker_t" => Entry::Marker(text()),
+            "Note_on_c" => Entry::NoteOn {
+                channel: byte(0),
+                key: byte(1),
+                velocity: byte(2),
+            },
+            "Note_off_c" => Entry::NoteOff {
+                channel: byte(0),
+                key: byte(1),
+            },
+            "End_track" => Entry::End,
+            other => panic!("unexpected {other}"),
+        };
+        let track = fields[0].parse().expect("a track");
+        Some((track, fields[1].parse().expect("a tick"), entry))
+    };
+    csv.lines().filter_map(entry).collect()
+}
+
+#[test]
+fn independent_readers_find_the_same_in_the_files() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    for (manner, prefix) in [
+        (Manner::AsHeard, "heard"),
+        (Manner::FinishedPiece, "finished"),
+    ] {
+        let files = export(manner);
+        for name in ["mix.wav", "reverb.wav"] {
+            let path = folder.join(format!("{prefix}-{name}"));
+            fs::write(&path, files.file(name)).expect("a written file");
+            let path = path.to_str().expect("a plain path");
+            let show = "stream=codec_name,sample_rate,channels,duration_ts";
+            let probe = ["-v", "error", "-of", "csv=p=0", "-show_entries", show, path];
+            let expected = samples(files, name);
+            if let Some(found) = tools::run("ffprobe", &probe) {
+                let frames = expected.len() / 2;
+                let found = String::from_utf8(found).expect("a text");
+                assert_eq!(found.trim(), format!("pcm_s24le,48000,2,{frames}"));
+            }
+            let decode = ["-v", "error", "-i", path, "-f", "f32le", "-"];
+            if let Some(decoded) = tools::run("ffmpeg", &decode) {
+                let decoded = decoded.as_chunks::<4>().0.iter();
+                let decoded: Vec<_> = decoded.map(|bytes| f32::from_le_bytes(*bytes)).collect();
+                assert_close(&decoded, &expected, 0.0);
+            }
+        }
+
+        let path = folder.join(format!("{prefix}-notes.mid"));
+        fs::write(&path, files.file("notes.mid")).expect("a written file");
+        let path = path.to_str().expect("a plain path");
+        if let Some(csv) = tools::run("midicsv", &[path]) {
+            let csv = String::from_utf8(csv).expect("a text");
+            assert!(csv.starts_with("0, 0, Header, 1, 7, 960\n"), "{csv}");
+            let found = Score::from_entries(960, entries(&csv));
+            assert_eq!(found, Score::read(&files.file("notes.mid")));
+        }
+    }
+}
