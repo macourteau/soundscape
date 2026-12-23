@@ -82,6 +82,12 @@ impl<S: Storage> WavFiles<S> {
         Ok(())
     }
 
+    /// Makes the last file complete as it is, so that it can be read even if nothing more can be
+    /// written.
+    pub(crate) fn save(&mut self) -> io::Result<()> {
+        self.writer.flush().map_err(into_io)
+    }
+
     /// Completes the last file and returns the names of those that hold clipped samples.
     pub(crate) fn finish(self) -> io::Result<Vec<String>> {
         self.writer.finalize().map_err(into_io)?;

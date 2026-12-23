@@ -503,6 +503,7 @@ dependencies = [
  "serde_json",
  "soundscape-engine",
  "soundscape-export",
+ "soundscape-session",
  "thiserror",
 ]
 
@@ -525,6 +526,7 @@ dependencies = [
  "hound",
  "midly",
  "soundscape-engine",
+ "soundscape-session",
 ]
 
 [[package]]

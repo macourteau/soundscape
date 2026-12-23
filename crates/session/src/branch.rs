@@ -109,8 +109,12 @@ pub(crate) fn changes_at(log: &[LoggedChange], time: SampleTime) -> &[LoggedChan
     &log[from..to]
 }
 
-/// Plays the next block, with the changes logged for it.
-pub(crate) fn play(engine: &mut Engine, log: &[LoggedChange]) {
+/// Plays the next block, with the changes logged for its start.
+///
+/// # Panics
+///
+/// When one of those changes is invalid.
+pub fn play(engine: &mut Engine, log: &[LoggedChange]) {
     for logged in changes_at(log, engine.time()) {
         engine
             .apply(logged.change)
