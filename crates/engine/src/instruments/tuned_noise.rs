@@ -85,7 +85,7 @@ const fn octaves(levels: [f32; BANDS]) -> [Partial; PARTIALS] {
 pub struct TunedNoise {
     note: HeldNote,
     swells: Swells,
-    classes: Box<[Class; 12]>,
+    classes: [Class; 12],
 }
 
 /// One pitch class.
@@ -123,7 +123,7 @@ impl Instrument for TunedNoise {
 
         let chord = music.harmony.chord.tones;
         let mut power = 0.0;
-        for (pitch, class) in (LOWEST.0..).map(Pitch).zip(&mut *self.classes) {
+        for (pitch, class) in (LOWEST.0..).map(Pitch).zip(&mut self.classes) {
             let target = if chord.contains(pitch.class()) {
                 1.0
             } else {

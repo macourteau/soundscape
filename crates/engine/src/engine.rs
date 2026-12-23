@@ -29,6 +29,9 @@ pub struct Engine {
     events: Vec<TimedEvent>,
 }
 
+/// More events than happen in one block.
+const MOST_EVENTS: usize = 64;
+
 impl Engine {
     /// An engine at the start of a timeline.
     #[must_use]
@@ -99,6 +102,9 @@ impl Engine {
     }
 
     /// Produces the next block. Its parts can be read until the next call.
+    ///
+    /// Only the first call allocates memory. That includes the first one after an engine was
+    /// restored or cloned.
     pub fn render(&mut self) -> &StereoBlock {
         let now = self.transport.steer(self.controls.tempo);
         self.compose(now);
@@ -111,6 +117,8 @@ impl Engine {
         let time = now.time();
         let at_once = |event| TimedEvent { time, event };
         self.events.clear();
+        self.events.reserve(MOST_EVENTS);
+        self.playing.make_room();
         if let Some(opening) = self.opening.take() {
             self.events
                 .extend(opening.events().into_iter().map(at_once));

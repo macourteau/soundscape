@@ -165,6 +165,12 @@ impl InstrumentId {
 }
 
 /// Any synthesis method, in a form a snapshot can hold.
+///
+/// Its state is in place, so that a track can start without allocating memory.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "there are only a few, and most are the largest"
+)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AnyInstrument {
     /// Noise that covers the whole range.

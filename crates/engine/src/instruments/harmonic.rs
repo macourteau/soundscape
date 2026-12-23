@@ -26,7 +26,7 @@ const HIGHEST: f32 = 16_000.0;
 /// The instrument.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Harmonic {
-    voices: Box<[Voice; VOICES]>,
+    voices: [Voice; VOICES],
     swells: Swells,
 }
 
@@ -59,7 +59,7 @@ impl Instrument for Harmonic {
     }
 
     fn note_off(&mut self, id: NoteId) {
-        for voice in &mut *self.voices {
+        for voice in &mut self.voices {
             voice.note.release(id);
         }
     }

@@ -71,7 +71,7 @@ pub(super) const fn ringing(list: &[(f32, f32, f32)]) -> [Partial; PARTIALS] {
 /// The instrument.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Struck {
-    voices: Box<[Voice; RINGING + FADING]>,
+    voices: [Voice; RINGING + FADING],
 }
 
 /// One ringing note.
@@ -104,7 +104,7 @@ impl Instrument for Struck {
     fn note_off(&mut self, _id: NoteId) {}
 
     fn render(&mut self, _profile: &Profile, _music: &Music, mut out: StereoMut<'_>) {
-        for voice in &mut *self.voices {
+        for voice in &mut self.voices {
             if !voice.is_silent() {
                 voice.render(&mut out);
             }

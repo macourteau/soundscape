@@ -218,6 +218,10 @@ fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) ->
 struct Tracks(Vec<Track>);
 
 impl Tracks {
+    /// Tracks that have room without allocating memory: one that plays, one that is outgoing and
+    /// two that fade out quickly. More need several changes of instrument within half a second.
+    const ROOM: usize = 4;
+
     /// Gives later notes to this instrument. The previous one becomes the outgoing track, and a
     /// track that was still outgoing has to make room for it.
     fn start_instrument(&mut self, instrument: InstrumentId) {
@@ -227,7 +231,8 @@ impl Tracks {
         self.0.push(Track::new(instrument));
     }
 
-    /// Removes outgoing tracks that are over and empties the others for a new block.
+    /// Removes outgoing tracks that are over, empties the others for a new block and makes room for
+    /// new ones, which only the first block of an engine has to do.
     fn start_block(&mut self) {
         let mut remaining = self.0.len();
         self.0.retain(|track| {
@@ -237,6 +242,7 @@ impl Tracks {
         for track in &mut self.0 {
             track.out.clear();
         }
+        self.0.reserve(Self::ROOM.saturating_sub(self.0.len()));
     }
 }
 
