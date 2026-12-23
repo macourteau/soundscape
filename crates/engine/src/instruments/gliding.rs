@@ -164,6 +164,10 @@ mod tests {
         48_000.0 * (rising.len() - 1) as f64 / (last - first)
     }
 
+    fn decibels(ratio: f64) -> f64 {
+        20.0 * ratio.log10()
+    }
+
     fn hertz(pitch: u8) -> f64 {
         Music::default().frequency(Pitch(pitch))
     }
@@ -249,18 +253,61 @@ mod tests {
     }
 
     #[test]
-    fn brightness_adds_harmonics() {
-        let upper = |brightness: f32| {
+    fn harmonics_follow_the_profile_and_brightness() {
+        let mut heard = [0.0, 0.5, 1.0].map(|brightness| {
             let mut player = player();
             player.profile.brightness = brightness;
+            player.profile.width = 0.0;
             player.start(1, LOW, 100);
             let heard = player.listen(1.0);
-            heard.strength(2.0 * hertz(LOW)) / heard.strength(hertz(LOW))
+            let [first, second, third] = [1.0, 2.0, 3.0].map(|n| heard.strength(n * hertz(LOW)));
+            let mean = heard.left.iter().sum::<f32>() / heard.left.len() as f32;
+            assert!(mean.abs() < 1e-3, "{mean}");
+            [second / first, third / first]
+        });
+        let partials = InstrumentId::GlidingSine.definition().profile.partials;
+        for (upper, factor) in heard.iter_mut().zip([0.25, 1.0, 4.0]) {
+            for (strength, partial) in upper.iter_mut().zip(&partials[1..]) {
+                let expected = f64::from(partial.level) * factor;
+                assert!(
+                    (*strength / expected - 1.0).abs() < 0.02,
+                    "{strength} {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sound_drifts_slowly_between_the_ears() {
+        let mut player = player();
+        player.start(1, LOW, 100);
+        player.listen(2.0);
+        let balance: Vec<_> = (0..60)
+            .map(|_| {
+                let heard = player.listen(0.1);
+                decibels(heard.strength_right(hertz(LOW)) / heard.strength(hertz(LOW)))
+            })
+            .collect();
+        let widest = balance.iter().copied().fold(f64::MIN, f64::max);
+        let narrowest = balance.iter().copied().fold(f64::MAX, f64::min);
+        // The companion is 0.15 times as strong: once added and once taken away.
+        let expected = decibels(1.15 / 0.85);
+        assert!((widest - expected).abs() < 0.2, "{balance:?}");
+        assert!((narrowest + expected).abs() < 0.2, "{balance:?}");
+        let crossings = balance.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+        assert!((2..=3).contains(&crossings), "{crossings} in 6 seconds");
+    }
+
+    #[test]
+    fn high_notes_are_quieter() {
+        let peak = |pitch: u8| {
+            let mut player = player();
+            player.start(1, pitch, 100);
+            player.listen(1.0).peak()
         };
-        let [dark, medium, bright] = [0.0, 0.5, 1.0].map(upper);
-        assert!(dark < 0.05, "{dark}");
-        assert!((0.08..0.16).contains(&medium), "{medium}");
-        assert!((0.25..0.6).contains(&bright), "{bright}");
+        assert!((peak(48) / peak(LOW) - 1.0).abs() < 0.05);
+        let high = peak(86) / peak(LOW);
+        assert!((0.6..0.7).contains(&high), "{high}");
     }
 
     #[test]

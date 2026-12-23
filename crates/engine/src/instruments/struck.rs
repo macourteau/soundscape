@@ -20,7 +20,8 @@ use crate::{
 /// Notes that may ring at full level together. One more fades out the quietest.
 const RINGING: usize = 8;
 
-/// Voices beyond [`RINGING`], so that a strike never has to cut off a voice that is still fading.
+/// Voices beyond [`RINGING`] for those that are fading. Only more strikes than this within
+/// [`FADE`] would cut one off.
 const FADING: usize = 4;
 
 /// Seconds in which a voice fades when there are too many: long enough not to click.
@@ -142,8 +143,7 @@ impl Voice {
         // Brightness spans two octaves, and a softer strike is darker, as with a real mallet.
         let cutoff = profile.cutoff * (2.0 * profile.brightness - 1.0).exp2() * strength.sqrt();
         let excitation = |hertz: f32| 1.0 / (1.0 + (hertz / cutoff).powi(4)).sqrt();
-        // Measured against the note itself, so that high notes are not quieter.
-        let level = profile.level * strength / excitation(main);
+        let level = profile.level * strength;
         let haste = (main / REFERENCE).powf(0.6).max(0.7);
 
         let mut ratios = [0.0; PLAYED];
@@ -154,7 +154,9 @@ impl Voice {
             if partial.level <= 0.0 || frequency > HIGHEST {
                 continue;
             }
-            let level = level * partial.level * excitation(frequency as f32);
+            // Measured against the note itself, so that neither high nor dark notes are quieter.
+            let excited = (excitation(frequency as f32) / excitation(main)).min(1.0);
+            let level = level * partial.level * excited;
             let decay = (-f64::from(damping) / f64::from(SAMPLE_RATE)).exp();
             let mut start = |tone: usize, frequency: f64, level: f32| {
                 let angle = frequency / f64::from(SAMPLE_RATE) * TAU;
@@ -203,20 +205,15 @@ impl Voice {
         self.x = x.map(flush);
         self.y = y.map(flush);
         self.rise = rise;
-        if self.is_silent() {
+        if self.is_silent() || rise <= 0.0 {
             *self = Self::default();
         }
     }
 
-    /// How strongly the note still sounds. A new note counts in full during its attack.
+    /// How strongly the note rings, without its attack or fade: a new note counts in full.
     fn energy(&self) -> f32 {
         let tones = self.x.iter().chain(&self.y);
-        let energy: f32 = tones.map(|value| value * value).sum();
-        if self.slope < 0.0 {
-            energy * self.rise * self.rise
-        } else {
-            energy
-        }
+        tones.map(|value| value * value).sum()
     }
 
     fn is_silent(&self) -> bool {
@@ -389,6 +386,8 @@ mod tests {
                 let share = onset.share(2000.0, 4000.0);
                 assert!(share < -16.0, "{id:?} at {pitch}: {share} dB");
                 let peak = onset.peak();
+                let rest = player.listen(0.1).peak();
+                assert!(peak < rest * 1.4, "{id:?} at {pitch}: a spike");
                 onset.left.truncate(96);
                 onset.right.truncate(96);
                 assert!(onset.peak() < peak * 0.1, "{id:?} at {pitch}");
@@ -444,18 +443,110 @@ mod tests {
     }
 
     #[test]
-    fn ringing_note_sways_a_little() {
+    fn ringing_note_sways_a_little_and_not_in_both_ears_at_once() {
         let mut player = player(InstrumentId::SoftPluck, &[3, 7]);
         player.profile.partials = ringing(&[(1.0, 1.0, 0.0)]);
         player.profile.detune = 0.5 / SPREAD[0];
         player.start(1, D4, 100);
         player.listen(0.5);
-        let peaks: Vec<_> = (0..20).map(|_| player.listen(0.1).peak()).collect();
-        let (low, high) = peaks
-            .iter()
-            .fold((f32::MAX, 0.0_f32), |(l, h), &p| (l.min(p), h.max(p)));
-        let depth = decibels(f64::from(high / low));
-        assert!((1.0..3.0).contains(&depth), "{depth} dB");
+        let parts: Vec<_> = (0..20).map(|_| player.listen(0.1)).collect();
+        let sway = |side: fn(&Heard) -> f64| {
+            let levels: Vec<_> = parts.iter().map(side).collect();
+            let loudest = (0..20).max_by(|&a, &b| levels[a].total_cmp(&levels[b]));
+            let quietest = levels.iter().copied().fold(f64::MAX, f64::min);
+            let loudest = loudest.expect("there are levels");
+            (loudest, decibels(levels[loudest] / quietest))
+        };
+        let (left, left_depth) = sway(|heard| heard.strength(hertz(D4)));
+        let (right, right_depth) = sway(|heard| heard.strength_right(hertz(D4)));
+        assert!((1.5..3.0).contains(&left_depth), "{left_depth} dB");
+        assert!((1.5..3.0).contains(&right_depth), "{right_depth} dB");
+        // A sway lasts 20 parts, and a quarter of it 5.
+        let apart = left.abs_diff(right);
+        assert!(
+            (4..=6).contains(&apart) || (14..=16).contains(&apart),
+            "{apart}"
+        );
+    }
+
+    #[test]
+    fn note_names_have_their_own_places_within_the_width() {
+        let mut positions: Vec<_> = (60..72)
+            .map(|pitch| {
+                let (left, right) = place(Pitch(pitch), 0.4);
+                assert!(
+                    (left * left + right * right - 2.0).abs() < 1e-5,
+                    "even power"
+                );
+                assert_eq!((left, right), place(Pitch(pitch + 12), 0.4));
+                (right * right - left * left) / 2.0
+            })
+            .collect();
+        for neighbours in positions.windows(2) {
+            assert!(
+                (neighbours[0] - neighbours[1]).abs() > 0.25,
+                "{positions:?}"
+            );
+        }
+        positions.sort_by(f32::total_cmp);
+        assert!((positions[0] + 0.4).abs() < 1e-5 && (positions[11] - 0.4).abs() < 1e-5);
+        assert!(
+            positions.windows(2).all(|w| w[1] - w[0] > 0.05),
+            "{positions:?}"
+        );
+
+        // The outermost places.
+        for pitch in [60, 67] {
+            let mut player = player(InstrumentId::SmallGlass, &[3, 7]);
+            player.start(1, pitch, 100);
+            let heard = player.listen(0.5);
+            let balance = heard.strength_right(hertz(pitch)) / heard.strength(hertz(pitch));
+            let (left, right) = place(Pitch(pitch), 0.4);
+            let error = balance / f64::from(right / left) - 1.0;
+            assert!(error.abs() < 0.2, "{pitch}: {balance}");
+        }
+    }
+
+    #[test]
+    fn deep_and_high_partials_keep_their_ratio() {
+        let heard = |id, ratio: f64| {
+            let mut player = player(id, &[4, 7]);
+            player.profile.brightness = 1.0;
+            player.start(1, D4, 100);
+            player.listen(0.5).strength(hertz(D4) * ratio)
+        };
+        assert!(heard(InstrumentId::Bronze, 0.5) > 0.03);
+        assert!(heard(InstrumentId::SmallGlass, f64::from(6.63_f32)) > 0.003);
+        assert!(heard(InstrumentId::SoftPluck, 3.0) > 0.01);
+    }
+
+    #[test]
+    fn partials_too_high_to_play_are_left_out() {
+        let mut player = player(InstrumentId::SmallGlass, &[3, 7]);
+        player.profile.cutoff = 20_000.0;
+        player.start(1, 110, 100);
+        let folded = 48_000.0 - hertz(110) * f64::from(6.63_f32);
+        assert!(player.listen(0.5).strength(folded) < 1e-5);
+    }
+
+    #[test]
+    fn brightness_and_pitch_hardly_change_the_level() {
+        let strength = |id, pitch: u8, brightness: f32| {
+            let mut player = player(id, &[3, 7]);
+            player.profile.brightness = brightness;
+            player.start(1, pitch, 100);
+            player.listen(0.3).peak()
+        };
+        for id in ALL {
+            let medium = strength(id, 72, 0.5);
+            for (pitch, brightness) in [(72, 0.0), (72, 1.0), (60, 0.5), (84, 0.5)] {
+                let change = decibels(f64::from(strength(id, pitch, brightness) / medium));
+                assert!(
+                    change.abs() < 4.0,
+                    "{id:?} {pitch} {brightness}: {change} dB"
+                );
+            }
+        }
     }
 
     #[test]
@@ -474,25 +565,30 @@ mod tests {
     }
 
     #[test]
-    fn ninth_note_fades_out_the_quietest_without_a_click() {
-        let mut player = player(InstrumentId::SmallGlass, &[3, 7]);
-        // The first one is far weaker than the rest.
-        for (index, pitch) in [60, 69, 71, 73, 75, 77, 79, 81].into_iter().enumerate() {
-            player.start(index as u32, pitch, if index == 0 { 20 } else { 100 });
+    fn extra_notes_fade_out_the_quietest_without_a_click() {
+        let mut player = player(InstrumentId::SmallGlass, &[]);
+        // The first two are far weaker than the rest.
+        for (index, pitch) in [60, 65, 71, 73, 75, 77, 79, 81].into_iter().enumerate() {
+            player.start(index as u32, pitch, if index < 2 { 20 } else { 100 });
             player.listen(0.2);
         }
         let mut undisturbed = player.clone();
         undisturbed.listen(0.3);
         let expected = undisturbed.listen(0.3);
-        assert!(expected.strength(hertz(60)) > 0.003);
+        for pitch in [60, 65] {
+            assert!(expected.strength(hertz(pitch)) > 0.001, "{pitch}");
+        }
 
         let before = player.clone().listen(0.3);
-        player.start(8, 90, 1);
+        player.start(8, 49, 60);
+        player.start(9, 56, 60);
         let during = player.listen(0.3);
         assert!(during.sharpest_bend() < before.sharpest_bend() * 1.1);
         let after = player.listen(0.3);
-        assert!(after.strength(hertz(60)) < 1e-4);
-        for pitch in [69, 71, 73, 75, 77, 79, 81] {
+        for pitch in [60, 65] {
+            assert!(after.strength(hertz(pitch)) < 1e-4, "{pitch}");
+        }
+        for pitch in [71, 73, 75, 77, 79, 81] {
             let kept = after.strength(hertz(pitch)) / expected.strength(hertz(pitch));
             assert!((0.99..1.01).contains(&kept), "{pitch}: {kept}");
         }
@@ -513,6 +609,13 @@ mod tests {
         single.start(1, 71, 100);
         let bend = single.listen(0.5).sharpest_bend();
         assert!(heard.sharpest_bend() < bend * 8.0);
+
+        player.listen(0.2);
+        let AnyInstrument::Struck(struck) = &player.instrument else {
+            panic!("bells are struck");
+        };
+        let sounding = struck.voices.iter().filter(|voice| !voice.is_silent());
+        assert_eq!(sounding.count(), RINGING, "faded voices are free again");
     }
 
     #[test]

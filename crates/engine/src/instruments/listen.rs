@@ -100,19 +100,12 @@ impl Heard {
 
     /// Strength of one frequency in the left channel: the peak of a sine that lasts throughout.
     pub(super) fn strength(&self, hertz: f64) -> f64 {
-        let step = 1.0 / self.left.len() as f64;
-        let (x, y) = self
-            .left
-            .iter()
-            .enumerate()
-            .fold((0.0, 0.0), |sum, (i, s)| {
-                // A window keeps the neighbouring frequencies out.
-                let window = 1.0 - (i as f64 * step * TAU).cos();
-                let angle = i as f64 * hertz / f64::from(SAMPLE_RATE) * TAU;
-                let sample = f64::from(*s) * window;
-                (sum.0 + sample * angle.cos(), sum.1 + sample * angle.sin())
-            });
-        2.0 * step * x.hypot(y)
+        strength(&self.left, hertz)
+    }
+
+    /// The same for the right channel.
+    pub(super) fn strength_right(&self, hertz: f64) -> f64 {
+        strength(&self.right, hertz)
     }
 
     /// Share of the energy that lies between two frequencies, in decibels.
@@ -126,4 +119,16 @@ impl Heard {
         let all: f64 = self.left.iter().map(power).sum::<f64>() / self.left.len() as f64;
         10.0 * (band / all).log10()
     }
+}
+
+fn strength(samples: &[f32], hertz: f64) -> f64 {
+    let step = 1.0 / samples.len() as f64;
+    let (x, y) = samples.iter().enumerate().fold((0.0, 0.0), |sum, (i, s)| {
+        // A window keeps the neighbouring frequencies out.
+        let window = 1.0 - (i as f64 * step * TAU).cos();
+        let angle = i as f64 * hertz / f64::from(SAMPLE_RATE) * TAU;
+        let sample = f64::from(*s) * window;
+        (sum.0 + sample * angle.cos(), sum.1 + sample * angle.sin())
+    });
+    2.0 * step * x.hypot(y)
 }
