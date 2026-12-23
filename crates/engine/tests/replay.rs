@@ -1,15 +1,14 @@
 //! An engine restored from a snapshot continues exactly like one that was never interrupted.
 
-use soundscape_engine::{
-    Engine, Snapshot,
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
-    element::Element,
-    event::TimedEvent,
-    scenes::{Amount, ControlChange, LevelRange, Scene},
-    time::Tempo,
-};
+mod common;
 
-const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
+use common::{
+    level,
+    listener::{SECOND, Seen, listen},
+};
+use soundscape_engine::{
+    Engine, Snapshot, audio::StereoBlock, element::Element, event::TimedEvent, scenes::Scene,
+};
 
 fn render(engine: &mut Engine, blocks: usize) -> Vec<(StereoBlock, Vec<TimedEvent>)> {
     (0..blocks)
@@ -20,40 +19,39 @@ fn render(engine: &mut Engine, blocks: usize) -> Vec<(StereoBlock, Vec<TimedEven
         .collect()
 }
 
-fn set_level(engine: &mut Engine, element: Element, level: u16) {
-    let level = Amount::try_from(level).expect("a valid amount");
-    let range = LevelRange::new(level, level).expect("a valid range");
-    let change = ControlChange::Level { element, range };
-    engine.apply(change).expect("a valid change");
-}
-
-/// Compares an engine restored at this moment with the engine itself, for long enough to hear the
-/// next note and the repeats of the last one.
-fn assert_continues_exactly(engine: &Engine, moment: &str) {
-    let mut original = engine.clone();
-    let mut restored = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
-    assert_eq!(restored.time(), engine.time());
-    let original = render(&mut original, 18 * SECOND);
-    let restored = render(&mut restored, 18 * SECOND);
-    let difference = original.iter().zip(&restored).position(|(a, b)| a != b);
-    assert_eq!(difference, None, "{moment}: first different block");
-}
+/// Blocks between two snapshots. They fall into every phase of a note, a glide and a fade.
+const INTERVALS: [usize; 6] = [1, 700, 40, 1500, 3, 333];
 
 #[test]
-fn snapshot_continues_exactly() {
-    let mut engine = Engine::new(7, Scene::Everyday.controls());
-    render(&mut engine, SECOND);
-    assert_continues_exactly(&engine, "during an attack");
-    render(&mut engine, 12 * SECOND);
-    assert_continues_exactly(&engine, "in the middle of a tone");
-    engine
-        .apply(ControlChange::Tempo(Tempo::MAX))
-        .expect("a valid change");
-    render(&mut engine, SECOND);
-    assert_continues_exactly(&engine, "while the tempo glides");
-    set_level(&mut engine, Element::Drone, 0);
-    render(&mut engine, SECOND / 4);
-    assert_continues_exactly(&engine, "while an element fades out");
+fn snapshots_continue_exactly_at_any_moment() {
+    let mut original = Engine::new(7, Scene::Everyday.controls());
+    // Carries on from one snapshot after the other. What a snapshot forgets stays lost, so it is
+    // found even if it takes minutes to be heard.
+    let mut copy = original.clone();
+    let mut intervals = INTERVALS.into_iter().cycle();
+    let mut next_snapshot = 0;
+    let mut seen = Seen::default();
+    for block in 0..180 * SECOND {
+        if block % SECOND == 0 {
+            listen(&mut original, block / SECOND);
+            listen(&mut copy, block / SECOND);
+        }
+        if block == next_snapshot {
+            copy = Engine::restore(&copy.snapshot()).expect("a readable snapshot");
+            assert!(
+                copy.snapshot() == original.snapshot(),
+                "state at block {block}"
+            );
+            next_snapshot += intervals.next().expect("they go round");
+        }
+        assert!(original.render() == copy.render(), "sound of block {block}");
+        assert_eq!(original.events(), copy.events(), "block {block}");
+        original
+            .events()
+            .iter()
+            .for_each(|timed| seen.add(&timed.event));
+    }
+    seen.assert_varied();
 }
 
 #[test]
@@ -74,11 +72,12 @@ fn damaged_snapshot_is_refused() {
 
 #[test]
 fn moving_a_level_changes_no_notes() {
-    let play = |level: u16| {
+    let play = |thousandths: u16| {
         let mut engine = Engine::new(3, Scene::Everyday.controls());
         render(&mut engine, SECOND);
         for element in Element::ALL {
-            set_level(&mut engine, element, level);
+            let change = level(element, thousandths);
+            engine.apply(change).expect("a valid change");
         }
         let blocks = render(&mut engine, 40 * SECOND).into_iter();
         blocks.flat_map(|(_, events)| events).collect::<Vec<_>>()

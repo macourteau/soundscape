@@ -2,6 +2,8 @@
 
 #![allow(dead_code, reason = "each test file uses a part of it")]
 
+pub(crate) mod listener;
+
 use std::collections::HashMap;
 
 use soundscape_engine::{

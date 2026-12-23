@@ -1,0 +1,101 @@
+//! A listener who keeps changing the controls while the engine plays.
+
+use soundscape_engine::{
+    Engine,
+    audio::{BLOCK, SAMPLE_RATE},
+    element::Element,
+    event::Event,
+    harmony::{Mode, PitchClass},
+    instruments::InstrumentSet,
+    scenes::{BassStyle, ControlChange, LevelRange},
+    time::Tempo,
+};
+
+use super::amount;
+
+/// Blocks in one second.
+pub(crate) const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
+
+/// The elements that have a choice of instruments.
+const CHANGING: [Element; 6] = [
+    Element::TunedNoise,
+    Element::Drone,
+    Element::Pads,
+    Element::Bass,
+    Element::Bells,
+    Element::Leads,
+];
+
+/// The changes, in order. They go round: every control moves back and forth, and every element
+/// gets the next of its instruments.
+fn change(number: usize) -> ControlChange {
+    let round = number / 16;
+    let there = round.is_multiple_of(2);
+    let [low, high] = [100, 900].map(amount);
+    let moved = if there { high } else { low };
+    match number % 16 {
+        0 => ControlChange::Eventfulness(amount(1000)),
+        1 => ControlChange::Tempo(if there { Tempo::MAX } else { Tempo::MIN }),
+        2 => ControlChange::Key(PitchClass::D.up(round as u8 * 7)),
+        3 => ControlChange::Mode(Mode::ALL[round % Mode::ALL.len()]),
+        4 => ControlChange::Pulse(moved),
+        5 => ControlChange::Brightness(moved),
+        6 => ControlChange::Reverb(moved),
+        7 => ControlChange::Echo(moved),
+        8 if there => ControlChange::BassStyle(BassStyle::Plucked),
+        8 => ControlChange::BassStyle(BassStyle::Long),
+        9 => ControlChange::Level {
+            element: Element::Drone,
+            // Off every other time.
+            range: LevelRange::new(amount(0), amount(if there { 0 } else { 700 }))
+                .expect("a valid range"),
+        },
+        index => {
+            let element = CHANGING[index - 10];
+            let every = || InstrumentSet::all_for(element).iter();
+            let next = every().nth(round % every().count());
+            let allowed = next.into_iter().collect();
+            ControlChange::Instruments { element, allowed }
+        }
+    }
+}
+
+/// Makes the change that belongs to a second of the music.
+pub(crate) fn listen(engine: &mut Engine, second: usize) {
+    engine.apply(change(second)).expect("a valid change");
+}
+
+/// What happened in a stretch of music.
+#[derive(Debug, Default)]
+pub(crate) struct Seen {
+    chords: usize,
+    bells: usize,
+    leads: usize,
+    instruments: usize,
+}
+
+impl Seen {
+    pub(crate) fn add(&mut self, event: &Event) {
+        match event {
+            Event::Harmony(_) => self.chords += 1,
+            Event::Instrument { .. } => self.instruments += 1,
+            Event::NoteOn(note) if note.element == Element::Bells => self.bells += 1,
+            Event::NoteOn(note) if note.element == Element::Leads => self.leads += 1,
+            _ => {}
+        }
+    }
+
+    /// Fails unless there was some of everything.
+    pub(crate) fn assert_varied(&self) {
+        let Self {
+            chords,
+            bells,
+            leads,
+            instruments,
+        } = *self;
+        assert!(
+            chords.min(bells).min(leads) >= 6 && instruments >= 20,
+            "{self:?}"
+        );
+    }
+}
