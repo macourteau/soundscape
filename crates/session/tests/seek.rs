@@ -399,6 +399,36 @@ fn change_during_a_seek_forward_starts_from_the_branch_it_went_to() {
         (seconds(20), tempo(90)),
     ];
     host.assert_sounds_like(sparse(), &changes, 8);
+    // The stretch before it is that branch as well, without the change that was heard meanwhile.
+    host.seek(9);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(FADED);
+    host.assert_sounds_like(sparse(), &changes, 5);
+}
+
+#[test]
+fn return_works_even_if_playback_passes_its_target_before_it_is_ready() {
+    let mut host = host_with_changes();
+    host.seek(25);
+    host.play(3);
+    host.set(brightness(900));
+    host.play(1);
+    host.tell(Command::Return);
+    host.play_blocks(2 * SECOND);
+    assert_eq!(host.session.time(), seconds(31));
+    host.work();
+    host.play(FADED);
+    assert_eq!(host.session.time(), seconds(34));
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 5);
+    // The whole branch is back, not only its sound.
+    host.seek(26);
+    host.play(FADED);
+    assert_eq!(host.session.time(), seconds(30), "nothing changed since");
+    host.assert_sounds_like(sparse(), &changes, 3);
 }
 
 #[test]
