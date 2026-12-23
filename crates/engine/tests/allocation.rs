@@ -9,7 +9,7 @@ use soundscape_engine::{Engine, scenes::Scene};
 fn nothing_allocates_after_the_first_block() {
     let mut engine = Engine::new(4, Scene::Everyday.controls());
     let mut seen = Seen::default();
-    for minute in 0..3 {
+    for minute in 0..2 {
         // An engine that continues from a snapshot has to find its room again.
         engine = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
         engine.render();

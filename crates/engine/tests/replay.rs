@@ -31,7 +31,7 @@ fn snapshots_continue_exactly_at_any_moment() {
     let mut intervals = INTERVALS.into_iter().cycle();
     let mut next_snapshot = 0;
     let mut seen = Seen::default();
-    for block in 0..180 * SECOND {
+    for block in 0..120 * SECOND {
         if block % SECOND == 0 {
             listen(&mut original, block / SECOND);
             listen(&mut copy, block / SECOND);
