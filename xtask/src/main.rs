@@ -32,11 +32,18 @@ fn wasm() -> Result<()> {
         .parent()
         .context("xtask is not inside the workspace")?;
     let target = root.join("target/wasm");
+    // Panic messages name source files. The published file must not show where it was built.
+    let home = env::home_dir().context("the home directory is unknown")?;
+    let hide_home = format!("--remap-path-prefix={}=~", home.display());
     let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(root)
         .args(["build", "--release", "--package", "soundscape-wasm"])
         .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
         .arg(&target)
+        .arg("--config")
+        .arg(format!(
+            "target.wasm32-unknown-unknown.rustflags=[{hide_home:?}]"
+        ))
         .status()
         .context("cannot run cargo")?;
     ensure!(status.success(), "the WebAssembly build failed");
