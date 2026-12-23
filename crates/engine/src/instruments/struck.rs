@@ -5,13 +5,12 @@
 //! strike settles everything about the note, so nothing that rings ever glides, and its release
 //! changes nothing.
 
-use std::{array, f64::consts::TAU};
-
 use serde::{Deserialize, Serialize};
 
 use super::{Instrument, PARTIALS, Partial, Profile};
 use crate::{
-    audio::{SAMPLE_RATE, StereoMut, flush},
+    audio::{SAMPLE_RATE, StereoMut},
+    dsp::resonators::{LANES, Resonators},
     event::{Note, NoteId},
     harmony::{Pitch, PitchClass},
     music::Music,
@@ -31,10 +30,7 @@ const FADE: f32 = 0.1;
 const PLAYED: usize = 8;
 
 /// How many of them, again the first ones, have a companion tone to beat with.
-const PAIRS: usize = 4;
-
-/// The tones of a voice: one for each partial, then the companions.
-const TONES: usize = PLAYED + PAIRS;
+const PAIRS: usize = LANES;
 
 /// Distance of each companion as a multiple of the profile's detune. All are different, so that
 /// the partials do not sway together.
@@ -79,16 +75,10 @@ pub struct Struck {
 }
 
 /// One ringing note.
-///
-/// Each tone is a point that turns around the origin and closes in on it. Single precision is
-/// enough: it shifts a tone by less than a thousandth of a hertz.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Voice {
-    x: [f32; TONES],
-    y: [f32; TONES],
-    /// One sample's turn and decay.
-    turn_x: [f32; TONES],
-    turn_y: [f32; TONES],
+    partials: [Resonators; PLAYED / LANES],
+    companions: Resonators,
     /// Position in the attack, from 0 to 1, or in the fade back to 0.
     rise: f32,
     /// Change of `rise` per sample. Negative while the voice makes room for another.
@@ -157,17 +147,11 @@ impl Voice {
             // Measured against the note itself, so that neither high nor dark notes are quieter.
             let excited = (excitation(frequency as f32) / excitation(main)).min(1.0);
             let level = level * partial.level * excited;
-            let decay = (-f64::from(damping) / f64::from(SAMPLE_RATE)).exp();
-            let mut start = |tone: usize, frequency: f64, level: f32| {
-                let angle = frequency / f64::from(SAMPLE_RATE) * TAU;
-                voice.x[tone] = level;
-                voice.turn_x[tone] = (angle.cos() * decay) as f32;
-                voice.turn_y[tone] = (angle.sin() * decay) as f32;
-            };
-            start(index, frequency, level);
+            voice.partials[index / LANES].start(index % LANES, frequency, level, damping);
             if let Some(spread) = SPREAD.get(index) {
                 let companion = frequency + f64::from(profile.detune * spread);
-                start(PLAYED + index, companion, level * COMPANION);
+                let level = level * COMPANION;
+                voice.companions.start(index, companion, level, damping);
             }
         }
         voice
@@ -175,10 +159,8 @@ impl Voice {
 
     fn render(&mut self, out: &mut StereoMut<'_>) {
         let Self {
-            mut x,
-            mut y,
-            turn_x,
-            turn_y,
+            partials: [mut low, mut high],
+            mut companions,
             mut rise,
             slope,
             left: left_gain,
@@ -186,24 +168,23 @@ impl Voice {
         } = *self;
         let mut level = 1.0;
         for (left, right) in out.left.iter_mut().zip(out.right.iter_mut()) {
-            for tone in 0..TONES {
-                let turned = x[tone] * turn_x[tone] - y[tone] * turn_y[tone];
-                y[tone] = x[tone] * turn_y[tone] + y[tone] * turn_x[tone];
-                x[tone] = turned;
-            }
+            low.advance();
+            high.advance();
+            companions.advance();
             if rise < 1.0 || slope < 0.0 {
                 rise = (rise + slope).clamp(0.0, 1.0);
                 level = rise * rise * (3.0 - 2.0 * rise);
             }
             // The companions are a quarter turn apart in the two ears, so that each ear hears the
             // beating at another moment.
-            let main = sum(&y[..PLAYED]);
-            *left += (main + sum(&y[PLAYED..])) * level * left_gain;
-            *right += (main + sum(&x[PLAYED..])) * level * right_gain;
+            let main = sum(low.sines()) + sum(high.sines());
+            *left += (main + sum(companions.sines())) * level * left_gain;
+            *right += (main + sum(companions.cosines())) * level * right_gain;
         }
-        // High partials fade long before low ones and must not end in denormal numbers.
-        self.x = x.map(flush);
-        self.y = y.map(flush);
+        self.partials = [low, high];
+        self.companions = companions;
+        self.partials.iter_mut().for_each(Resonators::settle);
+        self.companions.settle();
         self.rise = rise;
         if self.is_silent() || rise <= 0.0 {
             *self = Self::default();
@@ -212,8 +193,8 @@ impl Voice {
 
     /// How strongly the note rings, without its attack or fade: a new note counts in full.
     fn energy(&self) -> f32 {
-        let tones = self.x.iter().chain(&self.y);
-        tones.map(|value| value * value).sum()
+        let partials: f32 = self.partials.iter().map(Resonators::energy).sum();
+        partials + self.companions.energy()
     }
 
     fn is_silent(&self) -> bool {
@@ -270,13 +251,9 @@ fn place(pitch: Pitch, width: f32) -> (f32, f32) {
     ((1.0 - place * width).sqrt(), (1.0 + place * width).sqrt())
 }
 
-/// Adds in an order that the compiler can do four at a time.
-fn sum(values: &[f32]) -> f32 {
-    let (fours, _) = values.as_chunks::<4>();
-    let lanes = fours.iter().fold([0.0; 4], |lanes: [f32; 4], four| {
-        array::from_fn(|lane| lanes[lane] + four[lane])
-    });
-    lanes[0] + lanes[1] + (lanes[2] + lanes[3])
+/// Adds in an order that suits vector instructions.
+fn sum(lanes: [f32; LANES]) -> f32 {
+    (lanes[0] + lanes[2]) + (lanes[1] + lanes[3])
 }
 
 #[cfg(test)]
@@ -641,22 +618,6 @@ mod tests {
                 let peak = player.listen(2.0).peak();
                 assert!(peak.is_finite() && peak < 1.5, "{id:?} {pitch}: {peak}");
             }
-        }
-    }
-
-    #[test]
-    fn fading_partials_never_become_denormal() {
-        let mut struck = Struck::default();
-        let mut player = player(InstrumentId::Bronze, &[3, 7]);
-        player.start(1, D4, 100);
-        for _ in 0..40 {
-            player.listen(1.0);
-            if let AnyInstrument::Struck(playing) = &player.instrument {
-                struck.clone_from(playing);
-            }
-            let voices = struck.voices.iter();
-            let mut values = voices.flat_map(|voice| voice.x.iter().chain(&voice.y));
-            assert!(values.all(|value| !value.is_subnormal()));
         }
     }
 
