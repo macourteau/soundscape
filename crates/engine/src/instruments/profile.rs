@@ -42,6 +42,10 @@ pub struct Profile {
     /// How far the filter is open, from 0 to 1. The listener's control moves it.
     pub brightness: f32,
 
+    /// How fast noise gets weaker towards the top: its strength falls with this power of the
+    /// frequency.
+    pub slope: f32,
+
     /// How far partials swell and fade, each on its own, from 0 to 1.
     pub motion: f32,
     /// Seconds that such a swell lasts, about.
@@ -74,6 +78,7 @@ impl Profile {
         sweep: 0.0,
         sweep_time: 1.0,
         brightness: 0.5,
+        slope: 0.85,
         motion: 0.0,
         motion_time: 30.0,
         tide: 0.0,
@@ -81,6 +86,32 @@ impl Profile {
         reverb_send: 0.0,
         echo_send: 0.0,
     };
+
+    /// The profile at a moment of its drift. `place` says where a setting is between its limits,
+    /// from -1 to 1, given its name and the seconds it takes from one point to the next.
+    ///
+    /// These times differ, so that no two settings turn around together.
+    #[must_use]
+    pub fn drifted(&self, limits: &Drift, place: impl Fn(&str, u32) -> f32) -> Self {
+        let moved = |limit: f32, name, seconds| {
+            if limit > 0.0 {
+                limit * place(name, seconds)
+            } else {
+                0.0
+            }
+        };
+        let factor = |limit, name, seconds| moved(limit, name, seconds).exp2();
+        Self {
+            attack: self.attack * factor(limits.attack, "attack", 210),
+            release: self.release * factor(limits.release, "release", 170),
+            cutoff: self.cutoff * factor(limits.cutoff, "cutoff", 130),
+            slope: self.slope + moved(limits.slope, "slope", 70),
+            motion: self.motion + moved(limits.motion, "motion", 100),
+            motion_time: self.motion_time * factor(limits.motion_time, "motion time", 150),
+            tide: self.tide + moved(limits.tide, "tide", 110),
+            ..*self
+        }
+    }
 
     /// Octaves by which the tide opens the filter at a moment.
     pub(super) fn tide(&self, transport: Transport) -> f32 {
@@ -96,6 +127,41 @@ impl Profile {
         let octaves = octaves + (self.brightness - 0.5) * BRIGHTNESS_RANGE;
         LowPassResponse::new(self.cutoff * octaves.exp2(), self.resonance)
     }
+}
+
+/// How far settings of a [`Profile`] move by themselves, to either side of their value.
+///
+/// They take minutes. A setting that moves faster in another way, such as the filter of a drone
+/// with its tide, should not drift as well.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drift {
+    /// Octaves: 1 lets the attack get half and twice as long.
+    pub attack: f32,
+    /// Octaves.
+    pub release: f32,
+    /// Octaves.
+    pub cutoff: f32,
+    /// In the unit of [`Profile::slope`].
+    pub slope: f32,
+    /// In the unit of [`Profile::motion`].
+    pub motion: f32,
+    /// Octaves.
+    pub motion_time: f32,
+    /// In the unit of [`Profile::tide`].
+    pub tide: f32,
+}
+
+impl Drift {
+    /// Nothing moves.
+    pub const NONE: Self = Self {
+        attack: 0.0,
+        release: 0.0,
+        cutoff: 0.0,
+        slope: 0.0,
+        motion: 0.0,
+        motion_time: 0.0,
+        tide: 0.0,
+    };
 }
 
 /// One sine of a sound, or one band of tuned noise.

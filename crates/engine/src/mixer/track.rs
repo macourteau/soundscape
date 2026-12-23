@@ -5,11 +5,13 @@ use serde::{Deserialize, Serialize};
 use super::BusId;
 use crate::{
     audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
+    chance::Chance,
     dsp::StereoDelay,
     effects::{EffectChain, SlotSettings, total_latency},
     event::{Note, NoteId},
     instruments::{AnyInstrument, InstrumentId, Profile},
     music::Music,
+    time::{SampleTime, seconds},
 };
 
 /// Blocks in a quick fade: half a second.
@@ -17,6 +19,9 @@ const FADE: u16 = (SAMPLE_RATE as usize / BLOCK / 2) as u16;
 
 /// An outgoing track is removed once its effects are quieter than this, 100 dB below full scale.
 const SILENT: f32 = 1e-5;
+
+/// Samples for which the drifting settings stay as they are: 85 ms, in which they hardly move.
+const TUNED_FOR: u64 = 32 * BLOCK as u64;
 
 /// One running instrument with its own effects.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,14 +33,36 @@ pub(super) struct Track {
     align: StereoDelay,
     /// Blocks that remain of a quick fade, once one has begun.
     fade: Option<u16>,
+    /// The settings at this moment of their drift. Computed again after a snapshot.
+    #[serde(skip)]
+    tuned: Tuned,
     /// The sound of the current block, before the element's level.
     #[serde(skip)]
     pub(super) out: StereoBlock,
 }
 
+/// A profile and the stretch of [`TUNED_FOR`] samples that it is for.
+#[derive(Debug, Clone)]
+struct Tuned {
+    stretch: Option<u64>,
+    profile: Profile,
+}
+
+impl Default for Tuned {
+    fn default() -> Self {
+        Self {
+            stretch: None,
+            profile: Profile::PLAIN,
+        }
+    }
+}
+
 impl Track {
-    pub(super) fn new(id: InstrumentId) -> Self {
-        Self::with_effects(id, id.definition().effects, Self::latency())
+    /// A silent track that is ready to be played.
+    pub(super) fn new(id: InstrumentId, chance: Chance, now: SampleTime) -> Self {
+        let mut track = Self::with_effects(id, id.definition().effects, Self::latency());
+        track.tune(chance, now);
+        track
     }
 
     /// Samples by which every track is late. It is that of the instrument whose effects look ahead
@@ -52,25 +79,40 @@ impl Track {
             effects: EffectChain::new(effects),
             align: StereoDelay::new(latency - total_latency(effects)),
             fade: None,
+            tuned: Tuned::default(),
             out: StereoBlock::SILENCE,
         }
     }
 
     /// Buses that get a copy of the track, and at what level.
     pub(super) const fn sends(&self) -> [(BusId, f32); 2] {
-        let profile = self.profile();
+        let profile = &self.tuned.profile;
         [
             (BusId::Reverb, profile.reverb_send),
             (BusId::Echo, profile.echo_send),
         ]
     }
 
-    const fn profile(&self) -> &'static Profile {
-        &self.id.definition().profile
+    /// Lets the settings drift to where they are in the block that starts now. They depend on
+    /// nothing but the element, the seed and the time.
+    pub(super) fn tune(&mut self, chance: Chance, now: SampleTime) {
+        let stretch = now.0 / TUNED_FOR;
+        if self.tuned.stretch == Some(stretch) {
+            return;
+        }
+        let definition = self.id.definition();
+        let time = SampleTime(stretch * TUNED_FOR);
+        let place = |name: &str, period| {
+            2.0 * chance.wander(definition.element, name, seconds(period), time) - 1.0
+        };
+        self.tuned = Tuned {
+            stretch: Some(stretch),
+            profile: definition.profile.drifted(&definition.drift, place),
+        };
     }
 
     pub(super) fn note_on(&mut self, note: Note, brightness: f32, music: &Music) {
-        let profile = brightened(self.profile(), brightness);
+        let profile = brightened(&self.tuned.profile, brightness);
         self.instrument.get_mut().note_on(note, &profile, music);
     }
 
@@ -80,7 +122,7 @@ impl Track {
 
     /// Renders part of the current block.
     pub(super) fn render(&mut self, part: Range<usize>, brightness: f32, music: &Music) {
-        let profile = brightened(self.profile(), brightness);
+        let profile = brightened(&self.tuned.profile, brightness);
         self.instrument
             .get_mut()
             .render(&profile, music, self.out.slice_mut(part));
@@ -132,6 +174,43 @@ mod tests {
     };
 
     #[test]
+    fn settings_drift_slowly_between_their_limits() {
+        let settings = |id: InstrumentId| -> Vec<Profile> {
+            let chance = Chance::new(1);
+            let mut track = Track::new(id, chance, SampleTime(0));
+            let profile = |second| {
+                track.tune(chance, SampleTime(seconds(second)));
+                track.tuned.profile
+            };
+            (0..3600).map(profile).collect()
+        };
+        let check = |settings: &[f32], limits: Range<f32>| {
+            let width = limits.end - limits.start;
+            let low = settings.iter().copied().fold(f32::MAX, f32::min);
+            let high = settings.iter().copied().fold(f32::MIN, f32::max);
+            assert!(limits.contains(&low) && limits.contains(&high));
+            assert!(high - low > width * 0.7, "{low} to {high} of {limits:?}");
+            let fastest = settings.windows(2).map(|w| (w[1] - w[0]).abs());
+            assert!(fastest.fold(0.0, f32::max) < width * 0.025);
+        };
+        let noise = settings(InstrumentId::Brown).into_iter();
+        check(&noise.map(|p| p.slope).collect::<Vec<_>>(), 0.65..1.05);
+        let bass = settings(InstrumentId::Round);
+        let longer = |limit: f32| limit.exp2();
+        let releases: Vec<_> = bass.iter().map(|p| p.release).collect();
+        check(&releases, 1.8 * longer(-0.5)..1.8 * longer(0.5));
+        let attacks: Vec<_> = bass.iter().map(|p| p.attack).collect();
+        check(&attacks, 0.15 * longer(-0.8)..0.15 * longer(0.8));
+        assert!(bass.iter().all(|p| p.motion <= 0.0 && p.tide <= 0.0));
+        let drone = settings(InstrumentId::SlowOrgan);
+        let tides: Vec<_> = drone.iter().map(|p| p.tide).collect();
+        check(&tides, 0.1..0.7);
+        let motions: Vec<_> = drone.iter().map(|p| p.motion).collect();
+        check(&motions, 0.4..0.7);
+        assert!(drone.iter().all(|p| (p.cutoff - 700.0).abs() < 1e-3));
+    }
+
+    #[test]
     fn tracks_are_equally_late_whatever_their_effects() {
         // Far below its ceiling, a limiter does nothing but look ahead.
         let limiter = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
@@ -141,6 +220,7 @@ mod tests {
         let latency = 2 * limiter.effect.latency() + 5;
         let heard = [&[][..], &[limiter], &[limiter, limiter]].map(|effects| {
             let mut track = Track::with_effects(InstrumentId::Rubber, effects, latency);
+            track.tune(Chance::new(1), SampleTime(0));
             let note = Note {
                 id: NoteId(1),
                 element: Element::Bass,

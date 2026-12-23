@@ -27,11 +27,7 @@ pub(super) fn gain(level: f32) -> f32 {
 /// It depends on nothing but the arguments, so it needs no state and replays exactly.
 pub(crate) fn wander(range: LevelRange, element: Element, chance: Chance, time: SampleTime) -> f32 {
     let (low, high) = (range.low().fraction(), range.high().fraction());
-    let point = |slot| chance.choose(element, slot, "level", 1 << 16) as f32 / 65_535.0;
-    let slot = time.0 / WANDER_SLOT;
-    let progress = (time.0 % WANDER_SLOT) as f32 / WANDER_SLOT as f32;
-    let eased = progress * progress * (3.0 - 2.0 * progress);
-    let position = point(slot) + (point(slot + 1) - point(slot)) * eased;
+    let position = chance.wander(element, "level", WANDER_SLOT, time);
     low + (high - low) * position
 }
 

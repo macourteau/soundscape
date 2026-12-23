@@ -23,7 +23,6 @@ use crate::{
     effects::{EffectChain, total_latency},
     element::PerElement,
     event::{Event, TimedEvent},
-    instruments::InstrumentId,
     music::Music,
     scenes::Controls,
     time::SampleTime,
@@ -153,7 +152,7 @@ impl Mixer {
     /// Renders every instrument, applying each event exactly on its sample.
     fn render_tracks(&mut self, now: Transport, events: &[TimedEvent], brightness: f32) {
         for (_, tracks) in self.tracks.iter_mut() {
-            tracks.start_block();
+            tracks.start_block(self.chance, now.time());
         }
         let mut rendered = 0;
         for timed in events {
@@ -187,7 +186,10 @@ impl Mixer {
             Event::Instrument {
                 element,
                 instrument,
-            } => self.tracks[element].start_instrument(instrument),
+            } => {
+                let track = Track::new(instrument, self.chance, self.music.transport.time());
+                self.tracks[element].start(track);
+            }
             Event::NoteOn(note) => {
                 if let Some(track) = self.tracks[note.element].0.last_mut() {
                     track.note_on(note, brightness, &self.music);
@@ -223,18 +225,18 @@ impl Tracks {
     /// two that fade out quickly. More need several changes of instrument within half a second.
     const ROOM: usize = 4;
 
-    /// Gives later notes to this instrument. The previous one becomes the outgoing track, and a
+    /// Gives later notes to this track. The previous one becomes the outgoing track, and a
     /// track that was still outgoing has to make room for it.
-    fn start_instrument(&mut self, instrument: InstrumentId) {
+    fn start(&mut self, track: Track) {
         if let Some((_, outgoing)) = self.0.split_last_mut() {
             outgoing.iter_mut().for_each(Track::fade_out);
         }
-        self.0.push(Track::new(instrument));
+        self.0.push(track);
     }
 
     /// Removes outgoing tracks that are over, empties the others for a new block and makes room for
     /// new ones, which only the first block of an engine has to do.
-    fn start_block(&mut self) {
+    fn start_block(&mut self, chance: Chance, now: SampleTime) {
         let mut remaining = self.0.len();
         self.0.retain(|track| {
             remaining -= 1;
@@ -242,6 +244,7 @@ impl Tracks {
         });
         for track in &mut self.0 {
             track.out.clear();
+            track.tune(chance, now);
         }
         self.0.reserve(Self::ROOM.saturating_sub(self.0.len()));
     }
@@ -259,6 +262,7 @@ mod tests {
         element::Element,
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
+        instruments::InstrumentId,
         scenes::{Amount, ControlChange, LevelRange, Scene},
         test_sound::{level_at, noise, peak, run_chain, scaled, sine, steepest_step},
     };

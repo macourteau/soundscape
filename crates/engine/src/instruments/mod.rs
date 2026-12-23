@@ -31,7 +31,7 @@ use crate::{
 use gliding::Gliding;
 use harmonic::Harmonic;
 use noise::Noise;
-pub use profile::{PARTIALS, Partial, Profile, harmonics};
+pub use profile::{Drift, PARTIALS, Partial, Profile, harmonics};
 use struck::Struck;
 use tuned_noise::TunedNoise;
 
@@ -64,6 +64,8 @@ pub struct Definition {
     pub element: Element,
     /// Its settings.
     pub profile: Profile,
+    /// How far they move by themselves.
+    pub drift: Drift,
     /// The effects on its track, in order.
     pub effects: &'static [SlotSettings],
 }
@@ -325,6 +327,26 @@ mod tests {
             };
             let loudness = player.play(seconds).loudness();
             assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
+        }
+    }
+
+    #[test]
+    fn drift_is_no_volume_control_and_never_trembles() {
+        for id in held().filter(|id| id.definition().profile.sustain > 0.0) {
+            let [usual, low, high] = [0.0, -1.0, 1.0].map(|place| {
+                let mut player = playing(id);
+                let definition = id.definition();
+                player.profile = definition.profile.drifted(&definition.drift, |_, _| place);
+                player.play(player.profile.attack * 2.5);
+                let heard = player.play(60.0);
+                let depth = heard.tremble();
+                assert!(depth < 0.025, "{id:?} at {place}: {depth}");
+                heard.loudness()
+            });
+            for loudness in [low, high] {
+                let louder = loudness - usual;
+                assert!(louder.abs() < 1.2, "{id:?}: {louder} dB");
+            }
         }
     }
 

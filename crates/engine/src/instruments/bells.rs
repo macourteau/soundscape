@@ -1,6 +1,6 @@
 //! Bells: soft strikes that ring for many seconds and overlap.
 
-use super::{Definition, Profile, struck::ringing};
+use super::{Definition, Drift, Profile, struck::ringing};
 use crate::element::Element;
 
 /// A struck glass bowl.
@@ -22,6 +22,11 @@ pub(super) const SMALL_GLASS: Definition = Definition {
         reverb_send: 0.6,
         echo_send: 0.45,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.4,
+        cutoff: 0.4,
+        ..Drift::NONE
     },
     effects: &[],
 };
@@ -50,6 +55,11 @@ pub(super) const BRONZE: Definition = Definition {
         reverb_send: 0.55,
         echo_send: 0.35,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.4,
+        cutoff: 0.4,
+        ..Drift::NONE
     },
     effects: &[],
 };
