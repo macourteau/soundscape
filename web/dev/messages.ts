@@ -10,3 +10,11 @@ export interface LoadProgress {
   /** Sound rendered in the background since the start, in seconds. */
   seconds: number;
 }
+
+/** What the Worker that saves a timeline reports. */
+export interface PrepareProgress {
+  /** Minutes played and handed over for saving. */
+  minutes: number;
+  /** Whether everything is saved. */
+  done: boolean;
+}

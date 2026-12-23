@@ -1,4 +1,5 @@
 import { ChunkQueue } from './chunk-queue';
+import type { PlayerMessage } from './messages';
 
 /** Render calls between reports: about a quarter of a second. */
 const REPORT_EVERY = 94;
@@ -14,8 +15,9 @@ class Player extends AudioWorkletProcessor {
       const queue = new ChunkQueue((used) => {
         chunks.postMessage(used, [used.buffer]);
       });
-      chunks.onmessage = ({ data }: MessageEvent<Float32Array<ArrayBuffer>>) => {
-        queue.push(data);
+      chunks.onmessage = ({ data }: MessageEvent<PlayerMessage>) => {
+        if (Array.isArray(data)) queue.replace(data);
+        else queue.push(data);
       };
       this.#queue = queue;
     };
@@ -25,6 +27,7 @@ class Player extends AudioWorkletProcessor {
     const [left, right] = outputs[0] ?? [];
     if (this.#queue && left && right) {
       const gapBegins = this.#queue.read(left, right);
+      if (!this.#queue.started) return true;
       this.#calls++;
       if (gapBegins || this.#calls % REPORT_EVERY === 0) {
         this.port.postMessage(this.#queue.report());

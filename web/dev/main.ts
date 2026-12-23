@@ -1,8 +1,8 @@
 import type { PlayerReport } from '../audio/chunk-queue';
-import type { ControlChange, Update } from '../audio/messages';
+import type { Command, SeekChoice, TimedEvent, Update } from '../audio/messages';
 import { Playback } from '../audio/playback';
 import { createCompanion } from './companion';
-import type { LoadProgress, LoadRequest } from './messages';
+import type { LoadProgress, LoadRequest, PrepareProgress } from './messages';
 
 const FRAMES_PER_MS = 48;
 
@@ -39,10 +39,9 @@ let analyser: AnalyserNode | undefined;
 // ---------------------------------------------------------------- playback
 
 function start(): Playback {
-  const created = new Playback(1, { onUpdates, onReport, onFailure }, worker);
+  const listener = { onUpdates, onReport, onStart, onNotSaving, onFailure };
+  const created = new Playback(1, listener, worker);
   created.setVolume(volume.valueAsNumber);
-  sendDrone(created);
-  sendTempo(created);
   analyser = new AnalyserNode(created.context);
   created.output.connect(analyser);
   created.context.addEventListener('statechange', () => {
@@ -74,29 +73,25 @@ function request(playing: boolean): void {
   });
 }
 
-function send(to: Playback | undefined, change: ControlChange): void {
-  to?.send({ setControl: change }).catch((error: unknown) => {
+function expectDone(command: Promise<void> | undefined): void {
+  command?.catch((error: unknown) => {
     note(`Refused: ${String(error)}`);
   });
 }
 
-function sendDrone(to = playback): void {
-  const level = drone.checked ? 600 : 0;
-  send(to, { level: { element: 'drone', range: { low: level, high: level } } });
-}
-
-function sendTempo(to = playback): void {
-  send(to, { tempo: tempo.valueAsNumber * 1000 });
+function send(command: Command): void {
+  expectDone(playback?.send(command));
 }
 
 playButton.addEventListener('click', () => {
   request(!playback?.playing);
 });
 drone.addEventListener('change', () => {
-  sendDrone();
+  const level = drone.checked ? 600 : 0;
+  send({ setControl: { level: { element: 'drone', range: { low: level, high: level } } } });
 });
 tempo.addEventListener('change', () => {
-  sendTempo();
+  send({ setControl: { tempo: tempo.valueAsNumber * 1000 } });
 });
 volume.addEventListener('input', () => {
   playback?.setVolume(volume.valueAsNumber);
@@ -108,6 +103,53 @@ load.addEventListener('change', () => {
 useCompanion.addEventListener('change', () => {
   if (playback?.playing) request(true);
 });
+
+// ---------------------------------------------------------------- seeking
+
+const FRAMES_PER_SECOND = 48_000;
+const target = find('target', HTMLInputElement);
+let planned: TimedEvent[] = [];
+
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-back]')) {
+  button.addEventListener('click', () => {
+    expectDone(playback?.seekBack(Number(button.dataset.back)));
+  });
+}
+for (const button of document.querySelectorAll<HTMLButtonElement>('[data-choice]')) {
+  button.addEventListener('click', () => {
+    send({ choose: button.dataset.choice as SeekChoice });
+  });
+}
+find('go', HTMLButtonElement).addEventListener('click', () => {
+  expectDone(playback?.seek(target.valueAsNumber * FRAMES_PER_SECOND));
+});
+find('cancel', HTMLButtonElement).addEventListener('click', () => {
+  send('cancelSeek');
+});
+find('return', HTMLButtonElement).addEventListener('click', () => {
+  send('return');
+});
+find('prepare', HTMLButtonElement).addEventListener('click', () => {
+  const preparing = new Worker(new URL('./prepare.ts', import.meta.url), { type: 'module' });
+  preparing.addEventListener('message', ({ data }: MessageEvent<PrepareProgress>) => {
+    show('prepared', `${data.minutes} min${data.done ? ', done' : ''}`);
+    // Its hold on the storage ends with it.
+    if (data.done) preparing.terminate();
+  });
+});
+
+function inSeconds(time: number): string {
+  return `${(time / FRAMES_PER_SECOND).toFixed(1)} s`;
+}
+
+function onStart(opening: string): void {
+  show('opening', opening);
+}
+
+function onNotSaving(reason: string): void {
+  show('saving', `no: ${reason}`);
+  note(`Not saving: ${reason}`);
+}
 
 // ---------------------------------------------------------------- measurements
 
@@ -131,6 +173,7 @@ function onReport(next: PlayerReport): void {
 
 function showMeasurements(): void {
   if (!report) return;
+  show('position', inSeconds(playback?.position ?? 0));
   const ms = (frames: number) => `${Math.round(frames / FRAMES_PER_MS)} ms`;
   show('played', `${Math.round((report.playedFrames - zero.playedFrames) / 48_000)} s`);
   show('gaps', String(report.gaps - zero.gaps));
@@ -167,9 +210,50 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function onUpdates(updates: Update[]): void {
-  for (const { event } of updates) {
-    if ('tempo' in event.event) continue;
-    note(`At ${(event.time / 48_000).toFixed(2)} s: ${JSON.stringify(event.event)}`);
+  for (const update of updates) follow(update);
+  show('planned', String(planned.filter(({ event }) => 'noteOn' in event).length));
+}
+
+function follow(update: Update): void {
+  if (update === 'seekFailed') {
+    note('The seek failed');
+  } else if ('event' in update) {
+    const { time, event } = update.event;
+    if (!('tempo' in event)) note(`At ${inSeconds(time)}: ${JSON.stringify(event)}`);
+    planned = planned.filter((next) => next.time > time);
+  } else if ('planned' in update) {
+    const { from, events } = update.planned;
+    planned = [...planned.filter(({ time }) => time < from), ...events];
+  } else if ('cut' in update) {
+    note(`A branch starts at ${inSeconds(update.cut)}`);
+    planned = planned.filter(({ time }) => time < update.cut);
+  } else if ('timeline' in update) {
+    const { end, events, changes } = update.timeline;
+    note(`Timeline up to ${inSeconds(end)}: ${events.length} events, ${changes.length} changes`);
+    planned = [];
+  } else if ('controls' in update) {
+    for (const change of update.controls) {
+      if ('tempo' in change) tempo.valueAsNumber = change.tempo / 1000;
+      if ('level' in change && change.level.element === 'drone') {
+        drone.checked = change.level.range.high > 0;
+      }
+    }
+  } else if ('change' in update) {
+    const { time, change } = update.change;
+    note(`At ${inSeconds(time)}: ${JSON.stringify(change)}`);
+  } else if ('moved' in update) {
+    note(`Playback moves to ${inSeconds(update.moved.time)}`);
+  } else if ('seek' in update) {
+    const seek = update.seek;
+    const state = seek?.asking ? 'asking' : 'on its way';
+    show('seek', seek ? `to ${inSeconds(seek.target)}, ${state}, ${seek.percent}% ready` : 'none');
+  } else if ('offer' in update) {
+    const offer = update.offer;
+    const choices = offer?.choices ? ', or choose differently' : '';
+    show('offer', offer ? `return to ${inSeconds(offer.origin)}${choices}` : 'none');
+  } else if ('reach' in update) {
+    show('reach', inSeconds(update.reach.earliest));
+    if (update.reach.saved) show('saving', 'yes');
   }
 }
 
@@ -187,7 +271,7 @@ navigator.mediaSession.metadata = new MediaMetadata({ title: 'Playback checks' }
 const mediaActions: [MediaSessionAction, () => void][] = [
   ['play', () => { request(true); }],
   ['pause', () => { request(false); }],
-  ['previoustrack', () => undefined],
+  ['previoustrack', () => { expectDone(playback?.seekBack(30)); }],
   ['nexttrack', () => undefined],
 ];
 for (const [action, act] of mediaActions) {

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
-import type { Command, Update } from './messages';
+import type { Command, ControlChange, Update } from './messages';
 import { initSync, LiveSession } from './wasm/soundscape_wasm';
 
 const BLOCK = 128;
@@ -14,7 +14,7 @@ const INAUDIBLE = 1e-5;
 
 const script = {
   seed: 7,
-  blocks: 50 * BLOCKS_PER_SECOND,
+  blocks: 65 * BLOCKS_PER_SECOND,
   commands: [
     [5 * BLOCKS_PER_SECOND, { setControl: { tempo: 97_000 } }],
     [20 * BLOCKS_PER_SECOND, { setControl: { key: 9 } }],
@@ -27,6 +27,8 @@ const script = {
       45 * BLOCKS_PER_SECOND,
       { setControl: { level: { element: 'drone', range: { low: 600, high: 600 } } } },
     ],
+    [50 * BLOCKS_PER_SECOND, { seek: { to: 28 * 48_000, hidden: true } }],
+    [58 * BLOCKS_PER_SECOND, { choose: 'keepCurrent' }],
   ] satisfies [number, Command][],
 };
 
@@ -37,11 +39,12 @@ beforeAll(() => {
 
 /** Plays the script in this process. Samples alternate between left and right. */
 function playInWasm(): { audio: Float32Array; updates: Update[] } {
-  const session = new LiveSession(script.seed);
+  const session = new LiveSession(script.seed, [], false);
   const audio = new Float32Array(script.blocks * BLOCK * 2);
   const block = new Float32Array(BLOCK * 2);
   for (let index = 0; index < script.blocks; index++) {
     for (const [at, command] of script.commands) if (at === index) session.execute(command);
+    while (session.work() !== 'done') continue;
     session.render(block);
     for (let i = 0; i < BLOCK; i++) {
       audio[2 * (index * BLOCK + i)] = block[i] ?? NaN;
@@ -75,7 +78,11 @@ test('the browser build plays the same session as the native one', { timeout: 12
   const wasm = playInWasm();
 
   expect(wasm.updates).toEqual(native.updates);
-  expect(wasm.updates.filter(({ event }) => 'noteOn' in event.event).length).toBeGreaterThan(2);
+  const notes = wasm.updates.filter(
+    (update) => typeof update === 'object' && 'event' in update && 'noteOn' in update.event.event,
+  );
+  expect(notes.length).toBeGreaterThan(2);
+  expect(wasm.updates).toContainEqual({ cut: expect.any(Number) as number });
 
   expect(wasm.audio.length).toBe(native.audio.length);
   let loudest = 0;
@@ -96,15 +103,21 @@ describe('an invalid command is refused with a reason', () => {
     [{ setControl: { instruments: { element: 'bells', allowed: ['slowOrgan'] } } }, /cannot use/],
     [{ setControl: { volume: 1 } }, /volume/],
   ])('%j', (command, reason) => {
-    const session = new LiveSession(1);
+    const session = new LiveSession(1, [], false);
     expect(() => {
       session.execute(command as Command);
     }).toThrow(reason);
   });
 });
 
+test('settings of another build are taken over as far as this one knows them', () => {
+  const settings = [{ tempo: 90_000 }, { warmth: 3 }, { tempo: 5 }] as ControlChange[];
+  const session = new LiveSession(1, settings, true);
+  expect(session.takeSave()?.settings).toContainEqual({ tempo: 90_000 });
+});
+
 test('a chunk must hold whole blocks', () => {
   expect(() => {
-    new LiveSession(1).render(new Float32Array(BLOCK));
+    new LiveSession(1, [], false).render(new Float32Array(BLOCK));
   }).toThrow(/whole number of blocks/);
 });

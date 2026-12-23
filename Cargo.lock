@@ -531,6 +531,7 @@ dependencies = [
 name = "soundscape-session"
 version = "0.1.0"
 dependencies = [
+ "postcard",
  "serde",
  "serde_json",
  "soundscape-engine",
