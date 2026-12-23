@@ -19,3 +19,9 @@
 | 15 | Media keys: a nearly silent audio element plays alongside, if the first build step confirms browsers need it | design reviews | Both reviewers say browsers give media keys only to pages playing a media element |
 | 16 | An echo longer than 2 seconds uses the next shorter note value | design review | Keeps the echo on the beat within its memory |
 | 17 | The page uses React and Vite; the timeline is drawn on a canvas outside React's rendering | owner, design | Playback updates must not re-render the page |
+| 18 | More libraries: `serde` and `postcard` (snapshots), `tsify` and `serde-wasm-bindgen` (typed page messages), `thiserror`, `anyhow`, `js-sys` | implement, step 1 | Standard choices for these jobs; the page's types are generated from the Rust ones |
+| 19 | TypeScript 6.0, not 7 | implement, step 1 | The lint tools do not support 7 yet |
+| 20 | The seed is 32-bit | implement, step 1 | JavaScript numbers hold it exactly |
+| 21 | Levels wander as a function of seed and time | implement, step 1 | Needs no stored state, so it replays exactly |
+| 22 | Continuous elements, noise included, play long held notes | implement, step 1 | One kind of event for every element |
+| 23 | When the tempo changes, the echo fades between the two delay times | implement, step 1 | Moving a delay bends its pitch |

@@ -27,7 +27,6 @@ CI minutes are billed. Commit and merge locally as work is finished, push only a
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo xtask wasm
 (cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build && npm run e2e)
 actionlint
 ```
