@@ -3,8 +3,9 @@
   "compilerOptions": {
     "tsBuildInfoFile": "./node_modules/.cache/tsconfig.page.tsbuildinfo",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "jsx": "react-jsx"
   },
-  "include": ["src", "audio/playback.ts", "audio/messages.ts", "dev"],
+  "include": ["src", "audio/playback.ts", "audio/messages.ts", "dev", "scripted"],
   "exclude": ["dev/worker.ts"]
 }

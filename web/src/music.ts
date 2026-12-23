@@ -1,0 +1,80 @@
+import type { Chord, HarmonicPlan, InstrumentId, Mode, SoundElement } from './session/messages';
+
+export const KEYS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+
+/** From the brightest to the darkest. */
+export const MODES: readonly Mode[] = [
+  'lydian',
+  'major',
+  'mixolydian',
+  'dorian',
+  'minor',
+  'phrygian',
+];
+
+/** Every instrument with its element and its name on the page. */
+const INSTRUMENTS: Record<InstrumentId, readonly [SoundElement, string]> = {
+  brown: ['noise', 'Brown'],
+  airy: ['tunedNoise', 'Airy'],
+  glassy: ['tunedNoise', 'Glassy'],
+  slowOrgan: ['drone', 'Slow organ'],
+  softReed: ['drone', 'Soft reed'],
+  warmAnalogue: ['pads', 'Warm analogue'],
+  bowedMetal: ['pads', 'Bowed metal'],
+  round: ['bass', 'Round'],
+  rubber: ['bass', 'Rubber'],
+  sub: ['bass', 'Sub'],
+  smallGlass: ['bells', 'Small glass'],
+  bronze: ['bells', 'Bronze'],
+  softPluck: ['leads', 'Soft pluck'],
+  glidingSine: ['leads', 'Gliding sine'],
+};
+
+export function instrumentName(instrument: InstrumentId): string {
+  return INSTRUMENTS[instrument][1];
+}
+
+/** Every instrument that can play an element. */
+export function instrumentsOf(element: SoundElement): InstrumentId[] {
+  const all = Object.keys(INSTRUMENTS) as InstrumentId[];
+  return all.filter((instrument) => INSTRUMENTS[instrument][0] === element);
+}
+
+/** Semitones from one pitch or pitch class up to another, without octaves. */
+export function semitonesAbove(lower: number, pitch: number): number {
+  return (((pitch - lower) % 12) + 12) % 12;
+}
+
+/** The usual short name of a chord, such as Dm7. */
+export function chordName({ root, tones }: Chord): string {
+  const has = new Set(tones.map((tone) => semitonesAbove(root, tone)));
+  const minor = has.has(3);
+  const third = minor || has.has(4);
+  const seventh = has.has(11) ? 'maj' : has.has(10) ? '' : undefined;
+
+  let name = (KEYS[root] ?? '?') + (minor ? 'm' : '');
+  if (seventh !== undefined) {
+    const highest = third && has.has(5) ? '11' : has.has(2) && third ? '9' : '7';
+    name += seventh + highest;
+  } else if (has.has(9)) {
+    name += '6';
+  }
+  if (!third) {
+    if (has.has(5)) return `${name}sus4`;
+    if (has.has(2)) return `${name}sus2`;
+    return seventh === undefined && !has.has(9) ? `${name}5` : name;
+  }
+  if (seventh === undefined && has.has(2)) name += has.has(9) ? '/9' : 'add9';
+  return has.has(7) || !has.has(6) ? name : `${name}♭5`;
+}
+
+/** The colours of the page's harmony. */
+export const HUES = 4;
+
+/** By semitones above the key note. Chords that share most of their notes share a colour. */
+const HUE_OF_DEGREE = [0, 3, 3, 2, 2, 1, 1, 2, 1, 1, 3, 3];
+
+/** The colour of a chord, which tells where it stands in its key. */
+export function chordHue({ key, chord }: HarmonicPlan): number {
+  return HUE_OF_DEGREE[semitonesAbove(key, chord.root)] ?? 0;
+}
