@@ -41,3 +41,8 @@
 | 37 | The mixer delays paths that meet to match the latest one, tracks included; a slot that blends an effect with the original delays the original too | owner's suggestion | The largest latency among all chains is known when building, so it never changes while playing |
 | 38 | Each bus has a destination, a bus or the master, and sends to other buses; loops are refused when the engine starts | owner's request | One general pass replaces special cases for the echo and the reverb |
 | 39 | The level of an element applies after its bus effects | implement, step 4 | As a fader in a DAW: moving a slider does not change how an effect responds |
+| 40 | A key or mode the listener picks is reached one note at a time, within about two minutes | implement, step 3 | A sudden change would break the calm; the page has to show that it is on its way |
+| 41 | By itself the harmony goes at most two fifths and one mode from home | implement, step 3 | It keeps the character the listener chose |
+| 42 | The bass is always exactly on the beat; the pulse control changes how much it plays | implement, step 3 | Loose timing stands out most in the lowest voice |
+| 43 | Bells and leads skip a note when none fits every chord it would ring into | implement, step 3 | No clashes, tails included |
+| 44 | A struck bell always rings out; eight may ring, and a ninth fades the quietest | implement, step 3 | Stopping a bell sounds unnatural |
