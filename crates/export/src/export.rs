@@ -7,7 +7,6 @@ use std::{
 use soundscape_engine::{
     Engine,
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
-    event::TimedEvent,
     mixer::BusId,
     scenes::{ControlChange, ControlError},
     time::SampleTime,
@@ -121,12 +120,12 @@ impl<S: Storage> Export<S> {
     ) -> io::Result<Self> {
         let start = engine.time();
         let end = start + length.next_multiple_of(BLOCK as u64);
-        let mut midi = contents.midi.then(|| MidiFile::new(start));
+        let mut midi = contents.midi.then(|| MidiFile::new(engine.transport()));
         let (engine, envelope) = match manner {
             Manner::AsHeard => {
                 if let Some(midi) = &mut midi {
                     for event in engine.playing().events() {
-                        midi.add(&TimedEvent { time: start, event });
+                        midi.add(engine.transport(), event);
                     }
                 }
                 let fade = FADE.min((end - start) / 2);
@@ -212,8 +211,9 @@ impl<S: Storage> Export<S> {
 
         self.write()?;
         if let Some(midi) = &mut self.midi {
+            let transport = self.engine.transport();
             for timed in self.engine.events() {
-                midi.add(timed);
+                midi.add(transport.at(timed.time), timed.event);
             }
         }
         Ok(())
@@ -246,10 +246,10 @@ impl<S: Storage> Export<S> {
     ///
     /// When a file cannot be written.
     pub fn finish(mut self) -> io::Result<S> {
-        let end = self.time();
+        let end = self.engine.transport();
         // What comes after the end only pushes out the sound that is still on its way.
         self.engine.ring_out();
-        while self.written < end {
+        while self.written < end.time() {
             self.engine.render();
             self.write()?;
         }

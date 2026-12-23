@@ -87,7 +87,7 @@ impl Instrument for Noise {
             array::from_fn(|part| array::from_fn(|stage| gains[stage] * shares[stage][part]));
 
         for (index, (left, right)) in out.left.iter_mut().zip(out.right).enumerate() {
-            let input = white(SOURCE, music.time.0 + index as u64);
+            let input = white(SOURCE, music.transport.time().0 + index as u64);
             let mut parts = [0.0; 2];
             for (part, input) in input.into_iter().enumerate() {
                 for stage in 0..CORNERS.len() {

@@ -59,7 +59,7 @@ impl Player {
             let out = block.slice_mut(0..BLOCK);
             let instrument = self.instrument.get_mut();
             instrument.render(&self.profile, &self.music, out);
-            self.music.time = self.music.time + BLOCK as u64;
+            self.music.transport = self.music.transport.after_block();
             heard.left.extend(block.left);
             heard.right.extend(block.right);
         }

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{clock::Clock, plan::Harmony};
+use super::plan::Harmony;
 use crate::{
     chance::Chance,
     element::{Element, PerElement},
@@ -11,6 +11,7 @@ use crate::{
     instruments::InstrumentId,
     scenes::MusicalControls,
     time::SampleTime,
+    transport::Transport,
 };
 
 /// A note that has started and not ended.
@@ -31,7 +32,8 @@ pub(super) struct Players {
 
 /// One block of music while it is written.
 pub(super) struct Stage<'a> {
-    pub(super) clock: Clock,
+    /// The start of the block.
+    pub(super) now: Transport,
     pub(super) controls: MusicalControls<'a>,
     pub(super) chance: Chance,
     pub(super) harmony: &'a Harmony,

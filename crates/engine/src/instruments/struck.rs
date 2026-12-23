@@ -225,7 +225,7 @@ fn settled_ratio(
         return ratio;
     }
     // By then it has faded by 30 dB and no longer clashes.
-    let faded = music.time + (3.45 / damping * SAMPLE_RATE as f32) as u64;
+    let faded = music.transport.time() + (3.45 / damping * SAMPLE_RATE as f32) as u64;
     let harmony = &music.harmony;
     let fits = |class: PitchClass| {
         let now = harmony.chord.tones.contains(class);

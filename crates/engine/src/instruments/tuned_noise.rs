@@ -113,7 +113,7 @@ impl Instrument for TunedNoise {
         let [near, far] = spread(profile.width);
         let mut input = [[0.0; 2]; BLOCK];
         for (index, input) in input[..samples].iter_mut().enumerate() {
-            let [a, b] = white(SOURCE, music.time.0 + index as u64);
+            let [a, b] = white(SOURCE, music.transport.time().0 + index as u64);
             *input = [a * near + b * far, b * near + a * far];
         }
 

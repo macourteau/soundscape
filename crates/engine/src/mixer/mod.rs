@@ -27,6 +27,7 @@ use crate::{
     music::Music,
     scenes::Controls,
     time::SampleTime,
+    transport::Transport,
 };
 use bus::Buses;
 use level::{Smooth, gain, wander};
@@ -82,14 +83,14 @@ impl Mixer {
         }
     }
 
-    /// Renders the block that starts at `start`. `events` are those of this block, in the order
-    /// they apply.
-    pub fn render(&mut self, start: SampleTime, events: &[TimedEvent], controls: &Controls) {
+    /// Renders the block that starts now. `events` are those of this block, in the order they
+    /// apply.
+    pub fn render(&mut self, now: Transport, events: &[TimedEvent], controls: &Controls) {
         let brightness = self.brightness.towards(controls.brightness.fraction()).to;
-        self.render_tracks(start, events, brightness);
+        self.render_tracks(now, events, brightness);
 
-        self.music.time = start;
-        let end = start + BLOCK as u64;
+        self.music.transport = now;
+        let end = now.after_block().time();
         let levels =
             PerBus::from_fn(|id| self.levels[id].towards(level_of(id, controls, self.chance, end)));
         self.buses.start_block();
@@ -149,33 +150,26 @@ impl Mixer {
     }
 
     /// Renders every instrument, applying each event exactly on its sample.
-    fn render_tracks(&mut self, start: SampleTime, events: &[TimedEvent], brightness: f32) {
+    fn render_tracks(&mut self, now: Transport, events: &[TimedEvent], brightness: f32) {
         for (_, tracks) in self.tracks.iter_mut() {
             tracks.start_block();
         }
         let mut rendered = 0;
         for timed in events {
-            let at = (timed.time - start) as usize;
+            let at = (timed.time - now.time()) as usize;
             debug_assert!(at >= rendered && at < BLOCK, "events are out of order");
-            self.render_until(at, &mut rendered, start, brightness);
-            self.music.time = timed.time;
-            self.music.follow(&timed.event);
+            self.render_until(at, &mut rendered, now, brightness);
+            self.music.transport = now.at(timed.time);
             self.apply(timed.event, brightness);
         }
-        self.render_until(BLOCK, &mut rendered, start, brightness);
+        self.render_until(BLOCK, &mut rendered, now, brightness);
     }
 
-    fn render_until(
-        &mut self,
-        end: usize,
-        rendered: &mut usize,
-        start: SampleTime,
-        brightness: f32,
-    ) {
+    fn render_until(&mut self, end: usize, rendered: &mut usize, now: Transport, brightness: f32) {
         if end == *rendered {
             return;
         }
-        self.music.time = start + *rendered as u64;
+        self.music.transport = now.at(now.time() + *rendered as u64);
         for (_, tracks) in self.tracks.iter_mut() {
             for track in &mut tracks.0 {
                 track.render(*rendered..end, brightness, &self.music);
@@ -186,7 +180,9 @@ impl Mixer {
 
     fn apply(&mut self, event: Event, brightness: f32) {
         match event {
-            Event::Tempo(_) | Event::Harmony(_) => {}
+            // The transport already has the tempo.
+            Event::Tempo(_) => {}
+            Event::Harmony(plan) => self.music.harmony = plan,
             Event::Instrument {
                 element,
                 instrument,
@@ -265,7 +261,7 @@ mod tests {
     struct Desk {
         mixer: Mixer,
         controls: Controls,
-        time: SampleTime,
+        now: Transport,
     }
 
     impl Desk {
@@ -275,20 +271,20 @@ mod tests {
             controls.apply(drone_level(level)).expect("a valid level");
             Self {
                 mixer: Mixer::new(Chance::new(1), &controls, SampleTime(0)),
+                now: Transport::start(controls.tempo),
                 controls,
-                time: SampleTime(0),
             }
         }
 
         /// Renders one block with events at these offsets.
         fn block(&mut self, events: &[(u64, Event)]) {
             let timed = |&(offset, event): &(u64, Event)| TimedEvent {
-                time: self.time + offset,
+                time: self.now.time() + offset,
                 event,
             };
             let events: Vec<_> = events.iter().map(timed).collect();
-            self.mixer.render(self.time, &events, &self.controls);
-            self.time = self.time + BLOCK as u64;
+            self.mixer.render(self.now, &events, &self.controls);
+            self.now = self.now.after_block();
         }
 
         /// Renders this many seconds and returns the peak of one stem.

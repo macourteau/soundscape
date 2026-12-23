@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::{BLOCK, StereoBlock},
+    audio::StereoBlock,
     chance::Chance,
     composer::{Composer, Preview},
     event::TimedEvent,
@@ -9,12 +9,14 @@ use crate::{
     playing::Playing,
     scenes::{ControlChange, ControlError, Controls},
     time::SampleTime,
+    transport::Transport,
 };
 
 /// Produces a timeline block by block.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Engine {
-    time: SampleTime,
+    /// The end of the block rendered last.
+    transport: Transport,
     chance: Chance,
     controls: Controls,
     composer: Composer,
@@ -33,7 +35,7 @@ impl Engine {
     pub fn new(seed: u32, controls: Controls) -> Self {
         let chance = Chance::new(seed);
         Self {
-            time: SampleTime(0),
+            transport: Transport::start(controls.tempo),
             chance,
             controls,
             composer: Composer::new(chance),
@@ -53,7 +55,7 @@ impl Engine {
     #[must_use]
     pub fn from_silence(&self) -> Self {
         Self {
-            mixer: Mixer::new(self.chance, &self.controls, self.time),
+            mixer: Mixer::new(self.chance, &self.controls, self.time()),
             playing: Playing::default(),
             opening: Some(self.playing().clone().without_short_notes()),
             ..self.clone()
@@ -69,7 +71,16 @@ impl Engine {
     /// Time of the first sample of the next block.
     #[must_use]
     pub const fn time(&self) -> SampleTime {
-        self.time
+        self.transport.time()
+    }
+
+    /// The beat at the end of the block rendered last.
+    ///
+    /// The tempo is constant within a block, so [`Transport::at`] gives the exact position of
+    /// every event in that block.
+    #[must_use]
+    pub const fn transport(&self) -> Transport {
+        self.transport
     }
 
     /// The controls that the next block will use.
@@ -89,24 +100,26 @@ impl Engine {
 
     /// Produces the next block. Its parts can be read until the next call.
     pub fn render(&mut self) -> &StereoBlock {
-        self.compose();
-        self.mixer.render(self.time, &self.events, &self.controls);
-        self.time = self.time + BLOCK as u64;
+        let now = self.transport.steer(self.controls.tempo);
+        self.compose(now);
+        self.mixer.render(now, &self.events, &self.controls);
+        self.transport = now.after_block();
         self.mixer.output()
     }
 
-    fn compose(&mut self) {
-        let time = self.time;
-        let now = |event| TimedEvent { time, event };
+    fn compose(&mut self, now: Transport) {
+        let time = now.time();
+        let at_once = |event| TimedEvent { time, event };
         self.events.clear();
         if let Some(opening) = self.opening.take() {
-            self.events.extend(opening.events().into_iter().map(now));
+            self.events
+                .extend(opening.events().into_iter().map(at_once));
         }
         if self.ringing_out {
-            self.events.extend(self.playing.releases().map(now));
+            self.events.extend(self.playing.releases().map(at_once));
         } else {
             self.composer
-                .compose(time, self.controls.musical(), &mut self.events);
+                .compose(now, self.controls.musical(), &mut self.events);
         }
         // The composer also releases notes that this engine left out.
         self.events
@@ -128,7 +141,7 @@ impl Engine {
     /// Shows the events to come, starting with the next block.
     #[must_use]
     pub fn preview(&self) -> Preview {
-        Preview::new(self.composer.clone(), self.controls, self.time)
+        Preview::new(self.composer.clone(), self.controls, self.transport)
     }
 
     /// What is in force at the start of the next block.
@@ -218,7 +231,12 @@ pub struct SnapshotError(#[from] postcard::Error);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{audio::SAMPLE_RATE, event::Event, scenes::Scene};
+    use crate::{
+        audio::{BLOCK, SAMPLE_RATE},
+        event::Event,
+        scenes::Scene,
+        time::Tempo,
+    };
 
     const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
 
@@ -251,8 +269,14 @@ mod tests {
         let opening = joined.playing().events();
         assert!(opening.iter().any(|e| matches!(e, Event::NoteOn(_))));
 
-        let expected = starts(&play(&mut original, 60 * SECOND));
-        let heard = play(&mut joined, 60 * SECOND);
+        // The tempo still glides at the end.
+        for engine in [&mut original, &mut joined] {
+            let change = ControlChange::Tempo(Tempo::MAX);
+            engine.apply(change).expect("a valid change");
+        }
+        let expected = starts(&play(&mut original, 10 * SECOND));
+        let heard = play(&mut joined, 10 * SECOND);
+        assert_eq!(joined.transport(), original.transport());
         let (first, rest) = heard.split_at(opening.len());
         assert!(first.iter().all(|timed| timed.time.0 == 25 * 48_000));
         assert_eq!(first.iter().map(|e| e.event).collect::<Vec<_>>(), opening);

@@ -24,7 +24,9 @@ pub mod scenes;
 #[cfg(test)]
 mod test_sound;
 pub mod time;
+mod transport;
 
 pub use engine::{Engine, Snapshot, SnapshotError};
 pub use music::Music;
 pub use playing::Playing;
+pub use transport::Transport;
