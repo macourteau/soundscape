@@ -485,12 +485,16 @@ mod tests {
     #[test]
     fn partials_never_clash_or_tremble() {
         let chords: [&[u8]; 6] = [&[], &[3, 7], &[4, 7, 11], &[2, 7], &[5, 7, 10], &[3, 6, 9]];
-        for id in ALL {
-            let partials = &id.definition().profile.partials[..PLAYED];
+        let [glass, bronze] = [InstrumentId::SmallGlass, InstrumentId::Bronze]
+            .map(|id| (id, id.definition().profile));
+        let between = [0.25, 0.5, 0.75].map(|way| (glass.0, glass.1.blend(&bronze.1, way)));
+        let own = ALL.map(|id| (id, id.definition().profile));
+        for (id, profile) in own.into_iter().chain(between) {
+            let partials = &profile.partials[..PLAYED];
             for (tones, pitch) in chords.iter().flat_map(|c| (48..96).map(move |p| (c, p))) {
                 let music = player(id, tones).music;
                 let mut ratios = Vec::new();
-                for partial in partials.iter().take_while(|partial| partial.level > 0.0) {
+                for partial in partials.iter().filter(|partial| partial.is_heard()) {
                     let damping = partial.damping;
                     let ratio = settled_ratio(partial, damping, &ratios, Pitch(pitch), &music);
                     ratios.push(ratio);
@@ -506,7 +510,7 @@ mod tests {
                     }
                 }
             }
-            let sway = id.definition().profile.detune * SPREAD[PAIRS - 1];
+            let sway = profile.detune * SPREAD[PAIRS - 1];
             assert!(sway < 1.0, "{id:?}: {sway} Hz");
         }
     }

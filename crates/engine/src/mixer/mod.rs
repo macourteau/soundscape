@@ -603,7 +603,7 @@ mod tests {
         desk.mixer.render(desk.now, &[], &desk.controls);
         assert!(copy.output() == desk.mixer.output(), "the morph goes on");
         desk.now = desk.now.after_block();
-        assert!((second_partial(&desk) - f32::midpoint(from, to)).abs() < 0.002);
+        assert!((second_partial(&desk) - f32::midpoint(from, to)).abs() < 0.03);
         desk.listen(91, DRONE);
         assert_eq!(second_partial(&desk), to);
         assert!(desk.listen(1, DRONE) > 1e-3, "the held note went along");

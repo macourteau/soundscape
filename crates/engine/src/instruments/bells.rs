@@ -38,13 +38,13 @@ pub(super) const BRONZE: Definition = Definition {
     profile: Profile {
         level: 0.155,
         attack: 0.03,
-        // The third one is the third of a church bell, which is always minor. Here it follows the
+        // The fourth one is the third of a church bell, which is always minor. Here it follows the
         // harmony.
         partials: ringing(&[
-            (0.5, 0.5, 0.31),
             (1.0, 1.0, 0.54),
-            (1.2, 0.4, 0.64),
             (2.0, 0.5, 0.93),
+            (0.5, 0.5, 0.31),
+            (1.2, 0.4, 0.64),
             (1.5, 0.2, 0.92),
             (2.97, 0.25, 1.7),
             (4.34, 0.15, 2.6),

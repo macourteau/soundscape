@@ -28,9 +28,9 @@ pub struct Profile {
 
     /// What the sound consists of before the filter.
     pub partials: [Partial; PARTIALS],
-    /// Distance in hertz between the tones that make up a partial, or the width of a band of noise.
+    /// Distance in hertz between the tones that make up a partial.
     ///
-    /// Sound sways or trembles at this rate. Keep it below 1, or for noise far above 10.
+    /// Sound sways at this rate. Keep it below 1, because it trembles above that.
     pub detune: f32,
     /// How much breath surrounds the first partials, next to their own strength, from 0 to 1.
     pub air: f32,
@@ -152,19 +152,7 @@ impl Profile {
             decay: ratio(from.decay, to.decay),
             sustain: line(from.sustain, to.sustain),
             release: ratio(from.release, to.release),
-            partials: array::from_fn(|index| {
-                let (from, to) = (from.partials[index], to.partials[index]);
-                Partial {
-                    // A partial that one of them lacks has no frequency there.
-                    ratio: if from.level > 0.0 {
-                        from.ratio
-                    } else {
-                        to.ratio
-                    },
-                    level: line(from.level, to.level),
-                    damping: line(from.damping, to.damping),
-                }
-            }),
+            partials: blend_partials(from, to, progress),
             detune: line(from.detune, to.detune),
             air: line(from.air, to.air),
             narrowing: line(from.narrowing, to.narrowing),
@@ -213,6 +201,68 @@ impl Profile {
     pub(super) fn filter(&self, octaves: f32) -> LowPassResponse {
         LowPassResponse::new(self.open_cutoff(octaves), self.resonance)
     }
+}
+
+/// The partials on the way from one profile to another. Their levels add up so that the loudness
+/// changes evenly.
+///
+/// Where both have the same partial, only its level changes. Elsewhere the first one fades out
+/// before the second one fades in, one place of the list after the other. A frequency that moved
+/// from one to the other would be heard as a glide, and in a bell it would jump from note to note.
+fn blend_partials(from: &Profile, to: &Profile, progress: f32) -> [Partial; PARTIALS] {
+    /// Share of the way in which one place exchanges its partial.
+    const EXCHANGE: f32 = 0.5;
+    /// A note in the middle of the range, in hertz.
+    const TYPICAL: f32 = 220.0;
+
+    let pairs: [_; PARTIALS] = array::from_fn(|place| (from.partials[place], to.partials[place]));
+    let is_exchanged =
+        |(a, b): &(Partial, Partial)| a.is_heard() && b.is_heard() && !same_ratio(a.ratio, b.ratio);
+    let exchanges = pairs.iter().filter(|pair| is_exchanged(pair)).count();
+    let apart = (1.0 - EXCHANGE) / (exchanges.max(2) - 1) as f32;
+    let mut start = 0.0;
+    let mut partials = pairs.map(|(a, b)| {
+        if is_exchanged(&(a, b)) {
+            let way = 2.0 * ((progress - start) / EXCHANGE).clamp(0.0, 1.0);
+            start += apart;
+            if way < 1.0 {
+                a.at_level(blend_level(a.level, 0.0, way))
+            } else {
+                b.at_level(blend_level(0.0, b.level, way - 1.0))
+            }
+        } else {
+            let mut partial = if a.is_heard() { a } else { b };
+            // A place that is not used has no damping of its own.
+            if a.is_heard() && b.is_heard() {
+                partial.damping = a.damping + (b.damping - a.damping) * progress;
+            }
+            partial.at_level(blend_level(a.level, b.level, progress))
+        }
+    });
+
+    let power = |partials: &[Partial], cutoff, resonance| {
+        let filter = LowPassResponse::new(cutoff, resonance);
+        let heard = |p: &Partial| p.level * filter.gain(p.ratio * TYPICAL) / filter.gain(TYPICAL);
+        partials.iter().map(|p| heard(p).powi(2)).sum::<f32>()
+    };
+    let [first, last] = [from, to].map(|p| power(&p.partials, p.cutoff, p.resonance));
+    let present = power(
+        &partials,
+        from.cutoff * (to.cutoff / from.cutoff).powf(progress),
+        from.resonance + (to.resonance - from.resonance) * progress,
+    );
+    if present > 0.0 {
+        let wanted = first * (last / first).powf(progress);
+        let makeup = (wanted / present).sqrt();
+        partials = partials.map(|partial| partial.at_level(partial.level * makeup));
+    }
+    partials
+}
+
+/// A level on the way from one to another, in steps that sound about even. In a straight line, a
+/// partial that fades to nothing would do most of its fading at the end.
+fn blend_level(from: f32, to: f32, progress: f32) -> f32 {
+    (from.sqrt() + (to.sqrt() - from.sqrt()) * progress).powi(2)
 }
 
 /// Whether two ratios are those of the same partial.
@@ -308,6 +358,14 @@ impl Partial {
             damping: 0.0,
         }
     }
+
+    pub(super) fn is_heard(&self) -> bool {
+        self.level > 0.0
+    }
+
+    const fn at_level(self, level: f32) -> Self {
+        Self { level, ..self }
+    }
 }
 
 /// Partials at whole multiples of the note, from their levels.
@@ -361,17 +419,19 @@ mod tests {
     }
 
     #[test]
-    fn partial_that_only_one_profile_has_keeps_its_frequency() {
-        let one = Profile {
-            partials: harmonics(&[1.0]),
-            ..Profile::PLAIN
+    fn partial_that_only_one_profile_has_keeps_its_frequency_and_damping() {
+        let one = Profile::PLAIN;
+        let mut two = Profile::PLAIN;
+        two.partials[1] = Partial {
+            ratio: 2.0,
+            level: 0.5,
+            damping: 1.5,
         };
-        let two = Profile {
-            partials: harmonics(&[1.0, 0.5]),
-            ..Profile::PLAIN
-        };
-        let expected = Partial::steady(2.0, 0.25);
-        assert_eq!(one.blend(&two, 0.5).partials[1], expected);
-        assert_eq!(two.blend(&one, 0.5).partials[1], expected);
+        for progress in [0.0, 0.1, 0.9] {
+            let blended = [one.blend(&two, progress), two.blend(&one, progress)];
+            for Partial { ratio, damping, .. } in blended.map(|profile| profile.partials[1]) {
+                assert_eq!([ratio, damping], [2.0, 1.5], "at {progress}");
+            }
+        }
     }
 }

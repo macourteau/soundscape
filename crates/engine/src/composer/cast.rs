@@ -7,7 +7,7 @@ use crate::{
     audio::BLOCK,
     chance::Chance,
     element::{Element, PerElement},
-    instruments::{InstrumentId, InstrumentSet},
+    instruments::{InstrumentId, InstrumentSet, MORPH},
     scenes::{INSTRUMENTS_LEAVE, MusicalControls, Pull},
     time::{SampleTime, seconds},
 };
@@ -97,6 +97,16 @@ impl Part {
     fn displaced(&self, now: SampleTime) -> Option<InstrumentId> {
         self.previous
             .filter(|_| self.was_displaced && now - self.since < COMES_BACK)
+    }
+
+    /// When a note that is held from `start` to `end` has faded. One that starts while the
+    /// instrument still grows out of another one may fade as slowly as there.
+    pub(super) fn faded(&self, start: SampleTime, end: SampleTime) -> SampleTime {
+        let faded = self.instrument.faded(start, end);
+        match self.grown_from {
+            Some(before) if start < self.since + MORPH => faded.max(before.faded(start, end)),
+            _ => faded,
+        }
     }
 
     /// Whether a note that started on `instrument` sounds on this one.
@@ -345,4 +355,32 @@ fn suitable(element: Element, controls: MusicalControls<'_>) -> InstrumentSet {
         .filter(|&id| bass::suits(id, style))
         .collect();
     if suiting.is_empty() { allowed } else { suiting }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_struck_during_a_morph_may_ring_as_long_as_before() {
+        use InstrumentId::{Bronze, SmallGlass};
+        let mut part = Part {
+            instrument: SmallGlass,
+            grown_from: None,
+            previous: None,
+            was_displaced: false,
+            since: SampleTime(0),
+            turn: 0,
+        };
+        let start = SampleTime(seconds(1000));
+        part.turn_to(Bronze, true, start);
+        let faded = |part: &Part, start| part.faded(start, start);
+        let [glass, bronze] = [SmallGlass, Bronze].map(|id| id.faded(start, start));
+        assert!(glass > bronze);
+        assert_eq!(faded(&part, start), glass);
+        let over = start + MORPH;
+        assert_eq!(faded(&part, over), Bronze.faded(over, over));
+        part.turn_to(SmallGlass, true, over);
+        assert_eq!(faded(&part, over), SmallGlass.faded(over, over));
+    }
 }
