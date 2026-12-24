@@ -11,7 +11,7 @@ use soundscape_engine::{
     Engine,
     element::Element,
     event::{Event, TimedEvent},
-    scenes::{Controls, Scene},
+    scenes::{BassStyle, ControlChange, Controls, Scene},
     time::Tempo,
 };
 
@@ -224,6 +224,66 @@ fn low_drum_marks_the_bars_and_goes_with_the_bass() {
     assert!(share(marked, all) > 0.75);
     assert!(share(together, low) > 0.75);
     assert!(uneven > 20);
+}
+
+#[test]
+fn drums_go_along_when_the_bass_changes_its_style() {
+    let (mut low, mut joining) = (0, 0);
+    for seed in 0..100 {
+        // The change comes at another place in the pattern at each tempo.
+        let mut controls = Scene::Pulse.controls();
+        controls.tempo = Tempo::from_bpm(60 + seed % 40);
+        let pattern = pattern(&controls);
+        let half_beat = controls.tempo.samples_per_beat() / 2.0;
+        let half_bar = 4.0 * half_beat;
+        let mut undisturbed = Desk::new(seed, controls);
+        for second in 1..76 {
+            undisturbed.play(1);
+            // At first a stretch has one stroke in every pattern.
+            if (12..60).contains(&second) {
+                continue;
+            }
+            let mut desk = undisturbed.clone();
+            let before = strokes(&desk);
+            let changed = desk.transport.time().0;
+            // Now and then the listener thinks twice.
+            for style in [BassStyle::Long, BassStyle::Plucked, BassStyle::Long] {
+                desk.apply(ControlChange::BassStyle(style))
+                    .play(u64::from(seed % 2));
+            }
+            desk.play(7);
+            let strokes = strokes(&desk);
+            let place = format!("seed {seed}, {second} s: {strokes:?}");
+
+            let transcript = desk.transcript();
+            let has_note = |time| transcript.of(Element::Bass).any(|note| note.start == time);
+            for stroke in &strokes[before.len()..] {
+                assert!(stroke.start >= changed, "{place}");
+                if stroke.pitch.0 == THUD {
+                    low += 1;
+                    let off = stroke.start as f64 % half_bar;
+                    if off.min(half_bar - off) > 1.0 {
+                        assert!(has_note(stroke.start), "{place}");
+                        joining += 1;
+                    }
+                }
+            }
+            // What has been played stays, and nothing follows on its heels.
+            let same = |(a, b): (&Played, &Played)| (a.pitch, a.start) == (b.pitch, b.start);
+            assert!(before.iter().zip(&strokes).all(same), "{place}");
+            for pair in strokes.windows(2) {
+                let gap = pair[1].start - pair[0].start;
+                assert!(gap as f64 >= half_beat - 1.0, "{place}");
+                let is_thin = pair[1].start < 24 * SECOND;
+                assert!(
+                    !is_thin || pair[0].start / pattern < pair[1].start / pattern,
+                    "{place}"
+                );
+            }
+        }
+    }
+    println!("{low} low strokes after a change, {joining} with the bass between the beats");
+    assert!(joining > 100);
 }
 
 #[test]

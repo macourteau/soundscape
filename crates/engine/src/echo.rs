@@ -36,7 +36,8 @@ impl ShortEcho {
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub enum LongEcho {
-    /// It gets the notes that an element starts from now on, and forgets everything before.
+    /// It gets the notes that an element starts from now on, and forgets everything before. That
+    /// must have been silent already, [`Repeats::FADE`] after it ended.
     Opens {
         /// The element that plays the phrase.
         element: Element,
@@ -67,6 +68,9 @@ impl Repeats {
     /// How far back the long echo reaches, in samples: 32 seconds, which is 4 bars at the slowest
     /// tempo.
     pub const REACH: u32 = seconds(32) as u32;
+
+    /// Samples in which the long echo falls silent when it ends: two seconds.
+    pub const FADE: u32 = seconds(2) as u32;
 
     /// As many repeats as the echo can hold, at a distance of 1 to 4 bars.
     pub(crate) fn every(bars: u32, tempo: Tempo) -> Self {

@@ -16,7 +16,7 @@ use crate::{
     element::Element,
     event::Velocity,
     instruments::Drum::{self, Brush, Crash, EchoingHat, Hat, ReverseCrash, Tap, Thud},
-    scenes::MusicalControls,
+    scenes::{BassStyle, MusicalControls},
     time::{SampleTime, seconds},
     transport::Transport,
 };
@@ -213,33 +213,24 @@ impl Stretches {
     }
 }
 
-/// The percussion and the repeat of the pattern it is playing.
+/// The percussion, the repeat of the pattern it is playing and the style of the bass that it goes
+/// with.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(super) struct Percussion {
     drums: Line,
     /// Cymbals ring under the drums.
     cymbals: Line,
     /// None while it rests.
-    written: Option<u64>,
+    written: Option<(u64, BassStyle)>,
 }
 
 impl Percussion {
     pub(super) fn play(&mut self, stage: &mut Stage<'_>) {
-        let plays = stage.plays(Element::Percussion);
-        let repeat = plays.then(|| stage.now.stretch(PATTERN));
-        if self.written != repeat {
-            self.written = repeat;
-            let (drums, cymbals) = repeat.map_or_else(Default::default, |repeat| {
-                let figure = write(repeat, stage.controls, stage.chance);
-                let is_thin = stage.cast.stretches().is_thin(stage.now.time());
-                let position = stage.now.position();
-                (
-                    rest_of(figure, position, is_thin),
-                    rest_of(write_cymbals(repeat, is_thin, stage), position, false),
-                )
-            });
-            self.drums.set(drums);
-            self.cymbals.set(cymbals);
+        if stage.plays(Element::Percussion) {
+            self.write(stage);
+        } else if self.written.take().is_some() {
+            self.drums.set(Figure::default());
+            self.cymbals.set(Figure::default());
         }
         for line in [&mut self.drums, &mut self.cymbals] {
             line.play(stage, Element::Percussion, |_, moment| match moment.tone {
@@ -247,6 +238,30 @@ impl Percussion {
                 _ => None,
             });
         }
+    }
+
+    /// Writes the next repeat when it begins, and the drums also when the bass changes its style,
+    /// because then it plays another pattern from this block on.
+    fn write(&mut self, stage: &Stage<'_>) {
+        let repeat = stage.now.stretch(PATTERN);
+        let style = stage.controls.bass_style();
+        let before = self.written.replace((repeat, style));
+        if before == Some((repeat, style)) {
+            return;
+        }
+        let is_thin = stage.cast.stretches().is_thin(stage.now.time());
+        let position = stage.now.position();
+        let mut strokes = write(repeat, stage.controls, stage.chance);
+        if before.is_none_or(|(before, _)| before != repeat) {
+            let cymbals = write_cymbals(repeat, is_thin, stage);
+            self.cymbals.set(rest_of(cymbals, position, false));
+        } else if let Some(last) = self.drums.last_start() {
+            // The new pattern must not follow on the heels of the old one.
+            let is_played = is_thin && last >= repeat * PATTERN;
+            let next = last + EIGHTH * TICK;
+            strokes = strokes.map(|stroke| stroke.filter(|new| !is_played && new.start >= next));
+        }
+        self.drums.set(rest_of(strokes, position, is_thin));
     }
 }
 
@@ -387,4 +402,65 @@ fn rest_of(mut figure: Figure, position: u64, is_thin: bool) -> Figure {
         heard += usize::from(stroke.is_some());
     }
     figure
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use super::*;
+    use crate::scenes::{Course, Scene};
+
+    /// The strokes of one repeat, in ticks from its first beat.
+    type Strokes = Vec<(u64, Drum)>;
+
+    #[test]
+    fn drums_and_bass_move_on_together() {
+        let controls = Scene::Pulse.controls();
+        let controls = controls.musical(Course::Free);
+        let chance = Chance::new(1);
+        let strokes = |repeat| -> Strokes {
+            let strokes = write(repeat, controls, chance).into_iter().flatten();
+            let drum = |stroke: Planned| match stroke.tone {
+                Tone::Drum(drum) => ((stroke.start - repeat * PATTERN) / TICK, drum),
+                tone => panic!("{tone:?} is no drum"),
+            };
+            strokes.map(drum).collect()
+        };
+        // The strokes also depend on the notes of the bass, which rests now and then.
+        let by_bass = |repeats: Vec<u64>| {
+            let mut patterns: HashMap<Vec<u64>, Vec<Strokes>> = HashMap::new();
+            for repeat in repeats {
+                let bass = bass::rhythm(repeat, controls, chance).collect();
+                patterns.entry(bass).or_default().push(strokes(repeat));
+            }
+            patterns.into_values()
+        };
+        let echoes = |strokes: &Strokes| strokes.iter().any(|&(_, drum)| drum == EchoingHat);
+        let mut homes = HashSet::new();
+        for section in 0..40 {
+            let repeats: Vec<_> = (section * SECTION..(section + 1) * SECTION).collect();
+            for four in repeats.chunks(VARIATION as usize) {
+                let mut patterns = by_bass(four.to_vec());
+                assert!(patterns.all(|same| same.iter().all(|strokes| *strokes == same[0])));
+            }
+            // A variation is about one stroke. The patterns with echoes come and go.
+            for mut same in by_bass(repeats) {
+                same.retain(|strokes| !echoes(strokes));
+                let Some(home) = same.iter().max_by_key(|strokes| strokes.len()) else {
+                    continue;
+                };
+                let varies_little = |strokes: &Strokes| {
+                    let missing = home.iter().filter(|stroke| !strokes.contains(stroke));
+                    missing.count() <= 1
+                };
+                assert!(
+                    same.iter().all(varies_little),
+                    "section {section}: {same:?}"
+                );
+                homes.insert(home.clone());
+            }
+        }
+        assert!(homes.len() >= 8, "sections differ: {homes:?}");
+    }
 }

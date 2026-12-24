@@ -5,6 +5,8 @@
 //! strike settles everything about the note, so nothing that rings ever glides, and its release
 //! changes nothing.
 
+use std::f32::consts::LN_10;
+
 use serde::{Deserialize, Serialize};
 
 use super::{Instrument, PARTIALS, Partial, Profile};
@@ -42,6 +44,9 @@ const COMPANION: f32 = 0.15;
 /// The damping of partials is meant for a note at this frequency. Higher ones fade faster.
 const REFERENCE: f32 = 440.0;
 
+/// Share of its damping that a partial has at least, in the lowest notes.
+const LEAST_DAMPING: f32 = 0.7;
+
 /// Partials at whole multiples of the note, below it, or above this multiple keep their ratio. The
 /// others are strong enough to clash, so they move to the nearest note of the harmony.
 const TUNED_BELOW: f32 = 5.0;
@@ -66,6 +71,18 @@ pub(super) const fn ringing(list: &[(f32, f32, f32)]) -> [Partial; PARTIALS] {
         index += 1;
     }
     partials
+}
+
+/// Seconds in which every note gets at least 20 dB quieter than its strike. What is left of it then
+/// lies under the notes that came later.
+///
+/// It is the same for all pitches, although high notes fade faster. The composer chooses notes by
+/// it, and the power that their damping takes is not rounded in the same way everywhere.
+pub(super) fn ring_time(profile: &Profile) -> f32 {
+    let mut partials = profile.partials.iter();
+    let own = partials.find(|partial| (partial.ratio - 1.0).abs() < f32::EPSILON);
+    let damping = own.expect("a struck note has a partial of its own").damping;
+    LN_10 / (damping * LEAST_DAMPING)
 }
 
 /// The instrument.
@@ -133,7 +150,7 @@ impl Voice {
         // A softer strike is darker, as with a real mallet.
         let mallet = profile.filter(strength.log2() / 2.0);
         let level = profile.level * strength;
-        let haste = (main / REFERENCE).powf(0.6).max(0.7);
+        let haste = (main / REFERENCE).powf(0.6).max(LEAST_DAMPING);
 
         let mut ratios = [0.0; PLAYED];
         for (index, partial) in profile.partials[..PLAYED].iter().enumerate() {
@@ -312,6 +329,24 @@ mod tests {
             assert!(main > 0.03, "{id:?}: {main}");
             assert!(main > 10.0 * heard.amplitude(hertz(D4) * 1.1), "{id:?}");
             assert!(!player.is_silent());
+        }
+    }
+
+    #[test]
+    fn every_note_is_20_db_quieter_after_its_ring() {
+        for id in ALL {
+            let ring = ring_time(&id.definition().profile);
+            for pitch in [60, 67, 79, 86] {
+                let mut player = player(id, &[3, 7]);
+                player.strike(pitch, 100);
+                let strike = player.play(0.3).peak();
+                player.play(ring - 0.3);
+                let fall = decibels(player.play(0.3).peak() / strike);
+                println!("{id:?} {pitch}: {fall:.1} dB after {ring:.2} s");
+                assert!(fall < -20.0, "{id:?} {pitch}: {fall}");
+                // Waiting much longer than needed would make notes rare.
+                assert!(pitch > 67 || fall > -32.0, "{id:?} {pitch}: {fall}");
+            }
         }
     }
 

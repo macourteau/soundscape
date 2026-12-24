@@ -38,12 +38,8 @@ pub struct EchoSettings {
 /// The length of a note, longest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NoteValue {
-    /// Three beats.
-    DottedHalf,
     /// Two beats.
     Half,
-    /// One and a half beats.
-    DottedQuarter,
     /// One beat.
     Quarter,
     /// Three quarters of a beat.
@@ -53,20 +49,11 @@ pub enum NoteValue {
 }
 
 impl NoteValue {
-    const ALL: [Self; 6] = [
-        Self::DottedHalf,
-        Self::Half,
-        Self::DottedQuarter,
-        Self::Quarter,
-        Self::DottedEighth,
-        Self::Eighth,
-    ];
+    const ALL: [Self; 4] = [Self::Half, Self::Quarter, Self::DottedEighth, Self::Eighth];
 
     const fn beats(self) -> f64 {
         match self {
-            Self::DottedHalf => 3.0,
             Self::Half => 2.0,
-            Self::DottedQuarter => 1.5,
             Self::Quarter => 1.0,
             Self::DottedEighth => 0.75,
             Self::Eighth => 0.5,
@@ -232,11 +219,10 @@ mod tests {
     #[test]
     fn an_interval_above_two_seconds_becomes_the_next_shorter_one() {
         for (interval, bpm, seconds) in [
-            (NoteValue::DottedQuarter, 45, 2.0),
-            (NoteValue::DottedQuarter, 44, 60.0 / 44.0),
             (NoteValue::Half, 60, 2.0),
-            (NoteValue::Half, 50, 1.8),
-            (NoteValue::DottedHalf, 30, 2.0),
+            (NoteValue::Half, 59, 60.0 / 59.0),
+            (NoteValue::Quarter, 30, 2.0),
+            (NoteValue::DottedEighth, 30, 1.5),
             (NoteValue::Eighth, 30, 1.0),
         ] {
             let frames = interval.frames(Tempo::from_bpm(bpm));

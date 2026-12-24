@@ -346,6 +346,7 @@ mod tests {
         element::Element,
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
+        instruments::InstrumentSet,
         scenes::{Amount, ControlChange, LevelRange, Scene},
         test_sound::{level_at, noise, peak, run_chain, scaled, sine, steepest_step},
     };
@@ -890,6 +891,62 @@ mod tests {
             assert_eq!(tracks.len(), 3.min(id as usize));
             assert_eq!(tracks.capacity(), Tracks::ROOM);
         }
+    }
+
+    #[test]
+    fn snapshot_of_the_most_tracks_with_the_largest_instruments_stays_below_the_limit() {
+        /// A snapshot may take 1.5 MB, and what the mixer does not hold needs less than 10 KB.
+        const LIMIT: usize = 1_490_000;
+        let size = |id: InstrumentId| {
+            let instrument = postcard::to_allocvec(&id.build());
+            instrument.expect("an instrument can be written").len()
+        };
+        let mut desk = Desk::new(1000);
+        let mut events = Vec::new();
+        for element in Element::ALL {
+            let theirs = InstrumentSet::all_for(element).iter();
+            let instrument = theirs.max_by_key(|&id| size(id)).expect("an instrument");
+            events.push(Event::Instrument {
+                element,
+                instrument,
+                gradual: false,
+            });
+            // Phrases for the long echo take turns with others, each on a track of its own.
+            for track in 0..Tracks::ROOM as u32 {
+                events.push(Event::LongEcho(if track % 2 == 0 {
+                    LongEcho::Closes
+                } else {
+                    LongEcho::Opens {
+                        element,
+                        repeats: Repeats {
+                            delay: Repeats::REACH,
+                            count: 1,
+                        },
+                    }
+                }));
+                // As many notes as any of them can play together.
+                events.extend((0..12).map(|voice| {
+                    Event::NoteOn(Note {
+                        id: NoteId(u32::MAX - voice),
+                        element,
+                        pitch: Pitch(48 + voice as u8 * 3),
+                        velocity: Velocity(127),
+                    })
+                }));
+            }
+        }
+        let events: Vec<_> = events.into_iter().map(|event| (0, event)).collect();
+        desk.block(&events);
+        // The first tracks still fade out then.
+        for _ in 0..100 {
+            desk.block(&[]);
+        }
+        for (element, tracks) in desk.mixer.tracks.iter() {
+            assert_eq!(tracks.list.len(), Tracks::ROOM, "{element:?}");
+        }
+        let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
+        println!("largest mixer: {} bytes", bytes.len());
+        assert!(bytes.len() < LIMIT, "{} bytes", bytes.len());
     }
 
     #[test]

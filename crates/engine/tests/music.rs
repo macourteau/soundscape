@@ -14,7 +14,6 @@ use soundscape_engine::{
     element::Element,
     event::Event,
     harmony::{HarmonicPlan, Mode, Pitch, PitchClass},
-    instruments::InstrumentId,
     scenes::{BassStyle, ControlChange, Controls},
     time::Tempo,
 };
@@ -249,8 +248,6 @@ fn clash(a: Pitch, b: Pitch) -> bool {
 
 #[test]
 fn nothing_clashes_with_the_harmony_or_with_other_notes() {
-    let release = InstrumentId::ALL[0].definition().profile.release;
-    let tail = (release * SECOND as f32) as u64;
     for (_, music) in VARIED.iter() {
         let mut notes: Vec<_> = PITCHED.iter().flat_map(|&e| music.of(e)).copied().collect();
         notes.sort_by_key(|note| note.start);
@@ -262,7 +259,7 @@ fn nothing_clashes_with_the_harmony_or_with_other_notes() {
                 "{note:?} {plan:?}"
             );
             if matches!(note.element, Element::Bells | Element::Leads) {
-                note.end += tail;
+                note.end = music.faded(&note);
                 if note.end > plan.chord_ends.0 {
                     assert!(
                         plan.next.tones.contains(note.pitch.class()),

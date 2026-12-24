@@ -42,6 +42,8 @@ pub(super) struct Track {
     short_echoes: [f32; 2],
     /// Blocks that remain of a quick fade, once one has begun.
     fade: Option<u16>,
+    /// Whether nothing was heard after the effects in the last block.
+    was_silent: bool,
     /// The settings at this moment of their drift. Computed again after a snapshot.
     #[serde(skip)]
     tuned: Tuned,
@@ -98,6 +100,7 @@ impl Track {
             align: StereoDelay::new(latency - total_latency(effects)),
             feeds_long_echo: false,
             fade: None,
+            was_silent: true,
             tuned: Tuned::default(),
             out: StereoBlock::SILENCE,
         }
@@ -206,6 +209,7 @@ impl Track {
     pub(super) fn finish_block(&mut self, music: &Music) -> Gain {
         self.effects.process(music, &mut self.out);
         self.align.process(&mut self.out);
+        self.was_silent = self.out.peak() < SILENT;
         let Some(remaining) = &mut self.fade else {
             return Gain::constant(1.0);
         };
@@ -227,7 +231,7 @@ impl Track {
     /// Whether an outgoing track can be removed: as of the last block, it has faded out, or every
     /// note and the effects behind them have.
     pub(super) fn is_over(&self) -> bool {
-        self.fade == Some(0) || self.instrument.get().is_silent() && self.out.peak() < SILENT
+        self.fade == Some(0) || self.instrument.get().is_silent() && self.was_silent
     }
 }
 
@@ -244,7 +248,7 @@ fn brightened(profile: &Profile, control: f32) -> Profile {
 mod tests {
     use super::*;
     use crate::{
-        effects::{EffectSettings, LimiterSettings},
+        effects::{EffectSettings, LimiterSettings, ReverbSettings},
         element::Element,
         event::Velocity,
         harmony::Pitch,
@@ -297,6 +301,42 @@ mod tests {
             let mut pairs = more.iter().zip(less);
             assert!(pairs.any(|(more, less)| more / less > 1.2));
         }
+    }
+
+    #[test]
+    fn restored_track_ends_when_its_own_effects_have_rung_out() {
+        let reverb = SlotSettings::only(EffectSettings::Reverb(ReverbSettings {
+            low_decay: 1.0,
+            decay: 1.0,
+            high_decay: 0.5,
+        }));
+        let music = Music::default();
+        let mut track = Track::with_effects(InstrumentId::Rubber, &[reverb], 0);
+        track.tune(Chance::new(1), SampleTime(0));
+        let note = Note {
+            id: NoteId(1),
+            element: Element::Bass,
+            pitch: Pitch(45),
+            velocity: Velocity(100),
+        };
+        track.note_on(note, 0.5, &music);
+        let mut ringing = 0;
+        for block in 0.. {
+            if block == 300 {
+                track.note_off(note.id);
+            }
+            track.out.clear();
+            track.render(0..BLOCK, 0.5, &music);
+            track.finish_block(&music);
+            let bytes = postcard::to_allocvec(&track).expect("a track can be written");
+            let restored: Track = postcard::from_bytes(&bytes).expect("a valid copy");
+            assert_eq!(restored.is_over(), track.is_over());
+            if track.is_over() {
+                break;
+            }
+            ringing += usize::from(track.instrument.get().is_silent());
+        }
+        assert!(ringing > 20, "the reverb outlasts the note: {ringing}");
     }
 
     #[test]
