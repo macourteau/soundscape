@@ -114,7 +114,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 |---|---|---|
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
 | `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
-| `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
+| `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size, loudness of every scene, also at a low volume, and the limiter at rest | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |
 

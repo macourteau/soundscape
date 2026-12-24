@@ -71,7 +71,7 @@ One step further: a slider per element, pulse, key and mode, instrument choices,
 - Each element slider is a fixed value or a range the system wanders within.
 - **Less of that** turns down the most noticeable recent sound, says which one it chose, and offers undo and the next most likely choice.
 - Every control responds within about two seconds, by sound where possible and otherwise by a visible acknowledgement.
-- Each sound is balanced once, in advance. The page does not level overall loudness automatically, because turning one sound down would raise the others.
+- Each sound is balanced once, in advance. The page does not level overall loudness automatically, because turning one sound down would raise the others. The one exception is the safety limiter: with nearly everything at its maximum it holds the sum down, and turning one sound down then lets the others rise.
 
 ## Scenes
 

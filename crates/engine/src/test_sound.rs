@@ -244,22 +244,46 @@ impl Recording {
 
     /// Loudness in LUFS over the whole recording, without gates (ITU-R BS.1770).
     pub(crate) fn loudness(&self) -> f32 {
-        let power = |samples: &[f32]| {
-            let mut treble = Biquad::new(
+        let power = self.weighted_power(&[
+            Biquad::new(
                 [1.535_124_9, -2.691_696_2, 1.198_392_8],
                 [-1.690_659_3, 0.732_480_8],
-            );
-            let mut high_pass = Biquad::new([1.0, -2.0, 1.0], [-1.990_047_5, 0.990_072_3]);
-            let weighted = samples
-                .iter()
-                .map(|&sample| high_pass.next(treble.next(sample.into())));
+            ),
+            Biquad::new([1.0, -2.0, 1.0], [-1.990_047_5, 0.990_072_3]),
+        ]);
+        (10.0 * power.log10() - 0.691) as f32
+    }
+
+    /// Level in decibels with the A-weighting, which is close to the ear at a low volume. The lows
+    /// then count for much less than in [`loudness`](Self::loudness).
+    pub(crate) fn a_weighted(&self) -> f32 {
+        let power = self.weighted_power(&[
+            Biquad::high_pass(20.6),
+            Biquad::high_pass(20.6),
+            Biquad::high_pass(107.7),
+            Biquad::high_pass(737.9),
+            Biquad::low_pass(12_194.0),
+            Biquad::low_pass(12_194.0),
+        ]);
+        // The weighting leaves 1 kHz as it is, where the filters take 2 dB.
+        (10.0 * power.log10() + 2.0) as f32
+    }
+
+    /// Mean power of both sides together behind these filters.
+    fn weighted_power(&self, filters: &[Biquad]) -> f64 {
+        let power = |samples: &[f32]| {
+            let mut filters = filters.to_vec();
+            let weighted = samples.iter().map(|&sample| {
+                let filters = filters.iter_mut();
+                filters.fold(f64::from(sample), |sample, filter| filter.next(sample))
+            });
             weighted.map(|sample| sample * sample).sum::<f64>() / samples.len() as f64
         };
-        let power = power(&self.left) + power(&self.right);
-        (10.0 * power.log10() - 0.691) as f32
+        power(&self.left) + power(&self.right)
     }
 }
 
+#[derive(Clone)]
 struct Biquad {
     ahead: [f64; 3],
     back: [f64; 2],
@@ -275,10 +299,47 @@ impl Biquad {
         }
     }
 
+    /// A gentle low-pass: 6 dB per octave.
+    fn low_pass(hertz: f64) -> Self {
+        let corner = (TAU / 2.0 * hertz / f64::from(SAMPLE_RATE)).tan();
+        let gain = corner / (1.0 + corner);
+        Self::new([gain, gain, 0.0], [(corner - 1.0) / (corner + 1.0), 0.0])
+    }
+
+    /// A gentle high-pass: 6 dB per octave.
+    fn high_pass(hertz: f64) -> Self {
+        let Self { ahead, back, .. } = Self::low_pass(hertz);
+        Self::new([1.0 - ahead[0], -(1.0 - ahead[0]), 0.0], back)
+    }
+
     fn next(&mut self, input: f64) -> f64 {
         let output = self.ahead[0] * input + self.state[0];
         self.state[0] = self.ahead[1] * input - self.back[0] * output + self.state[1];
         self.state[1] = self.ahead[2] * input - self.back[1] * output;
         output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_weighting_follows_the_standard() {
+        // Values of IEC 61672-1. A full-scale sine in both channels has 0 dB.
+        for (hertz, expected) in [
+            (50.0, -30.2),
+            (100.0, -19.1),
+            (1_000.0, 0.0),
+            (4_000.0, 1.0),
+        ] {
+            let mut heard = Recording::default();
+            for block in sine(hertz, 1.0) {
+                heard.left.extend(block.left);
+                heard.right.extend(block.right);
+            }
+            let level = heard.a_weighted();
+            assert!((level - expected).abs() < 0.3, "{hertz} Hz: {level}");
+        }
     }
 }
