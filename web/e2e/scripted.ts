@@ -13,7 +13,7 @@ export async function openScripted(page: Page, state: string): Promise<void> {
   // Another state in the same document would only be another place on the page.
   await page.goto('about:blank');
   await page.goto(`${SCRIPTED_PAGE}#${state}`);
-  const name = ['first', 'failed', 'unreadable'].includes(state) ? 'Play' : 'Pause';
+  const name = ['first', 'stopped', 'failed', 'unreadable'].includes(state) ? 'Play' : 'Pause';
   await page.getByRole('button', { name, exact: true }).waitFor();
   if (state !== 'more') return;
   await page.getByRole('button', { name: 'Fewer controls' }).waitFor();

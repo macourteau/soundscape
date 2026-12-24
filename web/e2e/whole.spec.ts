@@ -156,6 +156,42 @@ test('the media keys work, also while the tab is hidden', ONE_BROWSER, async ({ 
   await expect(button(page, 'Play')).toBeVisible();
 });
 
+test('plays on after the browser has stopped the sound, or shows that it is paused', async ({
+  page,
+}) => {
+  const heard = () => page.evaluate(() => window.reports?.at(-1)?.playedFrames ?? 0);
+  await page.goto(REAL_PAGE);
+  await button(page, 'Play').click();
+  await played(page, 1);
+  await page.evaluate(() => window.context?.suspend());
+  await played(page, 2.5);
+  await expect(button(page, 'Pause')).toBeVisible();
+  await expect(status(page)).toHaveCount(0);
+
+  // This time asking for the sound does not bring it back.
+  await page.evaluate(() => {
+    if (window.context) window.context.resume = () => new Promise(() => undefined);
+    return window.context?.suspend();
+  });
+  await expect(status(page)).toHaveText(
+    'The audio device stopped the sound. Press play to continue.',
+  );
+  await expect(button(page, 'Play')).toBeVisible();
+  expect(await page.evaluate(() => navigator.mediaSession.playbackState)).toBe('paused');
+  const [moment, frames] = [await position(page), await heard()];
+
+  await page.evaluate(() => {
+    if (window.context) Reflect.deleteProperty(window.context, 'resume');
+  });
+  await button(page, 'Play').click();
+  await expect(status(page)).toHaveCount(0);
+  await played(page, frames / 48_000 + 1);
+  // Nothing was skipped.
+  const since = (await heard()) - frames;
+  expect(Math.abs((await position(page)) - moment - since / 48_000)).toBeLessThan(1.5);
+  await expectNoGaps(page);
+});
+
 test('says so when only the settings could be kept', ONE_BROWSER, async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);

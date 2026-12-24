@@ -4,7 +4,7 @@ import { expect, type Page } from './test';
 declare global {
   interface Window {
     reports?: PlayerReport[];
-    context?: BaseAudioContext;
+    context?: AudioContext;
   }
 }
 
@@ -15,7 +15,7 @@ export async function listenIn(page: Page): Promise<void> {
     window.AudioWorkletNode = class extends AudioWorkletNode {
       constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
         super(...args);
-        window.context = args[0];
+        window.context = args[0] as AudioContext;
         this.port.addEventListener('message', ({ data }: MessageEvent<PlayerReport>) => {
           reports.push(data);
         });

@@ -181,6 +181,12 @@ export class ScriptedSound implements Sound {
     return Promise.resolve();
   }
 
+  /** Stops as if the audio device had failed. */
+  stop(): void {
+    void this.pause();
+    this.#listener.onStopped();
+  }
+
   /** Stops working, with a report or without. */
   fail(canReport: boolean): void {
     this.#since = undefined;

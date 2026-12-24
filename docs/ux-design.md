@@ -16,6 +16,8 @@ After "Download", a recording stays on offer with the question "Did the file arr
 
 The sheet "Your scenes" has two buttons below "Save": "Copy as a link" and "Import from clipboard". The line below them says what happened, including when the browser refuses access to the clipboard or the clipboard holds no scene. A scene from a link behaves like one of the listener's own, and messages call it "the shared scene". An address without a usable scene opens the page as usual and says nothing.
 
+If the browser stops the sound by itself, for example because the audio device failed, the page asks once for it to go on. A short interruption passes without a word. If the sound is not back after a second, the page is paused as if the listener had pressed pause, and the place for messages about the sound says "The audio device stopped the sound. Press play to continue." The message stays until the listener presses play or another message replaces it. Playback goes on from the moment that was heard last, and so does a recording.
+
 If the engine fails, a panel over the lower controls, where the seek question also appears, offers "Reload", "Save a report" and "Start a new piece". An unsaved recording is offered first. The report is a replay file with the moment and the reason of the failure.
 
 Considered and dropped: the woven cloth, lines linking rows to controls, and an idle mode that hides the controls.
