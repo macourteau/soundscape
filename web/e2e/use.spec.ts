@@ -237,7 +237,7 @@ test('a scene is copied as a link and imported from it', ONE_BROWSER, async ({ p
   await sheet.getByRole('button', { name: 'Copy as a link' }).press('Enter');
   await expect(note).toHaveText('Link copied.');
   const link = await readClipboard(page);
-  expect(link).toMatch(/^https:\/\/macourteau\.github\.io\/soundscape\/#[\w-]{50}$/);
+  expect(link).toMatch(/^https:\/\/macourteau\.github\.io\/soundscape\/#[\w-]{50,56}$/);
 
   await page.keyboard.press('Escape');
   await tempo.fill('50');

@@ -4,12 +4,15 @@ import type { SceneChoice } from './adjusting';
 import { allChanges, type Controls, ELEMENTS } from './controls';
 
 /**
- * Links that carry the value of every control after their `#`, in 50 characters.
+ * Links that carry the value of every control after their `#`, in 50 or 56 characters.
  *
  * The first character is the version. The others hold the fields that `toBits` lists, 6 bits each,
  * and the last two are a checksum. A control more or less needs another version. An instrument more
  * needs only a number: a page that does not know it refuses the link, as it refuses everything else
  * that it cannot read in full.
+ *
+ * Version 2 differs from version 1 only in its room for instruments. Links have it only if they
+ * name one that version 1 has no room for, so that pages that know only version 1 can read the rest.
  */
 
 /** Links lead here wherever they are copied. */
@@ -20,7 +23,6 @@ const NAME = 'the shared scene';
 
 // The numbers in these tables are in links that people keep. They never change, and the number of
 // something that no longer exists is not given to anything else.
-const VERSION = 1;
 const ELEMENT_ORDER = [
   'noise',
   'tunedNoise',
@@ -40,8 +42,11 @@ const MODES: Record<Mode, number> = {
   phrygian: 5,
 };
 const BASS_STYLES: Record<BassStyle, number> = { long: 0, plucked: 1 };
-/** Which bit says that an instrument is allowed. */
-const INSTRUMENTS: Record<InstrumentId, number> = {
+/**
+ * Which bit says that an instrument is allowed. One that is added goes at the end, with the number
+ * after the last one, and 63 is the highest.
+ */
+export const INSTRUMENT_NUMBERS: Readonly<Record<InstrumentId, number>> = {
   brown: 0,
   airy: 1,
   glassy: 2,
@@ -66,32 +71,44 @@ const INSTRUMENTS: Record<InstrumentId, number> = {
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
 /** Bits of each kind of field. All fields together fill whole characters. */
-const BITS = { amount: 10, tempo: 17, key: 4, mode: 4, bassStyle: 3, flag: 1, instruments: 32 };
+const BITS = { amount: 10, tempo: 17, key: 4, mode: 4, bassStyle: 3, flag: 1 };
+/**
+ * Bits for instruments in each version. The engine has room for 64 instruments, so the last 4 of
+ * version 2 are always 0.
+ */
+const INSTRUMENT_BITS = { 1: 32, 2: 68 };
 
-export function linkTo(controls: Controls): string {
-  const sixes = toBits(controls).match(/.{6}/g) ?? [];
-  const digits = [VERSION, ...sixes.map((six) => parseInt(six, 2))];
+/** A link to these settings. Only tests give other numbers, to have higher ones than are in use. */
+export function linkTo(controls: Controls, instrumentNumbers = INSTRUMENT_NUMBERS): string {
+  const allowed = ELEMENTS.flatMap((element) => controls.instruments[element]);
+  const numbers = new Set(allowed.map((instrument) => instrumentNumbers[instrument]));
+  const version = Math.max(...numbers) < INSTRUMENT_BITS[1] ? 1 : 2;
+  const sixes = toBits(controls, numbers, INSTRUMENT_BITS[version]).match(/.{6}/g) ?? [];
+  const digits = [version, ...sixes.map((six) => parseInt(six, 2))];
   return `${ADDRESS}#${[...digits, ...checksum(digits)].map((digit) => DIGITS[digit]).join('')}`;
 }
 
 /** The scene in a link, or in the part of it after the `#`. None if anything about it is wrong. */
-export function sceneFrom(text: string): SceneChoice | undefined {
+export function sceneFrom(
+  text: string,
+  instrumentNumbers = INSTRUMENT_NUMBERS,
+): SceneChoice | undefined {
   const fragment = text.slice(text.lastIndexOf('#') + 1).trim();
-  if (!/^[\w-]{50}$/.test(fragment)) return undefined;
+  if (!/^[\w-]{50,56}$/.test(fragment)) return undefined;
   const digits = Array.from(fragment, (character) => DIGITS.indexOf(character));
   const [content, sum] = [digits.slice(0, -2), digits.slice(-2)];
-  if (content[0] !== VERSION || checksum(content).join() !== sum.join()) return undefined;
+  const [version] = content;
+  if (version !== 1 && version !== 2) return undefined;
+  if (checksum(content).join() !== sum.join()) return undefined;
   const bits = content.slice(1).map((digit) => digit.toString(2).padStart(6, '0'));
-  const controls = fromBits(bits.join(''));
+  const controls = fromBits(bits.join(''), INSTRUMENT_BITS[version], instrumentNumbers);
   return controls && { name: NAME, controls: allChanges(controls) };
 }
 
 /** The order of the fields is part of the version. */
-function toBits(controls: Controls): string {
+function toBits(controls: Controls, instruments: Set<number>, room: number): string {
   const field = (value: number, bits: number) => value.toString(2).padStart(bits, '0');
   const amount = (value: number) => field(value, BITS.amount);
-  const allowed = new Set(ELEMENTS.flatMap((element) => controls.instruments[element]));
-  const numbers = new Set([...allowed].map((instrument) => INSTRUMENTS[instrument]));
   return [
     ...ELEMENT_ORDER.map((element) => controls.level[element]).flatMap(({ low, high }) => [
       amount(low),
@@ -109,11 +126,15 @@ function toBits(controls: Controls): string {
     field(BASS_STYLES[controls.bassStyle], BITS.bassStyle),
     field(Number(controls.keyMayChange), BITS.flag),
     field(Number(controls.modeMayChange), BITS.flag),
-    ...Array.from({ length: BITS.instruments }, (_, number) => field(Number(numbers.has(number)), 1)),
+    ...Array.from({ length: room }, (_, number) => field(Number(instruments.has(number)), BITS.flag)),
   ].join('');
 }
 
-function fromBits(bits: string): Controls | undefined {
+function fromBits(
+  bits: string,
+  room: number,
+  instrumentNumbers: typeof INSTRUMENT_NUMBERS,
+): Controls | undefined {
   let at = 0;
   const checks: boolean[] = [];
   const field = (length: number, lowest: number, highest: number) => {
@@ -151,13 +172,12 @@ function fromBits(bits: string): Controls | undefined {
     keyMayChange: flag(),
     modeMayChange: flag(),
   };
-  const numbers = new Set(
-    Array.from({ length: BITS.instruments }, (_, number) => number).filter(() => flag()),
-  );
+  const numbers = new Set(Array.from({ length: room }, (_, number) => number).filter(() => flag()));
+  checks.push(at === bits.length);
   const instruments = Object.fromEntries(
     ELEMENTS.map((element) => [
       element,
-      instrumentsOf(element).filter((instrument) => numbers.delete(INSTRUMENTS[instrument])),
+      instrumentsOf(element).filter((instrument) => numbers.delete(instrumentNumbers[instrument])),
     ]),
   ) as Controls['instruments'];
   // What is left are instruments that this page does not know.
