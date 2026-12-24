@@ -1,7 +1,7 @@
 //! The value of every control in every scene: the place to tune them.
 //!
 //! Levels, like all amounts, are in thousandths. Half of a level is 12 dB quieter. Every scene is
-//! about as loud as Everyday, which a test checks.
+//! about as loud as Everyday, also at a low volume, which a test checks.
 
 use super::{Amount, BassStyle, Controls, LevelRange};
 use crate::{
@@ -92,7 +92,7 @@ pub(super) fn everyday() -> Controls {
         key_may_change: false,
         mode_may_change: true,
         reverb: Amount::permille(600),
-        echo: Amount::permille(350),
+        echo: Amount::permille(450),
     }
 }
 
@@ -137,10 +137,10 @@ pub(super) fn pulse() -> Controls {
             tuned_noise: (180, 380),
             drone: (220, 560),
             pads: (360, 840),
-            bass: (740, 800),
+            bass: (680, 740),
             bells: (350, 550),
             leads: (350, 550),
-            percussion: (550, 750),
+            percussion: (640, 850),
         }
         .into(),
         instruments: all_but_where_listed(&[
@@ -160,8 +160,8 @@ pub(super) fn pulse() -> Controls {
         mode: Mode::Dorian,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(450),
-        echo: Amount::permille(450),
+        reverb: Amount::permille(650),
+        echo: Amount::permille(500),
     }
 }
 
@@ -169,12 +169,12 @@ pub(super) fn pulse() -> Controls {
 pub(super) fn glass() -> Controls {
     Controls {
         levels: Levels {
-            noise: (80, 180),
+            noise: (130, 260),
             tuned_noise: (350, 550),
             drone: (200, 490),
-            pads: (360, 840),
+            pads: (400, 900),
             bass: (420, 500),
-            bells: (650, 900),
+            bells: (550, 760),
             leads: (500, 700),
             percussion: OFF,
         }
@@ -199,7 +199,7 @@ pub(super) fn glass() -> Controls {
         key_may_change: false,
         mode_may_change: true,
         reverb: Amount::permille(750),
-        echo: Amount::permille(500),
+        echo: Amount::permille(400),
     }
 }
 
@@ -208,12 +208,12 @@ pub(super) fn deep() -> Controls {
     Controls {
         levels: Levels {
             noise: (150, 300),
-            tuned_noise: (100, 280),
+            tuned_noise: (300, 480),
             drone: (480, 680),
-            pads: (400, 650),
-            bass: (780, 880),
-            bells: (250, 400),
-            leads: (200, 350),
+            pads: (500, 740),
+            bass: (690, 780),
+            bells: (320, 480),
+            leads: (300, 450),
             percussion: OFF,
         }
         .into(),
@@ -240,7 +240,7 @@ pub(super) fn deep() -> Controls {
         mode: Mode::Minor,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(700),
+        reverb: Amount::permille(850),
         echo: Amount::permille(250),
     }
 }
@@ -274,7 +274,7 @@ pub(super) fn cover() -> Controls {
         mode: Mode::Mixolydian,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(500),
+        reverb: Amount::permille(850),
         echo: Amount::permille(250),
     }
 }
@@ -291,35 +291,94 @@ mod tests {
         test_sound::Recording,
     };
 
-    /// The loudness of a scene in LUFS, and the highest peak before the master.
-    fn measure(scene: Scene) -> (f32, f32) {
-        const SECONDS: usize = 60;
-        let mut engine = Engine::new(3, scene.controls());
-        let mut heard = Recording::default();
-        let mut peak: f32 = 0.0;
-        for _ in 0..SECONDS * SAMPLE_RATE as usize / BLOCK {
-            let block = engine.render();
-            heard.left.extend(block.left);
-            heard.right.extend(block.right);
-            peak = peak.max(engine.mix().peak());
+    const SECONDS: usize = 60;
+
+    /// The first minute of a piece: what comes out, and as much of the mix before the master.
+    fn play(seed: u32, controls: Controls) -> [Recording; 2] {
+        let mut engine = Engine::new(seed, controls);
+        let late = (engine.output_latency() - engine.mix_latency()) / BLOCK;
+        let blocks = SECONDS * SAMPLE_RATE as usize / BLOCK;
+        let [mut output, mut mix] = [(); 2].map(|()| Recording::default());
+        for block in 0..blocks + late {
+            engine.render();
+            if block >= late {
+                output.left.extend(engine.output().left);
+                output.right.extend(engine.output().right);
+            }
+            if block < blocks {
+                mix.left.extend(engine.mix().left);
+                mix.right.extend(engine.mix().right);
+            }
         }
+        [output, mix]
+    }
+
+    /// How loud a scene is.
+    #[derive(Debug, Clone, Copy)]
+    struct Measured {
+        /// In LUFS.
+        loudness: f32,
+        /// In decibels with the A-weighting.
+        at_low_volume: f32,
+        /// The highest before the master.
+        peak: f32,
+    }
+
+    fn measure(scene: Scene) -> Measured {
+        let [output, mix] = play(3, scene.controls());
         // The opening is quieter, because it swells.
-        (heard.between(20.0, SECONDS as f32).loudness(), peak)
+        let usual = output.between(20.0, SECONDS as f32);
+        Measured {
+            loudness: usual.loudness(),
+            at_low_volume: usual.a_weighted(),
+            peak: mix.peak(),
+        }
     }
 
     /// Each scene has its own test, so that they run side by side.
     fn assert_is_like_everyday(scene: Scene) {
-        static EVERYDAY: OnceLock<(f32, f32)> = OnceLock::new();
-        let usual = *EVERYDAY.get_or_init(|| measure(Scene::Everyday));
-        let (loudness, peak) = match scene {
-            Scene::Everyday => usual,
+        static EVERYDAY: OnceLock<Measured> = OnceLock::new();
+        let everyday = *EVERYDAY.get_or_init(|| measure(Scene::Everyday));
+        let it = match scene {
+            Scene::Everyday => everyday,
             _ => measure(scene),
         };
-        let (everyday, _) = usual;
-        println!("{scene:?}: {loudness:.1} LUFS, peak {peak:.2}; Everyday: {everyday:.1} LUFS");
-        assert!((loudness - everyday).abs() < 2.0, "{loudness} {everyday}");
+        println!("{scene:?}: {it:.2?}; Everyday: {everyday:.2?}");
+        assert!((it.loudness - everyday.loudness).abs() < 2.0);
+        // Two scenes that are equally loud by the measure above are not so at a low volume if one
+        // of them has most of its power in the lows.
+        assert!((it.at_low_volume - everyday.at_low_volume).abs() < 4.0);
         // The master doubles it, so the limiter, whose ceiling is 0.89, never acts.
-        assert!(peak < 0.44, "{peak}");
+        assert!(it.peak < 0.44);
+    }
+
+    #[test]
+    fn one_slider_at_its_maximum_hardly_wakes_the_limiter() {
+        // The highest peaks of the first minute, out of 40 seeds and every slider of every scene.
+        for (scene, element, seed) in [
+            (Scene::Deep, Element::Bells, 22),
+            (Scene::Glass, Element::Drone, 15),
+            (Scene::Pulse, Element::Bells, 35),
+            (Scene::Still, Element::Drone, 15),
+        ] {
+            let mut controls = scene.controls();
+            controls.levels[element] = LevelRange::between(1000, 1000);
+            let [output, mix] = play(seed, controls);
+            // Both sides get the same gain.
+            let blocks = output.left.chunks(BLOCK).zip(mix.left.chunks(BLOCK));
+            let power = |samples: &[f32]| samples.iter().map(|s| s * s).sum::<f32>();
+            let gains = blocks.map(|(output, mix)| 10.0 * (power(output) / power(mix)).log10());
+            let mut gains: Vec<_> = gains.collect();
+            gains.sort_by(f32::total_cmp);
+            // The usual gain is that of the master while its limiter rests.
+            let usual = gains[gains.len() / 2];
+            let limited = gains.partition_point(|&gain| gain < usual - 0.1);
+            let share = limited as f32 / gains.len() as f32;
+            let deepest = gains[0] - usual;
+            println!("{scene:?}, {element:?}: {share:.4} of the time, by up to {deepest:.1} dB");
+            assert!(share < 0.02, "{scene:?}, {element:?}: {share}");
+            assert!(deepest > -2.0, "{scene:?}, {element:?}: {deepest}");
+        }
     }
 
     #[test]

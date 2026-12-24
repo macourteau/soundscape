@@ -120,7 +120,7 @@ pub(super) const WOOD_DRUMS: Definition = Definition {
 };
 
 /// What a stroke that is meant to echo sends. The others send a small part of it, [`HARDLY`].
-const ECHO_SEND: f32 = 1.4;
+const ECHO_SEND: f32 = 0.58;
 const HARDLY: f32 = 0.08;
 
 const DRIFT: Drift = Drift {

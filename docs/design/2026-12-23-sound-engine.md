@@ -27,7 +27,7 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 ![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
 (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
-Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. A second, long echo of 1, 2 or 4 bars stays closed until the composer opens it for a phrase whose repeats fit the chords they meet. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. The return of an echo rises faster than its control and flattens, so that repeats are heard and no first repeat is louder than its note. Pads send nothing to the echoes: the held chord would cover its own repeats. A second, long echo of 1, 2 or 4 bars stays closed until the composer opens it for a phrase whose repeats fit the chords they meet. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
 
 An instrument can drive each note into a soft curve that adds harmonics. It bends every note on its own, before they are added, because a curve on several notes makes tones between them, some low enough to beat with the bass. The voices of an instrument can also differ in pitch and filter and wander slowly. In pitch, all partials of a voice move by the same few tenths of a hertz, so that two voices on one note beat slowly in every register.
 
@@ -118,7 +118,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 |---|---|---|
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
 | `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
-| `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
+| `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size, loudness of every scene, also at a low volume, and the limiter at rest | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |
 

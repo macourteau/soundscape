@@ -19,7 +19,6 @@ pub(super) const WARM_ANALOGUE: Definition = Definition {
         motion_time: 22.0,
         width: 0.9,
         reverb_send: 0.5,
-        echo_send: 0.1,
         ..Profile::PLAIN
     },
     drift: Drift {
@@ -28,7 +27,6 @@ pub(super) const WARM_ANALOGUE: Definition = Definition {
         cutoff: 0.35,
         motion: 0.15,
         motion_time: 0.4,
-        echo_send: 0.5,
         ..Drift::NONE
     },
     effects: &[],
@@ -66,7 +64,6 @@ pub(super) const BOWED_METAL: Definition = Definition {
         motion_time: 18.0,
         width: 1.0,
         reverb_send: 0.6,
-        echo_send: 0.15,
         ..Profile::PLAIN
     },
     drift: Drift {
@@ -75,7 +72,6 @@ pub(super) const BOWED_METAL: Definition = Definition {
         cutoff: 0.35,
         motion: 0.15,
         motion_time: 0.4,
-        echo_send: 0.5,
         ..Drift::NONE
     },
     effects: &[],
