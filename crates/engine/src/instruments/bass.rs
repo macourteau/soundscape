@@ -17,6 +17,12 @@ const QUICK: Drift = Drift {
     ..SLOW
 };
 
+/// Where a note fades by itself, its attack also decides how loud it gets.
+const PLUCKED: Drift = Drift {
+    attack: 0.3,
+    ..SLOW
+};
+
 /// A soft body for long notes.
 pub(super) const ROUND: Definition = Definition {
     element: Element::Bass,
@@ -152,16 +158,17 @@ pub(super) const REEDY: Definition = Definition {
     effects: &[],
 };
 
-/// A double bass, plucked: long and woody.
+/// A double bass, plucked: long and woody. The fifth harmonic is missing because the string is
+/// plucked at a fifth of its length.
 pub(super) const UPRIGHT: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0537,
-        attack: 0.018,
+        level: 0.0885,
+        attack: 0.05,
         decay: 2.6,
         sustain: 0.0,
         release: 0.6,
-        partials: damped(0.6, &[1.0, 0.9, 0.35, 0.15, 0.0, 0.08, 0.08, 0.04]),
+        partials: damped(0.6, &[1.0, 0.9, 0.55, 0.28, 0.0, 0.12, 0.12, 0.08]),
         cutoff: 340.0,
         resonance: 0.8,
         sweep: 0.8,
@@ -170,20 +177,20 @@ pub(super) const UPRIGHT: Definition = Definition {
         echo_send: 0.05,
         ..Profile::PLAIN
     },
-    drift: QUICK,
+    drift: PLUCKED,
     effects: &[],
 };
 
-/// A string muted by the palm: a short thump with a pitch.
+/// A string muted by the palm: a short thump with a pitch, whose harmonics fade quickly.
 pub(super) const PALMED: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.1312,
-        attack: 0.014,
-        decay: 0.9,
+        level: 0.158,
+        attack: 0.025,
+        decay: 0.8,
         sustain: 0.0,
         release: 0.4,
-        partials: damped(1.5, &[1.0, 0.55, 0.25, 0.1, 0.04]),
+        partials: damped(2.0, &[1.0, 0.9, 0.5, 0.25, 0.1]),
         cutoff: 260.0,
         sweep: 0.7,
         sweep_time: 0.15,
@@ -191,26 +198,26 @@ pub(super) const PALMED: Definition = Definition {
         echo_send: 0.12,
         ..Profile::PLAIN
     },
-    drift: QUICK,
+    drift: PLUCKED,
     effects: &[],
 };
 
-/// The low end of an electric piano.
+/// The low end of an electric piano: a round tone with a short ring far above it.
 pub(super) const LOW_TINES: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0703,
-        attack: 0.016,
-        decay: 2.2,
+        level: 0.105,
+        attack: 0.045,
+        decay: 2.6,
         sustain: 0.0,
         release: 0.7,
-        partials: damped(0.9, &[1.0, 0.4, 0.04, 0.3, 0.0, 0.0, 0.3, 0.12]),
+        partials: damped(0.9, &[1.0, 0.5, 0.04, 0.3, 0.0, 0.0, 0.3, 0.12]),
         cutoff: 700.0,
         reverb_send: 0.1,
         echo_send: 0.1,
         ..Profile::PLAIN
     },
-    drift: QUICK,
+    drift: PLUCKED,
     effects: &[],
 };
 
@@ -224,8 +231,11 @@ pub(super) const WARM_SUB: Definition = Definition {
         decay: 4.0,
         sustain: 0.65,
         release: 1.8,
+        // One tone needs no filter. This keeps the harmonics of another bass from getting brighter
+        // on the way here.
+        cutoff: 240.0,
         drive: 2.0,
-        offset: 0.5,
+        offset: 0.6,
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
@@ -237,13 +247,15 @@ pub(super) const WARM_SUB: Definition = Definition {
 pub(super) const HOLLOW: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.1336,
+        level: 0.146,
         attack: 0.15,
         decay: 2.0,
         sustain: 0.75,
         release: 1.8,
-        partials: harmonics(&[1.0, 0.0, 0.6, 0.0, 0.35, 0.0, 0.2, 0.0, 0.1]),
-        cutoff: 300.0,
+        partials: harmonics(&[
+            1.0, 0.0, 0.33, 0.0, 0.2, 0.0, 0.14, 0.0, 0.11, 0.0, 0.09, 0.0, 0.08, 0.0, 0.07,
+        ]),
+        cutoff: 400.0,
         sweep: 0.4,
         sweep_time: 1.5,
         reverb_send: 0.05,
