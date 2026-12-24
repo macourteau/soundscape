@@ -1,4 +1,5 @@
 import { SCRIPTED_PAGE } from '../playwright.config';
+import { allowClipboard, readClipboard, writeClipboard } from './clipboard';
 import { openScripted, SIZES, usableSliders } from './scripted';
 import { expect, type Page, test } from './test';
 
@@ -240,6 +241,58 @@ test('a scene of the listener survives a reload', async ({ page }) => {
   await page.getByRole('button', { name: 'Your scenes' }).click();
 
   await expect(page.getByRole('button', { name: 'Rain', exact: true })).toBeVisible();
+});
+
+test('a scene is copied as a link and imported from it', async ({ page, browserName }) => {
+  await allowClipboard(page, browserName);
+  await openScripted(page, 'playing');
+  const tempo = page.getByRole('slider', { name: 'Tempo' });
+  await tempo.fill('90');
+  await page.getByRole('button', { name: 'Your scenes' }).click();
+  const sheet = page.getByRole('group', { name: 'Your scenes' });
+  const note = sheet.getByRole('status');
+  await sheet.getByRole('button', { name: 'Copy as a link' }).press('Enter');
+  await expect(note).toHaveText('Link copied.');
+  const link = await readClipboard(page);
+  expect(link).toMatch(/^https:\/\/macourteau\.github\.io\/soundscape\/#[\w-]{50}$/);
+
+  await page.keyboard.press('Escape');
+  await tempo.fill('50');
+  await writeClipboard(page, ` ${link}\n`);
+  await page.getByRole('button', { name: 'Your scenes' }).click();
+  await sheet.getByRole('button', { name: 'Import from clipboard' }).press('Enter');
+  await expect(note).toHaveText('Scene imported.');
+  await expect(tempo).toHaveValue('90');
+  await expect(status(page)).toHaveText('Crossfading to the shared scene.');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(tempo).toHaveValue('50');
+});
+
+test('says so when the clipboard is of no use', async ({ page, browserName }) => {
+  await allowClipboard(page, browserName);
+  await openScripted(page, 'playing');
+  await page.getByRole('button', { name: 'Your scenes' }).click();
+  const sheet = page.getByRole('group', { name: 'Your scenes' });
+  const note = sheet.getByRole('status');
+  const copy = sheet.getByRole('button', { name: 'Copy as a link' });
+  const paste = sheet.getByRole('button', { name: 'Import from clipboard' });
+  await writeClipboard(page, 'https://macourteau.github.io/soundscape/#BAAA');
+  await paste.click();
+  await expect(note).toHaveText('There is no scene in the clipboard.');
+
+  for (const clipboard of ['refused', 'missing']) {
+    await page.evaluate((isMissing) => {
+      const refuse = () => Promise.reject(new Error('not allowed'));
+      const value = isMissing ? undefined : { readText: refuse, writeText: refuse };
+      Object.defineProperty(Navigator.prototype, 'clipboard', { value, configurable: true });
+    }, clipboard === 'missing');
+    await copy.click();
+    await expect(note, clipboard).toHaveText('The browser did not allow copying.');
+    await paste.click();
+    await expect(note, clipboard).toHaveText('The browser did not allow reading the clipboard.');
+  }
+  await expect(status(page)).toHaveCount(0);
 });
 
 test('every slider can be moved with the arrow keys', async ({ page }) => {

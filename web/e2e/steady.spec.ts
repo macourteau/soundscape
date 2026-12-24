@@ -1,3 +1,4 @@
+import { allowClipboard, writeClipboard } from './clipboard';
 import { openScripted, SIZES, usableSliders, waitForStillness } from './scripted';
 import { expect, type Page, test } from './test';
 
@@ -90,6 +91,26 @@ for (const [room, viewport] of Object.entries(SIZES)) {
           expect(moved(before, await places(page)), `after ${name}`).toEqual([]);
           await page.waitForTimeout(60);
         }
+      }
+    });
+
+    test('nothing in the sheet of scenes moves anything', async ({ page, browserName }) => {
+      await allowClipboard(page, browserName);
+      await openScripted(page, 'playing');
+      await page.getByRole('button', { name: 'Your scenes' }).click();
+      const note = page.locator('.sheet .note');
+      // In Chromium the tests before this one leave theirs.
+      await writeClipboard(page, 'something else');
+      await expect(note).toBeVisible();
+      const before = await places(page);
+      for (const [name, message] of [
+        ['Import from clipboard', 'There is no scene in the clipboard.'],
+        ['Copy as a link', 'Link copied.'],
+        ['Import from clipboard', 'Scene imported.'],
+      ] as const) {
+        await page.getByRole('button', { name }).click();
+        await expect(note).toHaveText(message);
+        expect(moved(before, await places(page)), message).toEqual([]);
       }
     });
 

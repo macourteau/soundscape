@@ -336,6 +336,13 @@ header .volume {
   background: var(--ground);
 }
 
+.sheet .share {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
 .sheet .note {
   height: 22px;
   margin: 6px 0 4px;

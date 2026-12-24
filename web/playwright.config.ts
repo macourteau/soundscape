@@ -13,7 +13,7 @@ export const REAL_PAGE = `http://localhost:${devPort}/`;
 export const SCRIPTED_PAGE = `http://localhost:${devPort}/scripted/`;
 
 /** Tests that need playback to keep up with real time. */
-const REAL_TIME = /(autoplay|failure|files|page|playback|seeking|whole)\.spec\.ts/;
+const REAL_TIME = /(autoplay|failure|files|links|page|playback|seeking|whole)\.spec\.ts/;
 
 const BROWSERS = [
   { name: 'chromium', use: devices['Desktop Chrome'] },
