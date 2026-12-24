@@ -11,7 +11,7 @@ use std::{
     str::FromStr,
 };
 
-use anyhow::{Context, Error, Result, bail};
+use anyhow::{Context, Error, Result, bail, ensure};
 
 use crate::{
     PROGRAM,
@@ -62,8 +62,8 @@ pub(crate) fn due(root: &Path, always: bool) -> Result<Option<Release>> {
     let program = shipped(root, PROGRAM, "all")?;
 
     // Every file counts, whatever its commit says: the version of the engine, which replay files
-    // name, is computed from all of its sources. `Cargo.toml` has the settings of the compiler.
-    let mut paths = vec!["Cargo.toml".to_owned()];
+    // name, is computed from all of its sources. The first two have the settings of the compiler.
+    let mut paths = vec!["Cargo.toml".to_owned(), ".cargo/config.toml".to_owned()];
     for folder in &program.own {
         let folder = folder.strip_prefix(root)?.display();
         paths.push(folder.to_string());
@@ -178,11 +178,14 @@ impl FromStr for Version {
         let [major, minor, patch] = numbers[..] else {
             bail!("{text} is not a version");
         };
-        Ok(Self {
+        let version = Self {
             major,
             minor,
             patch,
-        })
+        };
+        // `01.2.3` and `+1.2.3` are numbers too, but the tag is looked up by the version.
+        ensure!(version.to_string() == text, "{text} is not a version");
+        Ok(version)
     }
 }
 
@@ -223,7 +226,7 @@ mod tests {
     fn versions_are_compared_as_numbers() {
         let versions = ["0.9.0", "0.10.0", "0.2.11"].map(|text| text.parse::<Version>().ok());
         assert_eq!(versions.into_iter().max(), Some("0.10.0".parse().ok()));
-        for other in ["1.0", "1.0.0-rc1", "iew"] {
+        for other in ["1.0", "1.0.0-rc1", "iew", "01.2.3", "+1.2.3"] {
             assert!(other.parse::<Version>().is_err(), "{other}");
         }
     }

@@ -46,7 +46,8 @@ fn main() -> Result<ExitCode> {
 fn release(root: &Path, always: bool) -> Result<()> {
     if let Some(release) = release::due(root, always)? {
         fs::write(root.join("target/release-notes.md"), &release.notes)?;
-        eprint!("{}", release.notes);
+        // The log of a workflow obeys some lines, and these are the subjects of commits.
+        eprintln!("What changed is in target/release-notes.md");
         println!("{}", release.version);
     } else {
         eprintln!("The command-line program has not changed since the last release");

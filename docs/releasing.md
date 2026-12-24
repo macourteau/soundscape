@@ -12,7 +12,7 @@ gh variable delete RELEASE_ENABLED   # and off
 ## What counts as a change
 
 - a file of a crate that the program is built from, except its integration tests in `tests/`
-- the root `Cargo.toml`
+- the root `Cargo.toml`, or `.cargo/config.toml`
 - another version of a library in the program
 
 Every file of the engine counts, even if a commit only changes a comment or a unit test in it. The version of the engine, which replay files name, is computed from all of its sources.
@@ -42,7 +42,7 @@ A release never has a lower version than `Cargo.toml`, so raising it there to 1.
 5. On each of the six systems, it unpacks the archive, verifies the signature again, checks the version and renders 20 seconds. The notes have to be the same everywhere.
 6. It attests where the files were built, then creates the tag and the release with all files.
 
-A run that fails before the last step publishes nothing, and the next day's run tries again. If creating the release fails, a draft can remain on the releases page. Delete it.
+A run that fails before the last step publishes nothing, and the next day's run tries again. Running an old one again fails if a later version is out. If creating the release fails, a draft can remain on the releases page. Delete it.
 
 ## The trial
 

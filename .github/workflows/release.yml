@@ -297,5 +297,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
+          # An old run that is started again must not replace a later release.
+          tags="$(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/v" --jq '.[].ref | sub("refs/tags/v"; "")')"
+          highest="$(printf '%s\n' "$tags" "$VERSION" | sort --version-sort | tail -n 1)"
+          if [ "$highest" != "$VERSION" ]; then
+            echo "::error::$highest is out already, so $VERSION is too late."
+            exit 1
+          fi
           gh release create "v$VERSION" release/* --target "$GITHUB_SHA" \
             --title "Soundscape $VERSION" --notes-file notes/release-notes.md
