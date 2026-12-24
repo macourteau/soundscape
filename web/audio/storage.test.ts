@@ -84,9 +84,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function record(position: number, removed: number[]): SaveRecord {
+function record(position: number, removed: number[], others: Partial<SaveRecord> = {}): SaveRecord {
   const [history, snapshot] = [Uint8Array.of(position), Uint8Array.of(position, 1)];
-  return { position, history, snapshot, removed, settings: [] } as unknown as SaveRecord;
+  return { position, history, snapshot, removed, settings: [], ...others } as unknown as SaveRecord;
 }
 
 test('a crash during a save leaves all of it or nothing', async () => {
@@ -107,4 +107,18 @@ test('a crash during a save leaves all of it or nothing', async () => {
   const replaced = database.states.at(-1);
   expect([...(replaced?.snapshots?.keys() ?? [])]).toEqual([0]);
   for (const state of database.states.slice(next)) expect([after, replaced]).toContainEqual(state);
+});
+
+test('a timeline that is forgotten leaves only settings', async () => {
+  const storage = await TimelineStorage.open();
+  const save = record(1, [], { settings: [{ tempo: 90_000 }], scene: 'Still' });
+  await storage.write('this', save, true);
+  await storage.forget();
+  const saved = await storage.read();
+  expect(saved).toMatchObject({ settings: [{ tempo: 90_000 }], scene: 'Still' });
+  expect([saved?.build, saved?.snapshot]).toEqual(['', undefined]);
+  expect(database.states.at(-1)?.snapshots?.size).toBe(0);
+
+  await storage.forget({ controls: [{ tempo: 50_000 }], scene: 'Deep' });
+  expect(await storage.read()).toMatchObject({ settings: [{ tempo: 50_000 }], scene: 'Deep' });
 });

@@ -132,9 +132,27 @@ test('pressing play and pause', () => {
 
 test('a failure stops playback and is remembered', () => {
   model.toggle();
-  sound.listener?.onFailure('broken');
+  sound.listener?.onFailure({ reason: 'broken' });
+  // What follows comes from it.
+  sound.listener?.onFailure({ reason: 'broken as well' });
 
-  expect([model.playing.value, model.failure.value]).toEqual([false, 'broken']);
+  expect([model.playing.value, model.failure.value]).toEqual([false, { reason: 'broken' }]);
+});
+
+test('another piece begins with the settings as they are, or as they were saved', async () => {
+  await model.forget();
+  expect(sound.forget).toHaveBeenLastCalledWith(undefined);
+
+  sound.begin();
+  sound.tell({ scene: { name: 'Still', changing: false } });
+  model.toggle();
+  sound.playedFrames = LEAD;
+  model.catchUp();
+  model.setControl({ tempo: 90_000 });
+  await model.forget();
+  const settings = sound.forget.mock.lastCall?.[0];
+  expect(settings?.scene).toBe('Still');
+  expect(settings?.controls).toContainEqual({ tempo: 90_000 });
 });
 
 describe('the volume', () => {

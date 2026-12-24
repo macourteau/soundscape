@@ -77,6 +77,7 @@ export class FakeSound implements Sound {
   readonly play = vi.fn(() => Promise.resolve());
   readonly pause = vi.fn(() => Promise.resolve());
   readonly setVolume = vi.fn();
+  readonly forget = vi.fn<Sound['forget']>(() => Promise.resolve());
   listener: SoundListener | undefined;
   /** Why the next command is refused. */
   refusal: string | undefined;

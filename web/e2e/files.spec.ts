@@ -1,27 +1,12 @@
-import { readFile } from 'node:fs/promises';
 import { samplesOf } from '../audio/memory-folder';
 import type { Replay } from '../audio/wasm/soundscape_wasm';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
+import { download } from './downloads';
 import { expectNoGaps, listenIn, paused, played } from './reports';
 import { saveTimeline, setHidden } from './saved';
-import { test as base, expect, muteSpeakers, type Page } from './test';
+import { expect, type Page, testWithFiles as test } from './test';
 
 /** Exports and recordings of the page with the real session, down to the files that are downloaded. */
-
-const test = base.extend({
-  // WebKit has private files only in a profile on disk.
-  context: async ({ context, browserName, playwright, viewport }, use, testInfo) => {
-    if (browserName !== 'webkit') {
-      await use(context);
-      return;
-    }
-    const folder = testInfo.outputPath('profile');
-    const onDisk = await playwright.webkit.launchPersistentContext(folder, { viewport });
-    await onDisk.addInitScript(muteSpeakers);
-    await use(onDisk);
-    await onDisk.close();
-  },
-});
 
 const RATE = 48_000;
 
@@ -31,15 +16,6 @@ const cancelButton = (page: Page) => page.getByRole('button', { name: /^Cancel, 
 test.beforeEach(async ({ page }) => {
   await listenIn(page);
 });
-
-/** Does something that ends in a download. Returns the name of the file and what is in it. */
-async function download(page: Page, ask: () => Promise<void>): Promise<[string, Buffer]> {
-  // An export takes as long as the machine needs.
-  const started = page.waitForEvent('download', { timeout: 60_000 });
-  await ask();
-  const file = await started;
-  return [file.suggestedFilename(), await readFile(await file.path())];
-}
 
 async function saveStretch(page: Page, manner: string, format: string): Promise<void> {
   await button(page, 'Save a stretch').click();

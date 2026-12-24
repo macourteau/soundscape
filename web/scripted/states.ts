@@ -71,6 +71,19 @@ const SCRIPTS: Record<string, Script> = {
       page.seeking.to(600);
     },
   },
+  failed: {
+    history: TWENTY_MINUTES,
+    arrange: (page, sound) => {
+      play(page);
+      sound.fail(true);
+    },
+  },
+  unreadable: {
+    history: NOTHING,
+    arrange: (_, sound) => {
+      sound.fail(false);
+    },
+  },
   returned: {
     history: TWENTY_MINUTES,
     arrange: (page, sound) => {

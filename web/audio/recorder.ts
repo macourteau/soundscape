@@ -74,7 +74,12 @@ export class Recorder {
   breakOff(reason: unknown): void {
     if (!this.#recording) return;
     console.error('The recording has ended', reason);
-    this.#recording.free();
+    try {
+      this.#recording.free();
+    } catch (error) {
+      // After a failure of the engine. The files can be read up to a few seconds before it.
+      console.warn('The end of the recording is missing', error);
+    }
     this.#recording = undefined;
     this.#folder?.finish().then(
       (files) => {

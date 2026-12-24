@@ -30,8 +30,8 @@ export interface PlaybackListener {
   onStart?(opening: Opening): void;
   /** The timeline is not saved, or no longer. */
   onNotSaving?(reason: string): void;
-  /** The session stopped working. */
-  onFailure(reason: string): void;
+  /** The session stopped working. The report, if there is one, is a replay file that leads there. */
+  onFailure(reason: string, report?: FinishedFile): void;
 }
 
 interface Answer {
@@ -193,14 +193,19 @@ export class Playback {
     this.#fade.gain.setTargetAtTime(gain, this.#context.currentTime, PAUSE_FADE);
   }
 
+  /** Ends the session, and with it the hold on its storage and its files. */
+  end(): void {
+    this.#worker.terminate();
+  }
+
   /** Reports the first failure. Those that follow come from it. */
-  #fail(reason: string, listener: PlaybackListener): void {
+  #fail(reason: string, listener: PlaybackListener, report?: FinishedFile): void {
     if (this.#failed) return;
     this.#failed = true;
     console.error('Playback failed:', reason);
     for (const { reject } of this.#answers.values()) reject(new Error(reason));
     this.#answers.clear();
-    listener.onFailure(reason);
+    listener.onFailure(reason, report);
   }
 
   #post(message: PageMessage, transfer: Transferable[] = []): void {
@@ -242,7 +247,7 @@ export class Playback {
             this.#onRecordingBroken?.(data.reason, data.files);
             break;
           case 'failed':
-            this.#fail(data.reason, listener);
+            this.#fail(data.reason, listener, data.report);
             reject(new Error(data.reason));
             break;
         }

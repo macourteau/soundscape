@@ -426,10 +426,21 @@ impl Session {
     /// The recipe of the timeline as shown, from its beginning to where it is recorded.
     #[must_use]
     pub fn replay(&self) -> Replay {
+        self.recipe(self.history.current.recorded())
+    }
+
+    /// The same recipe with the changes that wait to be played, so that it also leads to what comes
+    /// next. For the case that the engine fails there.
+    #[must_use]
+    pub fn replay_ahead(&self) -> Replay {
+        let current = &self.history.current;
+        self.recipe((&current.log, &current.scenes))
+    }
+
+    fn recipe(&self, (changes, scenes): (&[LoggedChange], &[SceneMark])) -> Replay {
         let History {
             beginning, current, ..
         } = &self.history;
-        let (changes, scenes) = current.recorded();
         let settings = settings::portable(&beginning.controls);
         Replay::new(beginning.seed, current.end, scenes, settings, changes)
     }

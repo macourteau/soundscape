@@ -5,6 +5,7 @@ import type {
   StretchRequest,
   Update,
 } from '../../audio/messages';
+import type { Settings } from '../../audio/storage';
 
 export const SAMPLE_RATE = 48_000;
 
@@ -23,7 +24,22 @@ export interface Sound {
   readonly destination: SampleTime;
   /** Frames of audio that were heard, wherever on the timeline. */
   readonly playedFrames: number;
+  /**
+   * Ends everything and forgets the saved timeline, so that the page begins another one when it is
+   * opened again: with these settings, or with those that were saved.
+   */
+  forget(settings?: Settings): Promise<void>;
   readonly files: Files;
+}
+
+/** Why the sound stopped working. */
+export interface Failure {
+  reason: string;
+  /**
+   * Saves a replay file that leads to the failure. Returns its name. Missing if the timeline could
+   * not be read.
+   */
+  saveReport?: () => Promise<string>;
 }
 
 /** What the page wants to hear about. */
@@ -35,7 +51,7 @@ export interface SoundListener {
   /** The timeline is not saved, or no longer, for this reason. */
   onNotSaving(reason: string): void;
   /** The session stopped working. */
-  onFailure(reason: string): void;
+  onFailure(failure: Failure): void;
 }
 
 export type StartSound = (listener: SoundListener) => Sound;

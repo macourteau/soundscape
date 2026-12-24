@@ -87,5 +87,8 @@ export type SessionMessage =
   | { type: 'saving'; percent: number }
   /** The recording had to end, or its end is missing. The files hold what there is of it. */
   | { type: 'recordingBroken'; reason: string; files: FinishedFile[] }
-  /** The session stopped working. */
-  | { type: 'failed'; reason: string };
+  /**
+   * The session stopped working. The report is a replay file that leads there. There is none if the
+   * session never got as far as a timeline.
+   */
+  | { type: 'failed'; reason: string; report: FinishedFile | undefined };

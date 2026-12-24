@@ -3,19 +3,28 @@ import { usePage } from '../page';
 import { useStore } from '../state/store';
 import type { Palette } from '../timeline/palette';
 import { useLast } from './hooks';
+import { Failed } from './Failed';
 import { SaveStretch } from './SaveStretch';
 import { Returned, SeekQuestion } from './SeekQuestion';
 
 /** What takes the place of the lower controls. */
-export type PanelKind = 'seek' | 'returned' | 'stretch';
+export type PanelKind = 'failed' | 'seek' | 'returned' | 'stretch';
 
-/** Which panel is open. A question about a seek goes before everything else. */
+/**
+ * Which panel is open. A failure goes before everything else, but not before a recording: what the
+ * listener does about that is out of reach behind the panel, and lost with the page. A question
+ * about a seek comes next.
+ */
 export function usePanelKind(): PanelKind | undefined {
-  const { model, seeking, keeping } = usePage();
+  const { model, seeking, keeping, kept } = usePage();
+  const hasFailed = useStore(model.failure, (failure) => failure !== undefined);
+  const isRecording = useStore(keeping.recording, (recording) => recording?.isRunning ?? false);
+  const hasRecording = useStore(kept.current, () => kept.isAsking);
   const isAsking = useStore(model.session, ({ seek }) => seek?.asking ?? false);
   const canChoose = useStore(model.session, ({ offer }) => offer?.choices ?? false);
   const isSettled = useStore(seeking.isOfferSettled, (isSettled) => isSettled);
   const hasStretch = useStore(keeping.stretch, (stretch) => stretch !== undefined);
+  if (hasFailed) return isRecording || hasRecording ? undefined : 'failed';
   if (isAsking) return 'seek';
   if (hasStretch) return 'stretch';
   return canChoose && !isSettled ? 'returned' : undefined;
@@ -29,7 +38,7 @@ interface Props {
 }
 
 /**
- * The panel over the lower controls: a question about a seek, or a stretch to save.
+ * The panel over the lower controls: a question about a seek, a stretch to save, or a failure.
  *
  * It lies over the page, so nothing makes room for it, and the timeline stays in view.
  */
@@ -58,7 +67,7 @@ export function Panel({ kind, palette, fallback }: Props) {
   useLayoutEffect(() => {
     if (!kind) return;
     opener.current = document.activeElement;
-    if (kind === 'seek') root.current?.querySelector<HTMLElement>('.picks button')?.focus();
+    if (kind === 'seek' || kind === 'failed') root.current?.querySelector<HTMLElement>('.picks button')?.focus();
     return () => {
       giveFocusBack();
     };
@@ -87,6 +96,7 @@ export function Panel({ kind, palette, fallback }: Props) {
       aria-labelledby="panel-title"
       inert={!kind}
     >
+      {shown === 'failed' && <Failed palette={palette} />}
       {shown === 'seek' && <SeekQuestion key={asked?.to} palette={palette} />}
       {shown === 'returned' && <Returned palette={palette} />}
       {shown === 'stretch' && <SaveStretch palette={palette} />}

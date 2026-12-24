@@ -8,7 +8,9 @@ use soundscape_engine::{
     scenes::{Controls, Scene, Steering},
     time::SampleTime,
 };
-use soundscape_session::{ENGINE_VERSION, LoggedChange, Replay};
+use soundscape_session::{ENGINE_VERSION, Failure, LoggedChange, Replay};
+
+use crate::time::Time;
 
 /// A timeline that was saved as a recipe.
 pub(crate) struct Recipe {
@@ -16,8 +18,13 @@ pub(crate) struct Recipe {
     pub(crate) controls: Controls,
     /// In the order they happen.
     pub(crate) changes: Vec<LoggedChange>,
+    /// Up to where it can be rendered.
     pub(crate) length: SampleTime,
 }
+
+/// How far a recipe goes on after a failure. The session looks 15 seconds ahead, so the cause can be
+/// that much later than the moment at which playback stopped.
+const AFTER_FAILURE: u64 = 20 * SAMPLE_RATE as u64;
 
 /// What every form of the file has.
 #[derive(Deserialize)]
@@ -36,9 +43,10 @@ struct Contents {
     length: SampleTime,
     settings: Vec<Value>,
     changes: Vec<Value>,
+    failure: Option<Failure>,
 }
 
-/// Reads a replay file. Says so if the music may come out differently.
+/// Reads a replay file. Says so if the music may come out differently, and if playback failed.
 pub(crate) fn read(path: &Path) -> Result<Recipe> {
     let text = fs::read_to_string(path);
     let text = text.with_context(|| format!("cannot read {}", path.display()))?;
@@ -63,7 +71,8 @@ fn parse(text: &str) -> Result<(Recipe, Vec<String>)> {
         "it counts {} samples per second instead of {SAMPLE_RATE}",
         contents.samples_per_second
     );
-    ensure!(contents.length.0 > 0, "nothing was played yet");
+    let is_empty = contents.length.0 == 0 && contents.failure.is_none();
+    ensure!(!is_empty, "nothing was played yet");
 
     let mut reader = Reader::new(&engine);
     let mut controls = Scene::Everyday.controls();
@@ -77,11 +86,18 @@ fn parse(text: &str) -> Result<(Recipe, Vec<String>)> {
         changes.extend(reader.take("change", change, check)?);
     }
     changes.sort_by_key(|logged| logged.time);
+    let mut length = contents.length;
+    if let Some(Failure { time, reason }) = contents.failure {
+        reader
+            .warnings
+            .push(format!("Playback failed after {}: {reason}", Time(time.0)));
+        length = length.max(time + AFTER_FAILURE);
+    }
     let recipe = Recipe {
         seed: contents.seed,
         controls,
         changes,
-        length: contents.length,
+        length,
     };
     Ok((recipe, reader.warnings))
 }
