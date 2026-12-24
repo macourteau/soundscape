@@ -176,22 +176,24 @@ impl Voicing {
         if lowest < LOWEST || highest > HIGHEST {
             return false;
         }
+        let tones = self.chord().tones;
+        let has_third_or_fifth = [3, 4, 7].iter().any(|&up| tones.contains(self.root.up(up)));
         // A semitone against a lower note clashes in any octave, and a tritone between two held
-        // notes asks for a resolution that never comes.
+        // notes asks for a resolution that never comes. The bass and the drone hold the root.
         let agreeable = self.voices.iter().enumerate().all(|(index, &upper)| {
             let class = upper.class();
             let voices_agree = self.voices[..index]
                 .iter()
                 .all(|lower| !matches!(class.above(lower.class()), 1 | 6));
             let agrees_with_root = match class.above(self.root) {
-                1 => false,
-                // The root of the drone must stay below.
-                11 => upper > self.root.at_or_above(LOW_RANGE_ENDS),
+                1 | 6 => false,
+                // The root of the drone must stay below, and without a third or a fifth the pads
+                // would sound like another chord than the bass.
+                11 => has_third_or_fifth && upper > self.root.at_or_above(LOW_RANGE_ENDS),
                 _ => true,
             };
             voices_agree && agrees_with_root
         });
-        let tones = self.chord().tones;
         agreeable && tones.len() >= 3 && tones.without(scale).is_empty()
     }
 
@@ -234,7 +236,6 @@ impl Voicing {
         let root = next.root;
         add(!tones.contains(root.up(7)), 2);
         add(!tones.contains(aim.key), 2);
-        add(tones.contains(root.up(6)), 3);
         let third = [root.up(3), root.up(4)];
         add(!third.into_iter().any(|third| tones.contains(third)), 1);
         add(
@@ -408,6 +409,25 @@ mod tests {
         );
         assert!(!clean([50, 57, 61, 65], d), "a note outside the scale");
         assert!(!clean([50, 57, 62, 69], d), "an empty fifth");
+    }
+
+    #[test]
+    fn pads_agree_with_the_root_that_the_bass_and_the_drone_hold() {
+        let c = PitchClass::C;
+        let clean = |voices: [u8; VOICES]| {
+            let voicing = Voicing {
+                voices: voices.map(Pitch),
+                root: c,
+                root_age: 0,
+                moved: None,
+            };
+            voicing.is_clean(Mode::Lydian.scale(c))
+        };
+        assert!(!clean([54, 59, 66, 71]), "B and F sharp over C");
+        assert!(!clean([52, 59, 66, 71]), "a tritone, even with the third");
+        assert!(!clean([50, 59, 62, 71]), "a major seventh on its own");
+        assert!(clean([52, 59, 64, 71]), "a major seventh with the third");
+        assert!(clean([55, 59, 62, 67]), "a major seventh with the fifth");
     }
 
     #[test]
