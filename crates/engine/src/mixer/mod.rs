@@ -264,8 +264,16 @@ fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) ->
     match id {
         BusId::Element(element) => gain(wander(controls.levels[element], element, chance, time)),
         BusId::Reverb => controls.reverb.fraction(),
-        BusId::Echo | BusId::PingPongEcho | BusId::LongEcho => controls.echo.fraction(),
+        BusId::Echo | BusId::PingPongEcho | BusId::LongEcho => {
+            echo_return(controls.echo.fraction())
+        }
     }
+}
+
+/// Gain of the return of an echo. It rises quickly, because other sounds would cover the repeats,
+/// and flattens, so that none comes back louder than its note.
+fn echo_return(control: f32) -> f32 {
+    1.2 * (1.0 - (1.0 - control).powi(3))
 }
 
 /// The tracks of one element.
@@ -348,7 +356,7 @@ mod tests {
         harmony::Pitch,
         instruments::InstrumentSet,
         scenes::{Amount, ControlChange, LevelRange, Scene},
-        test_sound::{level_at, noise, peak, run_chain, scaled, sine, steepest_step},
+        test_sound::{Recording, level_at, noise, peak, run_chain, scaled, sine, steepest_step},
     };
 
     const DRONE: BusId = BusId::Element(Element::Drone);
@@ -404,6 +412,9 @@ mod tests {
         instrument: InstrumentId::WarmAnalogue,
         gradual: false,
     };
+
+    /// One that holds its notes and sends them to the echoes, which pads do not.
+    const ECHOING: Event = instrument(InstrumentId::GlidingSine, false);
 
     const fn note_on(id: u32) -> Event {
         Event::NoteOn(Note {
@@ -466,7 +477,7 @@ mod tests {
     #[test]
     fn stems_add_up_to_the_mix() {
         let mut desk = Desk::new(800);
-        desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, note_on(1))]);
         desk.listen(3, DRONE);
         assert!(desk.mixer.stem(BusId::Echo).peak() > 0.0);
         assert!(desk.mixer.stem(BusId::Reverb).peak() > 0.0);
@@ -521,11 +532,94 @@ mod tests {
         assert!(steady > plain * 2.0 && steady < echoing);
     }
 
+    /// Plays one short note into an echo and returns how loud its first repeat is next to it, in
+    /// decibels, if the send of the instrument were as far open as its drift can make it.
+    fn loudest_first_repeat(id: InstrumentId, echo: BusId, control: u16) -> f32 {
+        let definition = id.definition();
+        let element = definition.element;
+        let mut desk = Desk::new(0);
+        desk.controls.echo = Amount::try_from(control).expect("a valid amount");
+        let full = Amount::try_from(1000).expect("a valid amount");
+        desk.controls.levels[element] = LevelRange::new(full, full).expect("a valid range");
+        // A second is one beat here.
+        let (short_echo, ping_pong, apart) = match echo {
+            BusId::PingPongEcho => (ShortEcho::PingPong, 1.0, 0.75),
+            _ => (ShortEcho::Steady, 0.0, 1.0),
+        };
+        desk.mixer.ping_pong = Glide::at(ping_pong);
+        let instrument = Event::Instrument {
+            element,
+            instrument: id,
+            gradual: false,
+        };
+        desk.block(&[(0, instrument), (0, Event::ShortEcho(short_echo))]);
+        // An echo first fades to the distance that suits the tempo.
+        desk.listen(2, echo);
+
+        let opens = Event::LongEcho(LongEcho::Opens {
+            element,
+            repeats: Repeats {
+                delay: 48_000,
+                count: 1,
+            },
+        });
+        // Of the drums, only this hat opens the send.
+        let is_drum = element == Element::Percussion;
+        let note = Event::NoteOn(Note {
+            id: NoteId(1),
+            element,
+            pitch: Pitch(if is_drum { 44 } else { 69 }),
+            velocity: Velocity(100),
+        });
+        let ends = Event::NoteOff {
+            element,
+            id: NoteId(1),
+        };
+        let mut heard = [(); 2].map(|()| Recording::default());
+        let start = [(0, opens), (0, note)];
+        let end = [(0, ends)];
+        for block in 0..750 {
+            desk.block(match block {
+                0 => &start,
+                100 => &end,
+                _ => &[],
+            });
+            for (heard, bus) in heard.iter_mut().zip([BusId::Element(element), echo]) {
+                heard.left.extend(desk.mixer.stem(bus).left);
+                heard.right.extend(desk.mixer.stem(bus).right);
+            }
+        }
+        let [strike, echoes] = heard;
+        let sent = desk.mixer.tracks[element].list[0].profile().echo_send;
+        let most = definition.profile.echo_send * definition.drift.echo_send.exp2();
+        let repeat = echoes.between(apart, 2.0 * apart).loudness();
+        repeat - strike.between(0.0, apart).loudness() + 20.0 * (most / sent).log10()
+    }
+
+    #[test]
+    fn echoes_are_heard_and_no_first_repeat_is_louder_than_its_note() {
+        let usual = Scene::Everyday.controls().echo.thousandths();
+        for id in InstrumentId::ALL {
+            if id.definition().profile.echo_send <= 0.0 {
+                continue;
+            }
+            for echo in [BusId::Echo, BusId::PingPongEcho, BusId::LongEcho] {
+                let [usual, most] =
+                    [usual, 1000].map(|control| loudest_first_repeat(id, echo, control));
+                println!("{id:?}, {echo:?}: {usual:.1} dB in Everyday, at most {most:.1}");
+                assert!(most <= 0.0, "{id:?}, {echo:?}: {most}");
+                // Other sounds would cover weaker ones.
+                let is_melody = matches!(id.definition().element, Element::Bells | Element::Leads);
+                assert!(!is_melody || usual > -8.0, "{id:?}, {echo:?}: {usual}");
+            }
+        }
+    }
+
     #[test]
     fn level_scales_the_element_and_its_sends() {
         let peaks = [500, 1000].map(|level| {
             let mut desk = Desk::new(level);
-            desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+            desk.block(&[(0, ECHOING), (0, note_on(1))]);
             desk.listen(2, DRONE);
             [DRONE, BusId::Echo].map(|stem| desk.listen(2, stem))
         });
@@ -537,7 +631,7 @@ mod tests {
     #[test]
     fn turning_an_element_down_leaves_only_its_echo() {
         let mut desk = Desk::new(1000);
-        desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, note_on(1))]);
         let full = desk.listen(3, DRONE);
         desk.controls.apply(drone_level(0)).expect("a valid level");
         desk.block(&[]);
@@ -860,7 +954,7 @@ mod tests {
             },
         });
         let mut desk = Desk::new(1000);
-        desk.block(&[(0, INSTRUMENT), (0, opens), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, opens), (0, note_on(1))]);
         assert!(desk.listen(4, BusId::LongEcho) > 1e-3);
         desk.block(&[(0, Event::LongEcho(LongEcho::Ends))]);
         desk.listen(3, DRONE);
@@ -953,7 +1047,7 @@ mod tests {
     #[test]
     fn sends_move_slowly_from_one_short_echo_to_the_other() {
         let mut desk = Desk::new(1000);
-        desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, note_on(1))]);
         desk.listen(20, DRONE);
         assert!(desk.listen(1, BusId::Echo) > 1e-3);
         assert!(desk.listen(1, BusId::PingPongEcho) <= 0.0);
@@ -976,7 +1070,7 @@ mod tests {
         }
         let [halfway, end] = [levels[8], levels[39]];
         assert!(halfway.iter().all(|&level| level > 3e-4), "{halfway:?}");
-        assert!(end[0] < 1e-6 && end[1] > 1e-3, "{end:?}");
+        assert!(end[0] < 1e-4 * end[1] && end[1] > 1e-3, "{end:?}");
     }
 
     #[test]
