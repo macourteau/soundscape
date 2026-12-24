@@ -133,14 +133,18 @@ pub(super) const GLIDING_STRING: Definition = Definition {
 pub(super) const FELT_PIANO: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.1479,
-        attack: 0.018,
+        level: 0.155,
+        attack: 0.02,
+        // The strings of a piano fade quickly at first and slowly after that, so the note itself is
+        // there twice.
         partials: ringing(&[
-            (1.0, 1.0, 0.75),
-            (2.0, 0.55, 1.1),
-            (3.0, 0.4, 1.6),
-            (4.0, 0.2, 2.3),
-            (5.0, 0.1, 3.2),
+            (1.0, 0.7, 0.7),
+            (2.0, 0.5, 1.4),
+            (3.0, 0.35, 1.9),
+            (4.0, 0.2, 2.6),
+            (5.0, 0.1, 3.4),
+            (6.0, 0.05, 4.4),
+            (1.0, 0.35, 2.4),
         ]),
         detune: 0.3,
         cutoff: 620.0,
@@ -157,13 +161,13 @@ pub(super) const FELT_PIANO: Definition = Definition {
 pub(super) const SOFT_TINES: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.1609,
+        level: 0.158,
         attack: 0.016,
         partials: ringing(&[
             (1.0, 1.0, 0.95),
             (2.0, 0.1, 1.5),
-            (7.0, 0.4, 4.5),
-            (8.0, 0.15, 6.0),
+            (7.0, 0.4, 6.0),
+            (8.0, 0.2, 7.0),
         ]),
         detune: 0.4,
         cutoff: 2000.0,
@@ -198,13 +202,13 @@ pub(super) const THUMB_PIANO: Definition = Definition {
 pub(super) const HOLLOW_HARP: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.1718,
+        level: 0.154,
         attack: 0.012,
         partials: ringing(&[
-            (1.0, 1.0, 1.3),
-            (3.0, 0.5, 2.4),
-            (5.0, 0.3, 4.2),
-            (7.0, 0.15, 7.0),
+            (1.0, 1.0, 0.95),
+            (3.0, 0.5, 1.9),
+            (5.0, 0.3, 3.4),
+            (7.0, 0.15, 5.5),
         ]),
         detune: 0.35,
         cutoff: 1300.0,
@@ -221,18 +225,18 @@ pub(super) const HOLLOW_HARP: Definition = Definition {
 pub(super) const HOLLOW_GLIDE: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.1109,
+        level: 0.108,
         attack: 0.3,
         decay: 4.0,
         sustain: 0.65,
         release: 1.6,
+        // A square. The third harmonic makes it hollow, and a triangle would cancel most of that.
         waves: Waves {
-            triangle: 0.5,
-            pulse: 0.5,
+            pulse: 1.0,
             ..Waves::NONE
         },
         detune: 0.15,
-        cutoff: 1200.0,
+        cutoff: 1000.0,
         width: 0.15,
         reverb_send: 0.55,
         echo_send: 0.4,
