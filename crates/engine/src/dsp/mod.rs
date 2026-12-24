@@ -9,6 +9,7 @@
 //! use vector instructions.
 
 mod compact;
+mod curve;
 mod decaying_sines;
 mod envelope;
 mod fixed_delay;
@@ -26,6 +27,7 @@ mod swells;
 mod waves;
 
 pub(crate) use compact::Compact;
+pub(crate) use curve::{Curve, SlowHighPass};
 pub(crate) use decaying_sines::DecayingSines;
 pub(crate) use envelope::{Adsr, Envelope};
 pub(crate) use fixed_delay::{FixedDelay, StereoDelay};
