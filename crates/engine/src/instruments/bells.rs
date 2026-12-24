@@ -68,16 +68,16 @@ pub(super) const BRONZE: Definition = Definition {
 pub(super) const SINGING_BOWL: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
-        level: 0.1941,
-        attack: 0.05,
+        level: 0.1985,
+        attack: 0.08,
         partials: ringing(&[
-            (1.0, 1.0, 0.4),
-            (2.77, 0.55, 0.6),
-            (5.18, 0.3, 1.2),
-            (8.16, 0.1, 2.4),
+            (1.0, 1.0, 0.43),
+            (2.77, 0.4, 0.7),
+            (5.18, 0.2, 1.4),
+            (8.16, 0.05, 2.4),
         ]),
         detune: 0.6,
-        cutoff: 1000.0,
+        cutoff: 2000.0,
         width: 0.35,
         reverb_send: 0.5,
         echo_send: 0.3,
@@ -87,15 +87,16 @@ pub(super) const SINGING_BOWL: Definition = Definition {
     effects: &[],
 };
 
-/// A vibraphone with soft mallets and its motor off.
+/// A vibraphone with soft mallets and its motor off. Its upper partial fades three times as fast and
+/// leaves a nearly pure tone.
 pub(super) const SOFT_VIBES: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
-        level: 0.1993,
+        level: 0.2185,
         attack: 0.02,
-        partials: ringing(&[(1.0, 1.0, 0.7), (4.0, 0.3, 1.6), (10.0, 0.05, 5.0)]),
+        partials: ringing(&[(1.0, 1.0, 0.88), (4.0, 0.24, 2.8)]),
         detune: 0.25,
-        cutoff: 1600.0,
+        cutoff: 2200.0,
         width: 0.45,
         reverb_send: 0.5,
         echo_send: 0.45,
@@ -109,11 +110,11 @@ pub(super) const SOFT_VIBES: Definition = Definition {
 pub(super) const RUBBED_GLASS: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
-        level: 0.2312,
+        level: 0.2393,
         attack: 0.35,
-        partials: ringing(&[(1.0, 1.0, 0.55), (2.0, 0.3, 0.7), (3.0, 0.1, 0.9)]),
+        partials: ringing(&[(1.0, 1.0, 0.55), (2.0, 0.26, 0.8), (3.0, 0.16, 1.1)]),
         detune: 0.45,
-        cutoff: 1600.0,
+        cutoff: 2000.0,
         width: 0.5,
         reverb_send: 0.65,
         echo_send: 0.35,
@@ -123,15 +124,16 @@ pub(super) const RUBBED_GLASS: Definition = Definition {
     effects: &[],
 };
 
-/// A short, warm bar of wood, tuned like that of a xylophone.
+/// A short, warm bar of wood, tuned like that of a xylophone. Unlike in metal, its upper partials are
+/// gone almost at once.
 pub(super) const ROSEWOOD: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
         level: 0.246,
         attack: 0.012,
-        partials: ringing(&[(1.0, 1.0, 1.9), (3.0, 0.45, 5.0), (6.2, 0.2, 11.0)]),
+        partials: ringing(&[(1.0, 1.0, 1.8), (3.0, 0.42, 6.0), (6.2, 0.2, 13.0)]),
         detune: 0.3,
-        cutoff: 1300.0,
+        cutoff: 2000.0,
         width: 0.45,
         reverb_send: 0.6,
         echo_send: 0.5,
