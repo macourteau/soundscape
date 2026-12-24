@@ -31,6 +31,8 @@ Every track and bus has effect slots, one destination and any number of sends; t
 
 An instrument can drive each note into a soft curve that adds harmonics. It bends every note on its own, before they are added, because a curve on several notes makes tones between them, some low enough to beat with the bass. The voices of an instrument can also differ in pitch and filter and wander slowly. In pitch, all partials of a voice move by the same few tenths of a hertz, so that two voices on one note beat slowly in every register.
 
+A held sound made of sines can have breath: noise around the first four partials of each note, as wide and as bright as they are. It belongs to the note, so it follows the same envelope and goes through the same curve. Every note has noise of its own, because the same noise in two notes of a chord would add up. The partials can also be those of a pulse wave whose width moves slowly.
+
 A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
 **Session.** It owns the engine and everything about time: the control log, branches, snapshots, seeking, recording and export. For a seek it runs a second engine in the background until that one reaches the target, then fades between the two. Playback always comes first; seeks and exports use the time left over.
