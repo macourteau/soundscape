@@ -146,6 +146,13 @@ impl Profile {
         let line = |from: f32, to: f32| from + (to - from) * progress;
         let ratio = |from: f32, to: f32| from * (to / from).powf(progress);
         let from = self;
+        // Without a drive the offset means nothing. If it moved along with the drive, the even
+        // harmonics would come in so late that the sound has hardly any halfway.
+        let offset = match (from.drive > 0.0, to.drive > 0.0) {
+            (true, false) => from.offset,
+            (false, true) => to.offset,
+            _ => line(from.offset, to.offset),
+        };
         Self {
             level: ratio(from.level, to.level),
             attack: ratio(from.attack, to.attack),
@@ -164,7 +171,7 @@ impl Profile {
                 movement: line(from.waves.movement, to.waves.movement),
             },
             drive: line(from.drive, to.drive),
-            offset: line(from.offset, to.offset),
+            offset,
             tolerance: line(from.tolerance, to.tolerance),
             glide: ratio(from.glide, to.glide),
             cutoff: ratio(from.cutoff, to.cutoff),
@@ -435,6 +442,22 @@ mod tests {
         };
         assert_eq!(most, expected);
         assert_eq!(steady.drifted(&Drift::NONE, |_, _| 1.0), steady);
+    }
+
+    #[test]
+    fn curve_that_only_one_profile_has_keeps_its_offset() {
+        let clean = Profile::PLAIN;
+        let driven = Profile {
+            drive: 2.0,
+            offset: 0.6,
+            ..clean
+        };
+        for progress in [0.1, 0.5, 0.9] {
+            for (from, to) in [(&clean, &driven), (&driven, &clean)] {
+                let offset = from.blend(to, progress).offset;
+                assert!((offset - 0.6).abs() < 1e-6, "{offset} at {progress}");
+            }
+        }
     }
 
     #[test]
