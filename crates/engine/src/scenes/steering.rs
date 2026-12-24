@@ -40,8 +40,28 @@ struct SceneChange {
     from: Controls,
     /// What the listener had set until then.
     before: Setting,
-    /// What the listener had set before the scene change that this one interrupted.
-    interrupted: Option<Setting>,
+    /// What cancelling the scene change that this one interrupted would have gone back to. None if
+    /// there was nothing to cancel. A scene change that goes there is itself the cancelling.
+    interrupted: Option<Controls>,
+}
+
+impl SceneChange {
+    /// Takes in a control that the listener sets meanwhile. It takes effect at once and outlives
+    /// every cancelling, so it belongs to all that a scene change comes from or goes back to.
+    fn take_in(&mut self, change: ControlChange) -> Result<(), ControlError> {
+        // Naming every field makes the compiler ask about another one.
+        let Self {
+            start: _,
+            from,
+            before,
+            interrupted,
+        } = self;
+        from.apply(change)?;
+        before.apply(change)?;
+        interrupted
+            .as_mut()
+            .map_or(Ok(()), |controls| controls.apply(change))
+    }
 }
 
 /// Everything that the listener sets.
@@ -84,11 +104,8 @@ impl Steering {
         match change {
             Change::Set(change) => {
                 self.set.apply(change)?;
-                // The listener's own choice takes effect at once, and outlives the cancelling of a
-                // scene change.
                 if let Some(scene_change) = &mut self.scene_change {
-                    scene_change.from.apply(change)?;
-                    scene_change.before.apply(change)?;
+                    scene_change.take_in(change)?;
                 }
             }
             Change::Glide(change) => {
@@ -99,7 +116,7 @@ impl Steering {
                         start: now,
                         from: self.current(now),
                         before: self.set,
-                        interrupted: self.scene_change.map(|running| running.before),
+                        interrupted: self.before_scene_change().map(|before| before.controls),
                     });
                 }
                 self.set = set;
@@ -136,8 +153,7 @@ impl Steering {
     #[must_use]
     pub fn before_scene_change(&self) -> Option<&Setting> {
         let scene_change = self.scene_change.as_ref()?;
-        let returns_to = scene_change.interrupted.map(|setting| setting.controls);
-        let is_cancelled = returns_to == Some(self.set.controls);
+        let is_cancelled = scene_change.interrupted == Some(self.set.controls);
         (!is_cancelled).then_some(&scene_change.before)
     }
 
@@ -461,6 +477,63 @@ mod tests {
         );
         pass(&mut steering, &mut now, 26);
         assert_eq!(steering.current(SampleTime(now)), expected);
+    }
+
+    /// Goes to [`other_scene`] at 1 second and back at 11.
+    fn cancelled() -> (Steering, u64) {
+        let everyday = Scene::Everyday.controls();
+        let mut steering = Steering::new(everyday);
+        let mut now = 0;
+        pass(&mut steering, &mut now, 1);
+        change_scene(&mut steering, &other_scene(), now);
+        pass(&mut steering, &mut now, 10);
+        change_scene(&mut steering, &everything(&everyday), now);
+        (steering, now)
+    }
+
+    #[test]
+    fn cancelled_scene_change_stays_cancelled_whatever_the_listener_sets() {
+        let (mut steering, mut now) = cancelled();
+        for change in other_scene() {
+            pass(&mut steering, &mut now, 1);
+            steering
+                .apply(change.into(), SampleTime(now))
+                .expect("a valid change");
+            assert_eq!(steering.before_scene_change(), None, "after {change:?}");
+        }
+    }
+
+    #[test]
+    fn control_set_together_with_the_cancelling_takes_its_place() {
+        // While playback is paused, a choice replaces what the cancelling does to that control.
+        let everyday = Scene::Everyday.controls();
+        for change in other_scene() {
+            let mut steering = Steering::new(everyday);
+            change_scene(&mut steering, &other_scene(), 0);
+            let back = everything(&everyday).into_iter().zip(other_scene());
+            let others = back.filter(|(_, other)| *other != change);
+            let others: Vec<_> = others.map(|(back, _)| back).collect();
+            change_scene(&mut steering, &others, seconds(10));
+            steering
+                .apply(change.into(), SampleTime(seconds(10)))
+                .expect("a valid change");
+            assert_eq!(steering.before_scene_change(), None, "{change:?}");
+        }
+    }
+
+    #[test]
+    fn scene_chosen_again_after_its_cancelling_can_be_cancelled_again() {
+        let everyday = Scene::Everyday.controls();
+        let (mut steering, mut now) = cancelled();
+        for _ in 0..2 {
+            pass(&mut steering, &mut now, 5);
+            change_scene(&mut steering, &other_scene(), now);
+            let before = steering.before_scene_change().map(|set| set.controls);
+            assert_eq!(before, Some(everyday));
+            pass(&mut steering, &mut now, 5);
+            change_scene(&mut steering, &everything(&everyday), now);
+            assert_eq!(steering.before_scene_change(), None);
+        }
     }
 
     /// The changes that set what [`other_scene`] sets.
