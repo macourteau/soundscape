@@ -2,7 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{USUAL_TEMPERATURE, bass, percussion::Stretches};
+use super::{
+    USUAL_TEMPERATURE, bass,
+    percussion::Stretches,
+    way::{Alike, first_steps, unlike},
+};
 use crate::{
     audio::BLOCK,
     chance::Chance,
@@ -23,15 +27,17 @@ const BETWEEN: (u32, u32) = (blocks(400), blocks(800));
 /// cancelling a scene change. Pads take about as long to change over.
 const COMES_BACK: u64 = seconds(60);
 
-/// The elements in the order in which they leave a moment behind.
-const LEAVING_FIRST: [Element; 7] = [
+/// The elements that change their instrument while they play, in the order in which they leave a
+/// moment behind. The percussion gets another kit only when it comes back from a rest, because
+/// nothing lies between two drums and a new one would stand out in the middle of a stretch.
+const CHANGING: [Element; 7] = [
     Element::Pads,
     Element::Bells,
     Element::Drone,
     Element::Leads,
     Element::Bass,
     Element::TunedNoise,
-    Element::Percussion,
+    Element::Noise,
 ];
 
 const fn blocks(length: u32) -> u32 {
@@ -63,6 +69,8 @@ pub(super) struct Part {
     grown_from: Option<InstrumentId>,
     /// The instrument that handed over to this one. It may still hold notes.
     previous: Option<InstrumentId>,
+    /// The instrument that this one is only a step towards.
+    goal: Option<InstrumentId>,
     /// Whether the previous instrument had to go because of the listener.
     was_displaced: bool,
     /// When it took over.
@@ -80,17 +88,38 @@ pub(super) struct Turn {
 }
 
 impl Part {
-    /// The next instrument. Gradually is only possible between instruments that are alike.
+    /// The next instrument, which has no goal. Gradually is only possible between instruments that
+    /// are alike.
     fn turn_to(&mut self, instrument: InstrumentId, gradual: bool, now: SampleTime) {
         let before = self.instrument;
         *self = Self {
             instrument,
             grown_from: gradual.then_some(before),
             previous: if gradual { None } else { Some(before) },
+            goal: None,
             was_displaced: false,
             since: now,
             turn: self.turn + 1,
         };
+    }
+
+    /// One of `others` to change to, and the goal that remains after that. The goal is kept until
+    /// it is reached or no longer allowed, because the way would lead back and forth if every step
+    /// had one of its own. One that no way leads to takes over at once.
+    fn step(
+        &self,
+        others: InstrumentSet,
+        chance: Chance,
+        element: Element,
+        alike: Alike,
+    ) -> Option<(InstrumentId, Option<InstrumentId>)> {
+        let turn = self.turn + 1;
+        let kept = self.goal.filter(|&goal| others.contains(goal));
+        let goal = kept.or_else(|| pick(others, chance, element, turn))?;
+        let instrument = first_steps(others, self.instrument, goal, alike)
+            .and_then(|first| pick_for("first step", first, chance, element, turn))
+            .unwrap_or(goal);
+        Some((instrument, Some(goal).filter(|&goal| goal != instrument)))
     }
 
     /// The instrument before this one, if the listener's changes made it go a short while ago.
@@ -203,6 +232,7 @@ impl Cast {
                     instrument,
                     grown_from: None,
                     previous: None,
+                    goal: None,
                     was_displaced: false,
                     since: now,
                     turn,
@@ -217,8 +247,9 @@ impl Cast {
         })
     }
 
-    /// Gives one element another instrument when it is time for that. The percussion enters and
-    /// leaves at its own times, so the others keep clear of those.
+    /// Gives one element another instrument when it is time for that. By itself the music goes step
+    /// by step, but there is no time for detours on the way to a moment or away from it. The
+    /// percussion enters and leaves at its own times, so the others keep clear of those.
     fn evolve(
         &mut self,
         now: SampleTime,
@@ -228,17 +259,24 @@ impl Cast {
         if now - self.last_change < SPACING || self.stretches.turn_within(now, SPACING) {
             return None;
         }
-        let (element, choices) = match controls.course().pull(now, INSTRUMENTS_LEAVE) {
-            Pull::Towards(moment) => self.astray(controls, moment.instruments)?,
-            Pull::Away(moment) if let Some(turn) = self.stale(controls, moment.instruments) => turn,
-            _ if self.warmth >= self.due(chance) => self.any(controls, chance)?,
+        let ((element, choices), is_pulled) = match controls.course().pull(now, INSTRUMENTS_LEAVE) {
+            Pull::Towards(moment) => (self.astray(controls, moment.instruments)?, true),
+            Pull::Away(moment) if let Some(turn) = self.stale(controls, moment.instruments) => {
+                (turn, true)
+            }
+            _ if self.warmth >= self.due(chance) => (self.any(controls, chance)?, false),
             _ => return None,
         };
 
         let part = self.parts[element].as_mut()?;
-        let instrument = pick(choices, chance, element, part.turn + 1)?;
+        let (instrument, goal) = if is_pulled {
+            (pick(choices, chance, element, part.turn + 1)?, None)
+        } else {
+            part.step(choices, chance, element, InstrumentId::resembles)?
+        };
         let gradual = instrument.resembles(part.instrument);
         part.turn_to(instrument, gradual, now);
+        part.goal = goal;
         self.last_change = now;
         self.changes += 1;
         self.changed = Some(element);
@@ -251,24 +289,28 @@ impl Cast {
     }
 
     /// The kits to choose from for a stretch that begins after a rest, if it gets another one. That
-    /// is no change of its own, because the percussion enters anyway. The temperature decides how
-    /// often it happens: mostly at the usual one, and never at zero.
+    /// is no change of its own, because the percussion enters anyway. Near a moment it gets that of
+    /// the moment, and away from it another one. Otherwise the temperature decides how often it
+    /// happens: mostly at the usual one, and never at zero.
     fn other_kits(
         &self,
         now: SampleTime,
         controls: MusicalControls<'_>,
         chance: Chance,
     ) -> Option<InstrumentSet> {
+        let part = self.part(Element::Percussion)?;
         let others = self.others(Element::Percussion, controls)?;
-        let kits = if let Pull::Towards(moment) = controls.course().pull(now, INSTRUMENTS_LEAVE) {
-            others.common(moment.instruments)
-        } else {
-            let turn = self.part(Element::Percussion)?.turn;
-            let draw = chance.choose(Element::Percussion, turn.into(), "another kit", 1000);
-            if draw >= 2 * u32::from(controls.temperature().thousandths()) {
-                return None;
+        let kits = match controls.course().pull(now, INSTRUMENTS_LEAVE) {
+            Pull::Towards(moment) => others.common(moment.instruments),
+            Pull::Away(moment) if moment.instruments.contains(part.instrument) => others,
+            _ => {
+                let slot = part.turn.into();
+                let draw = chance.choose(Element::Percussion, slot, "another kit", 1000);
+                if draw >= 2 * u32::from(controls.temperature().thousandths()) {
+                    return None;
+                }
+                others
             }
-            others
         };
         (!kits.is_empty()).then_some(kits)
     }
@@ -287,33 +329,39 @@ impl Cast {
         controls: MusicalControls<'_>,
         then: InstrumentSet,
     ) -> Option<(Element, InstrumentSet)> {
-        Element::ALL.into_iter().find_map(|element| {
+        CHANGING.into_iter().find_map(|element| {
             let theirs = self.others(element, controls)?.common(then);
             (!theirs.is_empty()).then_some((element, theirs))
         })
     }
 
-    /// An element that still has its instrument of a moment, and its others. The elements that make
-    /// the most difference come first.
+    /// An element that still has its instrument of a moment, and its others, without those that it
+    /// could gradually turn into if there are any. The elements that make the most difference come
+    /// first.
     fn stale(
         &self,
         controls: MusicalControls<'_>,
         then: InstrumentSet,
     ) -> Option<(Element, InstrumentSet)> {
-        LEAVING_FIRST.into_iter().find_map(|element| {
-            let is_stale = then.contains(self.part(element)?.instrument);
-            is_stale.then_some((element, self.others(element, controls)?))
+        CHANGING.into_iter().find_map(|element| {
+            let current = self.part(element)?.instrument;
+            if !then.contains(current) {
+                return None;
+            }
+            let others = self.others(element, controls)?;
+            Some((element, unlike(others, current, InstrumentId::resembles)))
         })
     }
 
-    /// Any element, but not the same one twice in a row unless no other can change.
+    /// Any element that changes while it plays, but not the same one twice in a row unless no other
+    /// can change.
     fn any(
         &self,
         controls: MusicalControls<'_>,
         chance: Chance,
     ) -> Option<(Element, InstrumentSet)> {
         let can_change = |but: Option<Element>| {
-            Element::ALL
+            CHANGING
                 .into_iter()
                 .filter(move |&element| Some(element) != but)
                 .filter_map(|element| Some((element, self.others(element, controls)?)))
@@ -337,8 +385,18 @@ impl Cast {
 }
 
 fn pick(from: InstrumentSet, chance: Chance, element: Element, turn: u32) -> Option<InstrumentId> {
+    pick_for("instrument", from, chance, element, turn)
+}
+
+fn pick_for(
+    purpose: &str,
+    from: InstrumentSet,
+    chance: Chance,
+    element: Element,
+    turn: u32,
+) -> Option<InstrumentId> {
     let count = from.iter().count() as u32;
-    let index = chance.choose(element, turn.into(), "instrument", count);
+    let index = chance.choose(element, turn.into(), purpose, count);
     from.iter().nth(index as usize)
 }
 
@@ -361,17 +419,55 @@ fn suitable(element: Element, controls: MusicalControls<'_>) -> InstrumentSet {
 mod tests {
     use super::*;
 
-    #[test]
-    fn note_struck_during_a_morph_may_ring_as_long_as_before() {
-        use InstrumentId::{Bronze, SmallGlass};
-        let mut part = Part {
-            instrument: SmallGlass,
+    const fn part(instrument: InstrumentId) -> Part {
+        Part {
+            instrument,
             grown_from: None,
             previous: None,
+            goal: None,
             was_displaced: false,
             since: SampleTime(0),
             turn: 0,
+        }
+    }
+
+    #[test]
+    fn goal_is_kept_until_it_is_reached_or_no_longer_allowed() {
+        // Four instruments in a row in which each one resembles its neighbours.
+        let apart = |a: InstrumentId, b: InstrumentId| (a as u8).abs_diff(b as u8);
+        let row: InstrumentSet = InstrumentId::ALL[..4].iter().copied().collect();
+        let after = |mut part: Part, allowed: InstrumentSet| {
+            let others = allowed.without(part.instrument);
+            let alike: Alike = |a, b| (a as u8).abs_diff(b as u8) <= 1;
+            let step = part.step(others, Chance::new(1), Element::Pads, alike);
+            let (instrument, goal) = step.expect("there are others");
+            part.turn_to(instrument, true, SampleTime(0));
+            part.goal = goal;
+            part
         };
+        let mut part = part(InstrumentId::ALL[0]);
+        let mut kept = 0;
+        for _ in 0..100 {
+            let next = after(part, row);
+            if let Some(goal) = part.goal {
+                assert_eq!(
+                    apart(next.instrument, goal) + 1,
+                    apart(part.instrument, goal)
+                );
+                assert_eq!(next.goal.unwrap_or(next.instrument), goal);
+                let other = after(part, row.without(goal));
+                assert!(other.instrument != goal && other.goal != Some(goal));
+                kept += 1;
+            }
+            part = next;
+        }
+        assert!(kept > 20, "{kept}");
+    }
+
+    #[test]
+    fn note_struck_during_a_morph_may_ring_as_long_as_before() {
+        use InstrumentId::{Bronze, SmallGlass};
+        let mut part = part(SmallGlass);
         let start = SampleTime(seconds(1000));
         part.turn_to(Bronze, true, start);
         let faded = |part: &Part, start| part.faded(start, start);
