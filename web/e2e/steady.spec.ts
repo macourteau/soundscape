@@ -152,12 +152,17 @@ for (const [room, viewport] of Object.entries(SIZES)) {
           const from = frames[0]?.names[0]?.left ?? 0;
           const start = performance.now();
           let hasTurned = !isReversed;
+          let still = 0;
           press();
-          while (performance.now() - start < 1500) {
+          // On a slow machine the movement takes longer, because every frame moves only so far.
+          while (still < 20 && performance.now() - start < 20_000) {
             await new Promise(requestAnimationFrame);
+            const last = frames.at(-1)?.names[0]?.left;
             const frame = look();
             frames.push(frame);
-            if (!hasTurned && Math.abs((frame.names[0]?.left ?? from) - from) > 20) {
+            const left = frame.names[0]?.left ?? from;
+            still = left === last ? still + 1 : 0;
+            if (!hasTurned && Math.abs(left - from) > 20) {
               hasTurned = true;
               press();
             }
