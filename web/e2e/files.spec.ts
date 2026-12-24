@@ -139,6 +139,8 @@ async function pointAt(page: Page, second: number): Promise<void> {
 test('playback has no gap while a stretch is saved, a recording runs and a seek is prepared', async ({
   page,
 }) => {
+  // How long the export and the seek take depends on the machine. Only a gap is a failure.
+  test.setTimeout(120_000);
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
