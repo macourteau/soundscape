@@ -11,7 +11,6 @@ use super::{
     stage::Stage,
 };
 use crate::{
-    audio::SAMPLE_RATE,
     chance::Chance,
     element::Element,
     event::Velocity,
@@ -243,11 +242,10 @@ fn ringing_note(
     })
 }
 
-/// When a note has faded after its release. None if the element does not play.
+/// When a note has faded. None if the element does not play.
 fn faded(style: &Style, stage: &Stage<'_>, moment: Moment) -> Option<SampleTime> {
     let instrument = stage.instrument(style.element)?;
-    let tail = instrument.definition().profile.release;
-    Some(moment.end + (tail * SAMPLE_RATE as f32) as u64)
+    Some(instrument.faded(moment.start, moment.end))
 }
 
 /// A note of every chord that sounds before the note has faded. None if they share no note.

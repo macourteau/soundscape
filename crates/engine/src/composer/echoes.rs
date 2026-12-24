@@ -24,7 +24,7 @@ const ONE_IN: u32 = 6;
 const BARS: [u32; 3] = [4, 2, 1];
 
 /// Time that a struck note goes on ringing softly after the harmony counts it as faded.
-const RINGS_ON: u64 = seconds(12);
+const RINGS_ON: u64 = seconds(8);
 
 const fn blocks(length: u32) -> u32 {
     (seconds(length) / BLOCK as u64) as u32

@@ -25,11 +25,12 @@ use std::mem::discriminant;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::StereoMut,
+    audio::{SAMPLE_RATE, StereoMut},
     effects::SlotSettings,
     element::Element,
     event::{Note, NoteId},
     music::Music,
+    time::SampleTime,
 };
 pub(crate) use drums::Drum;
 use drums::Drums;
@@ -177,6 +178,17 @@ impl InstrumentId {
             Self::WoodDrums => &drums::WOOD_DRUMS,
             Self::BreathingOrgan => &drone::BREATHING_ORGAN,
             Self::BreathingReed => &drone::BREATHING_REED,
+        }
+    }
+
+    /// When a note that is held from `start` to `end` has faded, as far as other notes and the
+    /// harmony are concerned. A struck one rings on whatever its end.
+    pub(crate) fn faded(self, start: SampleTime, end: SampleTime) -> SampleTime {
+        let profile = &self.definition().profile;
+        let after = |time: SampleTime, seconds: f32| time + (seconds * SAMPLE_RATE as f32) as u64;
+        match self.build() {
+            AnyInstrument::Struck(_) => end.max(after(start, struck::ring_time(profile))),
+            _ => after(end, profile.release),
         }
     }
 

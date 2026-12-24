@@ -12,7 +12,6 @@ use soundscape_engine::{
     element::Element,
     event::{Event, TimedEvent},
     harmony::{Mode, PitchClass},
-    instruments::InstrumentId,
     mixer::BusId,
     scenes::{ControlChange, Controls, Scene},
     time::Tempo,
@@ -97,14 +96,8 @@ fn phrases(desk: &Desk) -> Vec<Phrase> {
 /// Fails if a repeat sounds together with a chord that it does not belong to. Notes count until
 /// they have faded, as everywhere in the composer.
 fn assert_repeats_fit(desk: &Desk) {
-    let tail = |element| {
-        let ids = InstrumentId::ALL.into_iter().map(InstrumentId::definition);
-        let releases = ids
-            .filter(|of| of.element == element)
-            .map(|of| of.profile.release);
-        (releases.fold(f32::MAX, f32::min) * SECOND as f32) as u64
-    };
-    let chords = desk.transcript().chords();
+    let transcript = desk.transcript();
+    let chords = transcript.chords();
     for phrase in phrases(desk) {
         // It takes two seconds to fall silent.
         let silent = phrase.ended.saturating_add(2 * SECOND);
@@ -112,7 +105,7 @@ fn assert_repeats_fit(desk: &Desk) {
             for number in 1..=u64::from(phrase.repeats.count) {
                 let later = number * u64::from(phrase.repeats.delay);
                 let start = note.start + later;
-                let end = (note.end + tail(phrase.element) + later).min(silent);
+                let end = (transcript.faded(note) + later).min(silent);
                 for (index, (from, plan)) in chords.iter().enumerate() {
                     let to = chords.get(index + 1).map_or(u64::MAX, |(next, _)| *next);
                     let meets = start < end && *from < end && start < to;

@@ -14,19 +14,19 @@ use soundscape_engine::{
     element::Element,
     event::{Event, NoteId, TimedEvent},
     harmony::{HarmonicPlan, Pitch},
-    instruments::InstrumentId,
+    instruments::{InstrumentId, InstrumentSet},
     scenes::{Amount, ControlChange, Controls, Course, LevelRange, Scene},
     time::SampleTime,
 };
 
 pub(crate) const SECOND: u64 = SAMPLE_RATE as u64;
 
-/// The Everyday scene, with something to play for every element. The composer only cares that
-/// there is an instrument, and how long it rings.
+/// The Everyday scene with one instrument for every element, so that none changes.
 pub(crate) fn everyday() -> Controls {
     let mut controls = Scene::Everyday.controls();
     for element in Element::ALL {
-        controls.instruments[element] = InstrumentId::ALL.into_iter().take(1).collect();
+        let every = InstrumentSet::all_for(element).iter();
+        controls.instruments[element] = every.take(1).collect();
     }
     controls
 }
@@ -119,6 +119,8 @@ pub(crate) struct Transcript {
     pub notes: Vec<Played>,
     /// Every change of the harmonic plan, with its time.
     pub plans: Vec<(u64, HarmonicPlan)>,
+    /// The instrument of every element from a time on.
+    instruments: Vec<(u64, Element, InstrumentId)>,
 }
 
 impl Transcript {
@@ -127,6 +129,7 @@ impl Transcript {
         assert!(events.is_sorted_by_key(|timed| timed.time));
         let mut notes: Vec<Played> = Vec::new();
         let mut plans = Vec::new();
+        let mut instruments = Vec::new();
         let mut held: HashMap<NoteId, usize> = HashMap::new();
         for timed in events {
             let time = timed.time.0;
@@ -147,19 +150,47 @@ impl Transcript {
                     notes[note].end = time;
                 }
                 Event::Harmony(plan) => plans.push((time, plan)),
-                Event::Tempo(_)
-                | Event::Instrument { .. }
-                | Event::ShortEcho(_)
-                | Event::LongEcho(_) => {}
+                Event::Instrument {
+                    element,
+                    instrument,
+                    ..
+                } => instruments.push((time, element, instrument)),
+                Event::Tempo(_) | Event::ShortEcho(_) | Event::LongEcho(_) => {}
             }
         }
-        Self { notes, plans }
+        Self {
+            notes,
+            plans,
+            instruments,
+        }
     }
 
     pub(crate) fn of(&self, element: Element) -> impl Iterator<Item = &Played> + Clone {
         self.notes
             .iter()
             .filter(move |note| note.element == element)
+    }
+
+    /// When a note is no longer clearly heard. One that is struck rings on whatever its end, until
+    /// it is 20 dB quieter; the others need their release.
+    pub(crate) fn faded(&self, note: &Played) -> u64 {
+        let mut before = self.instruments.iter().rev();
+        let its = |(time, element, _): &&(u64, Element, InstrumentId)| {
+            *time <= note.start && *element == note.element
+        };
+        let (_, _, instrument) = before.find(its).expect("an instrument plays every note");
+        let after = |time: u64, seconds: f64| time + (seconds * SECOND as f64) as u64;
+        let profile = &instrument.definition().profile;
+        let own = profile.partials.iter().find(|partial| partial.ratio == 1.0);
+        let damping = own.map_or(0.0, |partial| f64::from(partial.damping));
+        if damping > 0.0 {
+            // Higher notes ring shorter.
+            let octaves = (f64::from(note.pitch.0) - 69.0) / 12.0;
+            let damping = damping * (octaves * 0.6).exp2().max(0.7);
+            note.end.max(after(note.start, 10.0_f64.ln() / damping))
+        } else {
+            after(note.end, profile.release.into())
+        }
     }
 
     /// The plan in force at a time.
