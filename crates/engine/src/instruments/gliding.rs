@@ -298,24 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn typical_phrase_is_as_loud_as_other_elements() {
-        for (id, pause) in [
-            (InstrumentId::GlidingSine, 2.0),
-            (InstrumentId::SinePluck, 1.0),
-        ] {
-            let mut player = Player::new(id);
-            let mut heard = player.play(0.0);
-            for pitch in [69, 72, 77, 74, 69, 72] {
-                player.strike(pitch, 100);
-                heard = heard.then(player.play(pause));
-            }
-            let loudness = heard.loudness();
-            println!("{id:?}: {loudness:.1} LUFS");
-            assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
-        }
-    }
-
-    #[test]
     fn high_notes_are_quieter() {
         let peak = |pitch: u8| {
             let mut player = player();

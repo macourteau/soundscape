@@ -1,6 +1,13 @@
 //! Sounds for tests, and measurements of what comes out.
 
-use std::{f64::consts::TAU, iter};
+use std::{
+    f64::consts::TAU,
+    fmt::Debug,
+    iter,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Mutex,
+    thread,
+};
 
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
@@ -12,6 +19,30 @@ use crate::{
 
 fn blocks(seconds: f64) -> usize {
     (seconds * f64::from(SAMPLE_RATE)) as usize / BLOCK
+}
+
+/// Runs a check on every item, several at once, and fails with all those that do not pass it.
+pub(crate) fn each<T: Copy + Debug + Send>(
+    items: impl IntoIterator<Item = T>,
+    check: impl Fn(T) + Sync,
+) {
+    let mut waiting: Vec<_> = items.into_iter().collect();
+    waiting.reverse();
+    let [waiting, failed] = [waiting, Vec::new()].map(Mutex::new);
+    let next = || waiting.lock().expect("no check runs inside").pop();
+    thread::scope(|scope| {
+        for _ in 0..thread::available_parallelism().map_or(1, usize::from) {
+            scope.spawn(|| {
+                while let Some(item) = next() {
+                    if catch_unwind(AssertUnwindSafe(|| check(item))).is_err() {
+                        failed.lock().expect("no check runs inside").push(item);
+                    }
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().expect("no check runs inside");
+    assert!(failed.is_empty(), "it fails for {failed:?}");
 }
 
 /// A full-scale sine in both channels.
@@ -244,20 +275,32 @@ impl Recording {
 
     /// Loudness in LUFS over the whole recording, without gates (ITU-R BS.1770).
     pub(crate) fn loudness(&self) -> f32 {
-        let power = self.weighted_power(&[
+        in_lufs(&self.weighted_powers(&Self::loudness_filters()))
+    }
+
+    /// Loudness in LUFS of the loudest part of 0.4 s. It compares strikes that ring for different
+    /// times.
+    pub(crate) fn loudest(&self) -> f32 {
+        const PART: usize = 2 * SAMPLE_RATE as usize / 5;
+        let powers = self.weighted_powers(&Self::loudness_filters());
+        let parts = powers.windows(PART).step_by(PART / 8).map(in_lufs);
+        parts.fold(f32::MIN, f32::max)
+    }
+
+    fn loudness_filters() -> [Biquad; 2] {
+        [
             Biquad::new(
                 [1.535_124_9, -2.691_696_2, 1.198_392_8],
                 [-1.690_659_3, 0.732_480_8],
             ),
             Biquad::new([1.0, -2.0, 1.0], [-1.990_047_5, 0.990_072_3]),
-        ]);
-        (10.0 * power.log10() - 0.691) as f32
+        ]
     }
 
     /// Level in decibels with the A-weighting, which is close to the ear at a low volume. The lows
     /// then count for much less than in [`loudness`](Self::loudness).
     pub(crate) fn a_weighted(&self) -> f32 {
-        let power = self.weighted_power(&[
+        let powers = self.weighted_powers(&[
             Biquad::high_pass(20.6),
             Biquad::high_pass(20.6),
             Biquad::high_pass(107.7),
@@ -266,21 +309,33 @@ impl Recording {
             Biquad::low_pass(12_194.0),
         ]);
         // The weighting leaves 1 kHz as it is, where the filters take 2 dB.
-        (10.0 * power.log10() + 2.0) as f32
+        (10.0 * mean(&powers).log10() + 2.0) as f32
     }
 
-    /// Mean power of both sides together behind these filters.
-    fn weighted_power(&self, filters: &[Biquad]) -> f64 {
-        let power = |samples: &[f32]| {
-            let mut filters = filters.to_vec();
-            let weighted = samples.iter().map(|&sample| {
-                let filters = filters.iter_mut();
-                filters.fold(f64::from(sample), |sample, filter| filter.next(sample))
-            });
-            weighted.map(|sample| sample * sample).sum::<f64>() / samples.len() as f64
-        };
-        power(&self.left) + power(&self.right)
+    /// Power of every sample behind these filters, both sides together.
+    fn weighted_powers(&self, filters: &[Biquad]) -> Vec<f64> {
+        let mut sides = [filters.to_vec(), filters.to_vec()];
+        let samples = self.left.iter().zip(&self.right);
+        let power = samples.map(|(&left, &right)| {
+            let weighted = [left, right]
+                .into_iter()
+                .zip(&mut sides)
+                .map(|(sample, filters)| {
+                    let filters = filters.iter_mut();
+                    filters.fold(f64::from(sample), |sample, filter| filter.next(sample))
+                });
+            weighted.map(|sample| sample * sample).sum()
+        });
+        power.collect()
     }
+}
+
+fn mean(powers: &[f64]) -> f64 {
+    powers.iter().sum::<f64>() / powers.len() as f64
+}
+
+fn in_lufs(powers: &[f64]) -> f32 {
+    (10.0 * mean(powers).log10() - 0.691) as f32
 }
 
 #[derive(Clone)]

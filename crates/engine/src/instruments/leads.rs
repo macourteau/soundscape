@@ -128,3 +128,116 @@ pub(super) const GLIDING_STRING: Definition = Definition {
     drift: FLOWING,
     effects: &[],
 };
+
+/// A quiet piano with felt between the hammers and the strings.
+pub(super) const FELT_PIANO: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.1479,
+        attack: 0.018,
+        partials: ringing(&[
+            (1.0, 1.0, 0.75),
+            (2.0, 0.55, 1.1),
+            (3.0, 0.4, 1.6),
+            (4.0, 0.2, 2.3),
+            (5.0, 0.1, 3.2),
+        ]),
+        detune: 0.3,
+        cutoff: 620.0,
+        width: 0.3,
+        reverb_send: 0.5,
+        echo_send: 0.35,
+        ..Profile::PLAIN
+    },
+    drift: STRUCK,
+    effects: &[],
+};
+
+/// An electric piano, with a little bell in its attack.
+pub(super) const SOFT_TINES: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.1609,
+        attack: 0.016,
+        partials: ringing(&[
+            (1.0, 1.0, 0.95),
+            (2.0, 0.1, 1.5),
+            (7.0, 0.4, 4.5),
+            (8.0, 0.15, 6.0),
+        ]),
+        detune: 0.4,
+        cutoff: 2000.0,
+        width: 0.35,
+        reverb_send: 0.45,
+        echo_send: 0.5,
+        ..Profile::PLAIN
+    },
+    drift: STRUCK,
+    effects: &[],
+};
+
+/// A plucked metal tongue, with one high overtone that dies at once.
+pub(super) const THUMB_PIANO: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.2018,
+        attack: 0.011,
+        partials: ringing(&[(1.0, 1.0, 2.0), (6.2, 0.5, 9.0)]),
+        detune: 0.3,
+        cutoff: 1500.0,
+        width: 0.35,
+        reverb_send: 0.45,
+        echo_send: 0.5,
+        ..Profile::PLAIN
+    },
+    drift: STRUCK,
+    effects: &[],
+};
+
+/// A string plucked in its middle, which leaves only the odd harmonics.
+pub(super) const HOLLOW_HARP: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.1718,
+        attack: 0.012,
+        partials: ringing(&[
+            (1.0, 1.0, 1.3),
+            (3.0, 0.5, 2.4),
+            (5.0, 0.3, 4.2),
+            (7.0, 0.15, 7.0),
+        ]),
+        detune: 0.35,
+        cutoff: 1300.0,
+        width: 0.25,
+        reverb_send: 0.5,
+        echo_send: 0.45,
+        ..Profile::PLAIN
+    },
+    drift: STRUCK,
+    effects: &[],
+};
+
+/// A clarinet that glides from note to note.
+pub(super) const HOLLOW_GLIDE: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.1109,
+        attack: 0.3,
+        decay: 4.0,
+        sustain: 0.65,
+        release: 1.6,
+        waves: Waves {
+            triangle: 0.5,
+            pulse: 0.5,
+            ..Waves::NONE
+        },
+        detune: 0.15,
+        cutoff: 1200.0,
+        width: 0.15,
+        reverb_send: 0.55,
+        echo_send: 0.4,
+        ..Profile::PLAIN
+    },
+    drift: FLOWING,
+    effects: &[],
+};

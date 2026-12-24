@@ -63,3 +63,80 @@ pub(super) const BRONZE: Definition = Definition {
     drift: DRIFT,
     effects: &[],
 };
+
+/// A metal bowl struck with a soft mallet, long and swaying slowly.
+pub(super) const SINGING_BOWL: Definition = Definition {
+    element: Element::Bells,
+    profile: Profile {
+        level: 0.1941,
+        attack: 0.05,
+        partials: ringing(&[
+            (1.0, 1.0, 0.4),
+            (2.77, 0.55, 0.6),
+            (5.18, 0.3, 1.2),
+            (8.16, 0.1, 2.4),
+        ]),
+        detune: 0.6,
+        cutoff: 1000.0,
+        width: 0.35,
+        reverb_send: 0.5,
+        echo_send: 0.3,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// A vibraphone with soft mallets and its motor off.
+pub(super) const SOFT_VIBES: Definition = Definition {
+    element: Element::Bells,
+    profile: Profile {
+        level: 0.1993,
+        attack: 0.02,
+        partials: ringing(&[(1.0, 1.0, 0.7), (4.0, 0.3, 1.6), (10.0, 0.05, 5.0)]),
+        detune: 0.25,
+        cutoff: 1600.0,
+        width: 0.45,
+        reverb_send: 0.5,
+        echo_send: 0.45,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// A wet finger on the rim of a glass. It swells instead of striking.
+pub(super) const RUBBED_GLASS: Definition = Definition {
+    element: Element::Bells,
+    profile: Profile {
+        level: 0.2312,
+        attack: 0.35,
+        partials: ringing(&[(1.0, 1.0, 0.55), (2.0, 0.3, 0.7), (3.0, 0.1, 0.9)]),
+        detune: 0.45,
+        cutoff: 1600.0,
+        width: 0.5,
+        reverb_send: 0.65,
+        echo_send: 0.35,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// A short, warm bar of wood, tuned like that of a xylophone.
+pub(super) const ROSEWOOD: Definition = Definition {
+    element: Element::Bells,
+    profile: Profile {
+        level: 0.246,
+        attack: 0.012,
+        partials: ringing(&[(1.0, 1.0, 1.9), (3.0, 0.45, 5.0), (6.2, 0.2, 11.0)]),
+        detune: 0.3,
+        cutoff: 1300.0,
+        width: 0.45,
+        reverb_send: 0.6,
+        echo_send: 0.5,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};

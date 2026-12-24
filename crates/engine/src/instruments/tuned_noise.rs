@@ -64,6 +64,67 @@ pub(super) const GLASSY: Definition = Definition {
     effects: &[],
 };
 
+/// Air from another room: dark, with half of it an octave lower.
+pub(super) const NIGHT_AIR: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.1397,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands([(1.0, 1.0), (2.0, 0.5), (4.0, 0.2), (0.5, 0.8)], NO_BANDS),
+        cutoff: 700.0,
+        motion: 0.5,
+        motion_time: 28.0,
+        width: 0.8,
+        reverb_send: 0.25,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// A wind harp: tones that take turns, with a fifth in every note.
+pub(super) const AEOLIAN: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.1133,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands(NO_BANDS, [(1.0, 0.7), (2.0, 1.0), (4.0, 0.4), (3.0, 0.6)]),
+        cutoff: 1600.0,
+        motion: 0.6,
+        motion_time: 20.0,
+        width: 1.0,
+        reverb_send: 0.5,
+        ..Profile::PLAIN
+    },
+    drift: Drift {
+        cutoff: 0.2,
+        motion_time: 0.4,
+        ..Drift::NONE
+    },
+    effects: &[],
+};
+
+/// A thin shimmer high above everything else.
+pub(super) const FROST: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.1157,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands(NO_BANDS, [(1.0, 0.08), (2.0, 0.5), (4.0, 1.0), (8.0, 0.5)]),
+        cutoff: 3500.0,
+        motion: 0.5,
+        motion_time: 24.0,
+        width: 1.0,
+        reverb_send: 0.55,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
 /// Widths of the bands in hertz: air, and tones that ring. The first partials of the profile are
 /// the bands of the one, and those after them the bands of the other.
 ///

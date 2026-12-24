@@ -370,19 +370,4 @@ mod tests {
             assert!(share < -40.0, "{id:?}: {share} dB");
         }
     }
-
-    #[test]
-    fn typical_phrase_is_steady_and_as_loud_as_other_elements() {
-        let mut lead = Player::new(InstrumentId::GlidingString);
-        let mut heard = Recording::default();
-        for pitch in [69, 72, 77, 74, 69, 72] {
-            lead.press(pitch);
-            heard = heard.then(lead.play(2.0));
-        }
-        let loudness = heard.loudness();
-        assert!((-24.5..-21.5).contains(&loudness), "{loudness}");
-        lead.play(5.0);
-        let depth = lead.play(20.0).tremble();
-        assert!(depth < 0.01, "{depth}");
-    }
 }

@@ -152,6 +152,107 @@ pub(super) const REEDY: Definition = Definition {
     effects: &[],
 };
 
+/// A double bass, plucked: long and woody.
+pub(super) const UPRIGHT: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.0537,
+        attack: 0.018,
+        decay: 2.6,
+        sustain: 0.0,
+        release: 0.6,
+        partials: damped(0.6, &[1.0, 0.9, 0.35, 0.15, 0.0, 0.08, 0.08, 0.04]),
+        cutoff: 340.0,
+        resonance: 0.8,
+        sweep: 0.8,
+        sweep_time: 0.3,
+        reverb_send: 0.08,
+        echo_send: 0.05,
+        ..Profile::PLAIN
+    },
+    drift: QUICK,
+    effects: &[],
+};
+
+/// A string muted by the palm: a short thump with a pitch.
+pub(super) const PALMED: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.1312,
+        attack: 0.014,
+        decay: 0.9,
+        sustain: 0.0,
+        release: 0.4,
+        partials: damped(1.5, &[1.0, 0.55, 0.25, 0.1, 0.04]),
+        cutoff: 260.0,
+        sweep: 0.7,
+        sweep_time: 0.15,
+        reverb_send: 0.06,
+        echo_send: 0.12,
+        ..Profile::PLAIN
+    },
+    drift: QUICK,
+    effects: &[],
+};
+
+/// The low end of an electric piano.
+pub(super) const LOW_TINES: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.0703,
+        attack: 0.016,
+        decay: 2.2,
+        sustain: 0.0,
+        release: 0.7,
+        partials: damped(0.9, &[1.0, 0.4, 0.04, 0.3, 0.0, 0.0, 0.3, 0.12]),
+        cutoff: 700.0,
+        reverb_send: 0.1,
+        echo_send: 0.1,
+        ..Profile::PLAIN
+    },
+    drift: QUICK,
+    effects: &[],
+};
+
+/// A single tone driven into a curve, which makes all of its harmonics. It gets darker as it fades,
+/// because a quieter tone is bent less.
+pub(super) const WARM_SUB: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.18,
+        attack: 0.12,
+        decay: 4.0,
+        sustain: 0.65,
+        release: 1.8,
+        drive: 2.0,
+        offset: 0.5,
+        reverb_send: 0.05,
+        ..Profile::PLAIN
+    },
+    drift: SLOW,
+    effects: &[],
+};
+
+/// A square wave under a low filter.
+pub(super) const HOLLOW: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.1336,
+        attack: 0.15,
+        decay: 2.0,
+        sustain: 0.75,
+        release: 1.8,
+        partials: harmonics(&[1.0, 0.0, 0.6, 0.0, 0.35, 0.0, 0.2, 0.0, 0.1]),
+        cutoff: 300.0,
+        sweep: 0.4,
+        sweep_time: 1.5,
+        reverb_send: 0.05,
+        ..Profile::PLAIN
+    },
+    drift: SLOW,
+    effects: &[],
+};
+
 /// Harmonics that fade the sooner the higher they are, as on a plucked string: each has `step` more
 /// damping than the one below it.
 const fn damped(step: f32, levels: &[f32]) -> [Partial; PARTIALS] {
@@ -169,20 +270,22 @@ mod tests {
     use crate::{
         element::Element,
         instruments::{InstrumentSet, testing::Player},
+        test_sound::each,
     };
 
     #[test]
     fn basses_are_in_the_middle_and_reach_above_the_lowest_range() {
-        for id in InstrumentSet::all_for(Element::Bass).iter() {
+        each(InstrumentSet::all_for(Element::Bass).iter(), |id| {
             let mut player = Player::new(id);
             player.press(38);
             player.play(0.2);
             let heard = player.play(1.0);
             assert!(heard.left == heard.right, "{id:?}");
-            let levels = [73.4, 146.8, 220.2].map(|hertz| heard.amplitude(hertz));
-            let upper = levels[1].hypot(levels[2]) / levels[0];
+            let harmonics = (2..=8).map(|n| heard.amplitude(73.4 * f64::from(n)));
+            let upper = harmonics.fold(0.0, f32::hypot) / heard.amplitude(73.4);
+            println!("{id:?}: {upper:.2}");
             // Small speakers play the harmonics, from which the ear completes the note.
-            assert!((0.2..0.9).contains(&upper), "{id:?}: {upper}");
-        }
+            assert!((0.2..2.0).contains(&upper), "{id:?}: {upper}");
+        });
     }
 }

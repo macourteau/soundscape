@@ -261,17 +261,17 @@ mod tests {
 
     #[test]
     fn quick_basses_that_can_be_held_suit_both_styles() {
-        use InstrumentId::{Reedy, Round, Rubber, SlowAnalogue, Sub, Velvet};
-        for (style, expected) in [
-            (
-                BassStyle::Long,
-                vec![Round, Sub, Velvet, Reedy, SlowAnalogue],
-            ),
-            (BassStyle::Plucked, vec![Rubber, Velvet, Reedy]),
+        use InstrumentId::{Round, Rubber, Velvet};
+        let styles = |id| [BassStyle::Long, BassStyle::Plucked].map(|style| suits(id, style));
+        for (id, expected) in [
+            (Round, [true, false]),
+            (Rubber, [false, true]),
+            (Velvet, [true, true]),
         ] {
-            let basses = InstrumentSet::all_for(Element::Bass).iter();
-            let suiting: Vec<_> = basses.filter(|&id| suits(id, style)).collect();
-            assert_eq!(suiting, expected, "{style:?}");
+            assert_eq!(styles(id), expected, "{id:?}");
+        }
+        for id in InstrumentSet::all_for(Element::Bass).iter() {
+            assert!(styles(id).contains(&true), "{id:?} would never be heard");
         }
     }
 

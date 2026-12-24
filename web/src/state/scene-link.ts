@@ -73,6 +73,30 @@ export const INSTRUMENT_NUMBERS: Readonly<Record<InstrumentId, number>> = {
   longPluck: 23,
   sinePluck: 24,
   slowAnalogue: 25,
+  feltPiano: 26,
+  upright: 27,
+  softStrings: 28,
+  breathFlutes: 29,
+  rubbedBowl: 30,
+  softVibes: 31,
+  singingBowl: 32,
+  palmed: 33,
+  hollowPipe: 34,
+  softTines: 35,
+  aeolian: 36,
+  thumbPiano: 37,
+  warmSub: 38,
+  lowTines: 39,
+  hollow: 40,
+  nightAir: 41,
+  frost: 42,
+  blownBottle: 43,
+  hummingString: 44,
+  hollowWood: 45,
+  rubbedGlass: 46,
+  rosewood: 47,
+  hollowHarp: 48,
+  hollowGlide: 49,
 };
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
@@ -84,10 +108,10 @@ const BITS = { amount: 10, tempo: 17, key: 4, mode: 4, bassStyle: 3, flag: 1 };
  */
 const INSTRUMENT_BITS = { 1: 32, 2: 68 };
 
-/** A link to these settings. Only tests give other numbers, to have higher ones than are in use. */
-export function linkTo(controls: Controls, instrumentNumbers = INSTRUMENT_NUMBERS): string {
+/** A link to these settings. */
+export function linkTo(controls: Controls): string {
   const allowed = ELEMENTS.flatMap((element) => controls.instruments[element]);
-  const numbers = new Set(allowed.map((instrument) => instrumentNumbers[instrument]));
+  const numbers = new Set(allowed.map((instrument) => INSTRUMENT_NUMBERS[instrument]));
   const version = Math.max(...numbers) < INSTRUMENT_BITS[1] ? 1 : 2;
   const sixes = toBits(controls, numbers, INSTRUMENT_BITS[version]).match(/.{6}/g) ?? [];
   const digits = [version, ...sixes.map((six) => parseInt(six, 2))];
@@ -95,10 +119,7 @@ export function linkTo(controls: Controls, instrumentNumbers = INSTRUMENT_NUMBER
 }
 
 /** The scene in a link, or in the part of it after the `#`. None if anything about it is wrong. */
-export function sceneFrom(
-  text: string,
-  instrumentNumbers = INSTRUMENT_NUMBERS,
-): SceneChoice | undefined {
+export function sceneFrom(text: string): SceneChoice | undefined {
   const fragment = text.slice(text.lastIndexOf('#') + 1).trim();
   if (!/^[\w-]{50,56}$/.test(fragment)) return undefined;
   const digits = Array.from(fragment, (character) => DIGITS.indexOf(character));
@@ -107,7 +128,7 @@ export function sceneFrom(
   if (version !== 1 && version !== 2) return undefined;
   if (checksum(content).join() !== sum.join()) return undefined;
   const bits = content.slice(1).map((digit) => digit.toString(2).padStart(6, '0'));
-  const controls = fromBits(bits.join(''), INSTRUMENT_BITS[version], instrumentNumbers);
+  const controls = fromBits(bits.join(''), INSTRUMENT_BITS[version]);
   return controls && { name: NAME, controls: allChanges(controls) };
 }
 
@@ -136,11 +157,7 @@ function toBits(controls: Controls, instruments: Set<number>, room: number): str
   ].join('');
 }
 
-function fromBits(
-  bits: string,
-  room: number,
-  instrumentNumbers: typeof INSTRUMENT_NUMBERS,
-): Controls | undefined {
+function fromBits(bits: string, room: number): Controls | undefined {
   let at = 0;
   const checks: boolean[] = [];
   const field = (length: number, lowest: number, highest: number) => {
@@ -183,7 +200,7 @@ function fromBits(
   const instruments = Object.fromEntries(
     ELEMENTS.map((element) => [
       element,
-      instrumentsOf(element).filter((instrument) => numbers.delete(instrumentNumbers[instrument])),
+      instrumentsOf(element).filter((instrument) => numbers.delete(INSTRUMENT_NUMBERS[instrument])),
     ]),
   ) as Controls['instruments'];
   // What is left are instruments that this page does not know.

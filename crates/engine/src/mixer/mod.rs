@@ -356,7 +356,9 @@ mod tests {
         harmony::Pitch,
         instruments::InstrumentSet,
         scenes::{Amount, ControlChange, LevelRange, Scene},
-        test_sound::{Recording, level_at, noise, peak, run_chain, scaled, sine, steepest_step},
+        test_sound::{
+            Recording, each, level_at, noise, peak, run_chain, scaled, sine, steepest_step,
+        },
     };
 
     const DRONE: BusId = BusId::Element(Element::Drone);
@@ -599,20 +601,22 @@ mod tests {
     #[test]
     fn echoes_are_heard_and_no_first_repeat_is_louder_than_its_note() {
         let usual = Scene::Everyday.controls().echo.thousandths();
-        for id in InstrumentId::ALL {
-            if id.definition().profile.echo_send <= 0.0 {
-                continue;
+        let echoing = InstrumentId::ALL
+            .into_iter()
+            .filter(|id| id.definition().profile.echo_send > 0.0);
+        let echoes = [BusId::Echo, BusId::PingPongEcho, BusId::LongEcho];
+        let cases = echoing.flat_map(|id| echoes.map(|echo| (id, echo)));
+        each(cases, |(id, echo)| {
+            let most = loudest_first_repeat(id, echo, 1000);
+            println!("{id:?}, {echo:?}: at most {most:.1} dB");
+            assert!(most <= 0.0, "{id:?}, {echo:?}: {most}");
+            // Other sounds would cover weaker ones.
+            if matches!(id.definition().element, Element::Bells | Element::Leads) {
+                let usual = loudest_first_repeat(id, echo, usual);
+                println!("{id:?}, {echo:?}: {usual:.1} dB in Everyday");
+                assert!(usual > -8.0, "{id:?}, {echo:?}: {usual}");
             }
-            for echo in [BusId::Echo, BusId::PingPongEcho, BusId::LongEcho] {
-                let [usual, most] =
-                    [usual, 1000].map(|control| loudest_first_repeat(id, echo, control));
-                println!("{id:?}, {echo:?}: {usual:.1} dB in Everyday, at most {most:.1}");
-                assert!(most <= 0.0, "{id:?}, {echo:?}: {most}");
-                // Other sounds would cover weaker ones.
-                let is_melody = matches!(id.definition().element, Element::Bells | Element::Leads);
-                assert!(!is_melody || usual > -8.0, "{id:?}, {echo:?}: {usual}");
-            }
-        }
+        });
     }
 
     #[test]

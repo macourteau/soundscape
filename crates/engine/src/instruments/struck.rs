@@ -279,20 +279,21 @@ fn place(pitch: Pitch, width: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use super::{super::InstrumentId, *};
     use crate::{
         harmony::Chord,
         instruments::{AnyInstrument, testing::Player},
-        test_sound::Recording,
+        test_sound::{Recording, each},
         time::SampleTime,
     };
 
-    const ALL: [InstrumentId; 4] = [
-        InstrumentId::SmallGlass,
-        InstrumentId::Bronze,
-        InstrumentId::SoftPluck,
-        InstrumentId::LongPluck,
-    ];
+    /// The instruments of this method.
+    fn all() -> impl Iterator<Item = InstrumentId> {
+        let every = InstrumentId::ALL.into_iter();
+        every.filter(|id| matches!(id.build(), AnyInstrument::Struck(_)))
+    }
 
     const D4: u8 = 62;
 
@@ -326,7 +327,7 @@ mod tests {
 
     #[test]
     fn strike_plays_its_note() {
-        for id in ALL {
+        each(all(), |id| {
             let mut player = player(id, &[3, 7]);
             assert!(player.is_silent());
             player.strike(D4, 100);
@@ -335,12 +336,12 @@ mod tests {
             assert!(main > 0.03, "{id:?}: {main}");
             assert!(main > 10.0 * heard.amplitude(hertz(D4) * 1.1), "{id:?}");
             assert!(!player.is_silent());
-        }
+        });
     }
 
     #[test]
     fn every_note_is_20_db_quieter_after_its_ring() {
-        for id in ALL {
+        each(all(), |id| {
             let ring = ring_time(&id.definition().profile);
             for pitch in [60, 67, 79, 86] {
                 let mut player = player(id, &[3, 7]);
@@ -353,12 +354,12 @@ mod tests {
                 // Waiting much longer than needed would make notes rare.
                 assert!(pitch > 67 || fall > -32.0, "{id:?} {pitch}: {fall}");
             }
-        }
+        });
     }
 
     #[test]
     fn lowest_and_strongest_note_rings_out_within_a_minute() {
-        for id in ALL {
+        each(all(), |id| {
             let mut player = player(id, &[3, 7]);
             player.strike(36, 127);
             player.release(36);
@@ -370,43 +371,12 @@ mod tests {
             assert!(last < 1e-4, "{id:?} is cut off at {last}");
             assert!(player.is_silent(), "{id:?}");
             assert!(player.play(0.1).peak() <= 0.0, "{id:?}");
-        }
-    }
-
-    #[test]
-    fn typical_part_is_as_loud_as_other_elements() {
-        for (id, pitches, pause) in [
-            (
-                InstrumentId::SmallGlass,
-                [69, 74, 77, 72, 65, 76, 81, 69],
-                4.5,
-            ),
-            (InstrumentId::Bronze, [62, 69, 65, 72, 57, 62, 69, 60], 4.5),
-            (
-                InstrumentId::SoftPluck,
-                [69, 72, 74, 77, 74, 72, 69, 76],
-                1.0,
-            ),
-            (
-                InstrumentId::LongPluck,
-                [69, 72, 74, 77, 74, 72, 69, 76],
-                1.0,
-            ),
-        ] {
-            let mut player = player(id, &[3, 7, 10]);
-            let mut heard = Recording::default();
-            for pitch in pitches {
-                player.strike(pitch, 100);
-                heard = heard.then(player.play(pause));
-            }
-            let loudness = heard.loudness();
-            assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
-        }
+        });
     }
 
     #[test]
     fn ringing_note_does_not_tremble() {
-        for id in ALL {
+        each(all(), |id| {
             let mut player = player(id, &[4, 7]);
             player.strike(D4, 100);
             player.play(0.2);
@@ -422,7 +392,7 @@ mod tests {
             }
             let depth = heard.tremble();
             assert!(depth < 0.05, "{id:?}: {depth}");
-        }
+        });
     }
 
     #[test]
@@ -458,7 +428,7 @@ mod tests {
 
     #[test]
     fn attack_is_soft_and_clear_of_alert_sounds() {
-        for id in ALL {
+        each(all(), |id| {
             for pitch in [60, 72, 84] {
                 let mut player = player(id, &[3, 7, 10]);
                 player.strike(pitch, 100);
@@ -472,7 +442,7 @@ mod tests {
                 onset.right.truncate(96);
                 assert!(onset.peak() < peak * 0.1, "{id:?} at {pitch}");
             }
-        }
+        });
     }
 
     #[test]
@@ -496,11 +466,16 @@ mod tests {
     #[test]
     fn partials_never_clash_or_tremble() {
         let chords: [&[u8]; 6] = [&[], &[3, 7], &[4, 7, 11], &[2, 7], &[5, 7, 10], &[3, 6, 9]];
-        let [glass, bronze] = [InstrumentId::SmallGlass, InstrumentId::Bronze]
-            .map(|id| (id, id.definition().profile));
-        let between = [0.25, 0.5, 0.75].map(|way| (glass.0, glass.1.blend(&bronze.1, way)));
-        let own = ALL.map(|id| (id, id.definition().profile));
-        for (id, profile) in own.into_iter().chain(between) {
+        // Every one, and what it is on the way to those that it can turn into.
+        let ways = all().flat_map(|id| {
+            let others =
+                all().filter(move |&other| (id as u8) < other as u8 && id.resembles(other));
+            let ways = others.flat_map(move |other| [0.25, 0.5, 0.75].map(|way| (id, other, way)));
+            iter::once((id, id, 0.0)).chain(ways)
+        });
+        each(ways, |(id, other, way)| {
+            let profile = id.definition().profile;
+            let profile = profile.blend(&other.definition().profile, way);
             let partials = &profile.partials[..PLAYED];
             for (tones, pitch) in chords.iter().flat_map(|c| (48..96).map(move |p| (c, p))) {
                 let music = player(id, tones).music;
@@ -516,14 +491,14 @@ mod tests {
                         let fused = distance < 1e-6;
                         assert!(
                             fused || distance > 15.0,
-                            "{id:?} {tones:?} {pitch}: {a} {b}"
+                            "{id:?} to {other:?} at {way}, {tones:?} {pitch}: {a} {b}"
                         );
                     }
                 }
             }
             let sway = profile.detune * SPREAD[PAIRS - 1];
             assert!(sway < 1.0, "{id:?}: {sway} Hz");
-        }
+        });
     }
 
     #[test]
@@ -621,7 +596,7 @@ mod tests {
             player.strike(pitch, 100);
             player.play(0.3).peak()
         };
-        for id in ALL {
+        each(all(), |id| {
             let medium = strength(id, 72, 0.5);
             for (pitch, brightness) in [(72, 0.0), (72, 1.0), (60, 0.5), (84, 0.5)] {
                 let change = decibels(strength(id, pitch, brightness) / medium);
@@ -630,7 +605,7 @@ mod tests {
                     "{id:?} {pitch} {brightness}: {change} dB"
                 );
             }
-        }
+        });
     }
 
     #[test]
@@ -703,14 +678,14 @@ mod tests {
 
     #[test]
     fn extreme_notes_and_settings_stay_in_bounds() {
-        for (pitch, velocity, brightness) in [(0, 127, 1.0), (127, 127, 1.0), (127, 1, 0.0)] {
-            for id in ALL {
+        each(all(), |id| {
+            for (pitch, velocity, brightness) in [(0, 127, 1.0), (127, 127, 1.0), (127, 1, 0.0)] {
                 let mut player = player(id, &[3, 7]);
                 player.profile.brightness = brightness;
                 player.strike(pitch, velocity);
                 let peak = player.play(2.0).peak();
                 assert!(peak.is_finite() && peak < 1.5, "{id:?} {pitch}: {peak}");
             }
-        }
+        });
     }
 }

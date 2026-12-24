@@ -377,7 +377,11 @@ pub const fn harmonics(levels: &[f32]) -> [Partial; PARTIALS] {
     let mut partials = [Partial::NONE; PARTIALS];
     let mut index = 0;
     while index < PARTIALS {
-        let level = if index < levels.len() { levels[index] } else { 0.0 };
+        let level = if index < levels.len() {
+            levels[index]
+        } else {
+            0.0
+        };
         partials[index] = Partial::steady((index + 1) as f32, level);
         index += 1;
     }
