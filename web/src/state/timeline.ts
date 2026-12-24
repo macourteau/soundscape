@@ -102,9 +102,12 @@ function coursePress({ time, change }: LoggedChange): Press[] {
   return [{ time, what: 'stay' in change.course ? 'stay' : 'moveOn' }];
 }
 
-/** Gliding back to controls that no scene is known for has no name to show. */
+/**
+ * The scene at the very start is what the timeline began with, not a choice made on it. Gliding back
+ * to controls that no scene is known for has no name to show.
+ */
 function scenePress({ time, name }: Timeline['scenes'][number]): Press[] {
-  return name === null ? [] : [{ time, what: { scene: name } }];
+  return time === 0 || name === null ? [] : [{ time, what: { scene: name } }];
 }
 
 /** What was planned up to this moment has now happened, or never will. */

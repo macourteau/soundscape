@@ -122,6 +122,8 @@ test('buttons are among what was pressed, whether they are told one by one or to
   const courses = [{ stay: moment }, 'free' as const, { moveOn: moment }];
   const changes = courses.map((course, index) => ({ time: at(index), change: { course } }));
   const scenes = [
+    // The scene that the timeline started with was not pressed.
+    { time: 0, name: 'Everyday' },
     { time: at(3), name: 'Everyday' },
     { time: at(4), name: null },
   ];
