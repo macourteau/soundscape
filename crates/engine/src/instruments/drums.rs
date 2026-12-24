@@ -207,6 +207,10 @@ impl Drum {
         })
     }
 
+    const fn is_cymbal(self) -> bool {
+        matches!(self, Self::Crash | Self::ReverseCrash)
+    }
+
     /// What a note plays. A note that is not in the kit plays the nearest one.
     fn of(pitch: Pitch) -> Self {
         Self::ALL
@@ -224,7 +228,7 @@ pub struct Drums {
     /// One for each of [`NOISES`].
     noises: [NoiseDrum; NOISES.len()],
     reverse: ReverseCrash,
-    /// Whether the last stroke was meant to echo.
+    /// Whether the last stroke was meant to echo. Cymbals do not count: they ring under the others.
     echoes: bool,
 }
 
@@ -271,7 +275,9 @@ impl Instrument for Drums {
             Drum::Brush => self.sweep(BRUSH, note, profile),
             Drum::ReverseCrash => self.reverse.start(note, profile),
         }
-        self.echoes = drum == Drum::EchoingHat;
+        if !drum.is_cymbal() {
+            self.echoes = drum == Drum::EchoingHat;
+        }
     }
 
     fn note_off(&mut self, id: NoteId) {
@@ -690,6 +696,24 @@ mod tests {
             .into_iter()
             .flat_map(|id| Drum::ALL.map(|drum| (id, drum)));
         drums.flat_map(|(id, drum)| [0.0, 0.5, 1.0].map(|brightness| (id, drum, brightness)))
+    }
+
+    #[test]
+    fn cymbals_leave_the_echo_of_a_hat_alone() {
+        let sends = |drums: &[Drum]| {
+            let mut player = player(InstrumentId::PaperDrums, PitchClass::D);
+            for drum in drums {
+                player.strike(drum.pitch().0, 100);
+            }
+            player.instrument.get().short_echoes()
+        };
+        let [open, closed] = [EchoingHat, Hat].map(|hat| sends(&[hat]));
+        assert!(open[0] > closed[0] && open[1] > closed[1]);
+        for cymbal in [Crash, ReverseCrash] {
+            assert_eq!(sends(&[EchoingHat, cymbal]), open);
+            assert_eq!(sends(&[Hat, cymbal]), closed);
+        }
+        assert_eq!(sends(&[EchoingHat, Thud]), closed);
     }
 
     #[test]
