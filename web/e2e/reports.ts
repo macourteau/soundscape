@@ -1,5 +1,5 @@
-import { expect, type Page } from '@playwright/test';
 import type { PlayerReport } from '../audio/chunk-queue';
+import { expect, type Page } from './test';
 
 declare global {
   interface Window {

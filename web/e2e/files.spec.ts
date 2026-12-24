@@ -1,9 +1,9 @@
 import { readFile } from 'node:fs/promises';
-import { test as base, expect, type Page } from '@playwright/test';
 import { samplesOf } from '../audio/memory-folder';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { expectNoGaps, listenIn, paused, played } from './reports';
 import { saveTimeline, setHidden } from './saved';
+import { test as base, expect, muteSpeakers, type Page } from './test';
 
 /** Exports and recordings of the page with the real session, down to the files that are downloaded. */
 
@@ -16,6 +16,7 @@ const test = base.extend({
     }
     const folder = testInfo.outputPath('profile');
     const onDisk = await playwright.webkit.launchPersistentContext(folder, { viewport });
+    await onDisk.addInitScript(muteSpeakers);
     await use(onDisk);
     await onDisk.close();
   },

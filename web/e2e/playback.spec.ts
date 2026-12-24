@@ -1,5 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
 import { DEV_PAGE } from '../playwright.config';
+import { expect, test, type Page } from './test';
 
 /** Reads a measurement, without its unit. */
 async function measured(page: Page, id: string): Promise<number> {

@@ -1,6 +1,6 @@
-import { expect, type Page, test } from '@playwright/test';
 import { setHidden } from './saved';
 import { openScripted, waitForStillness } from './scripted';
+import { expect, type Page, test } from './test';
 
 /** The page stays open for hours, so it must do little, and nothing when nobody can see it. */
 

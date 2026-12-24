@@ -1,7 +1,7 @@
-import { expect, type Page, test } from '@playwright/test';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { expectNoGaps, listenIn, played } from './reports';
 import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
+import { expect, type Page, test } from './test';
 
 /** The page with the real session and player, from the first play to a visit another day. */
 

@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
 import { REAL_PAGE } from '../playwright.config';
+import { expect, test } from './test';
 
 // Chrome lets a page that somebody listens to often make sound without a click.
 test.use({ launchOptions: { args: ['--autoplay-policy=no-user-gesture-required'] } });

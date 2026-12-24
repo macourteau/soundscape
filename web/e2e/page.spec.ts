@@ -1,6 +1,6 @@
-import { expect, test } from '@playwright/test';
 import type { PlayerReport } from '../audio/chunk-queue';
 import { PAGE } from '../playwright.config';
+import { expect, test } from './test';
 
 declare global {
   interface Window {
