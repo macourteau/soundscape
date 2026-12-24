@@ -43,8 +43,8 @@ export type StartSound = (listener: SoundListener) => Sound;
 /** Recording, and saving what was heard already. Each request may be refused. */
 export interface Files {
   /**
-   * Starts to record what is heard, and discards the last recording. If the recording has to end by
-   * itself, `onBroken` hears why. What there is of it is kept as if it had been stopped.
+   * Starts to record what is heard. The last recording has to be discarded first. If this one has to
+   * end by itself, or its end cannot be written, `onBroken` hears why. What there is of it is kept.
    */
   startRecording(onBroken: (reason: string) => void): Promise<void>;
   /** Ends the recording and keeps it until it is discarded. */

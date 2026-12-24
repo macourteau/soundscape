@@ -157,8 +157,9 @@ export class Playback {
   }
 
   /**
-   * Records what is heard from now on, and discards the last recording. If the recording has to end
-   * by itself, `onBroken` receives the reason and what there is of it.
+   * Records what is heard from now on. The last recording has to be discarded first. If this one has
+   * to end by itself, or its end cannot be written, `onBroken` receives the reason and what there is
+   * of it.
    */
   async startRecording(onBroken: (reason: string, files: FinishedFile[]) => void): Promise<void> {
     this.#onRecordingBroken = onBroken;

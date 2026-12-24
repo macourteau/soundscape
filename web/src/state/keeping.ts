@@ -149,8 +149,12 @@ export class Keeping {
 
   async #stop(): Promise<void> {
     this.#end();
-    await this.#model.files.stopRecording();
-    this.#offerRecording(`Recorded ${duration(this.recorded)}.`);
+    try {
+      await this.#model.files.stopRecording();
+    } finally {
+      // If something went wrong, what there is of it may be on offer already.
+      if (!this.#kept.isAsking) this.#offerRecording(`Recorded ${duration(this.recorded)}.`);
+    }
   }
 
   #end(): void {
@@ -160,14 +164,15 @@ export class Keeping {
     });
   }
 
+  /**
+   * Offers the last recording until it is discarded. A download does not end that, because the
+   * browser does not tell whether it was cancelled or blocked.
+   */
   #offerRecording(text: string): void {
     const { files } = this.#model;
     const download = () => {
-      this.#kept.settle();
-      this.#try(async () => {
-        await files.downloadRecording();
-        this.#kept.say('Saved the recording.');
-      });
+      this.#offerRecording('Did the file arrive?');
+      this.#try(() => files.downloadRecording());
     };
     const discard = () => {
       this.#kept.settle();

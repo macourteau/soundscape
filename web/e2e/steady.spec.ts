@@ -109,6 +109,9 @@ for (const [room, viewport] of Object.entries(SIZES)) {
       await expectStill('once it is saved');
       await expect(page.getByText(/^Recorded/)).toBeVisible({ timeout: 15_000 });
       await expectStill('when the recording is offered again');
+      await page.getByRole('button', { name: 'Download' }).click();
+      await expect(page.getByText('Did the file arrive?')).toBeVisible();
+      await expectStill('once it was downloaded');
       await page.getByRole('button', { name: 'Discard' }).click();
       await expectStill('after that');
     });

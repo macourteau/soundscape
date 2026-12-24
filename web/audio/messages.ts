@@ -85,7 +85,7 @@ export type SessionMessage =
   | { type: 'updates'; updates: Update[] }
   /** How much of a stretch is saved. */
   | { type: 'saving'; percent: number }
-  /** The recording had to end. The files hold what there is of it. */
+  /** The recording had to end, or its end is missing. The files hold what there is of it. */
   | { type: 'recordingBroken'; reason: string; files: FinishedFile[] }
   /** The session stopped working. */
   | { type: 'failed'; reason: string };

@@ -127,7 +127,7 @@ test('a recording holds what was heard, across a pause and with a jump', async (
   expect(name).toMatch(/\.wav$/);
   const recorded = samplesOf(sound);
   expect(recorded.length / 2 / RATE).toBeGreaterThan(14);
-  await expect(page.getByText('Saved the recording.')).toBeVisible();
+  await expect(page.getByText('Did the file arrive?')).toBeVisible();
 
   // Both parts are the same as the timeline has them, without a gap or anything twice.
   await played(page, before / RATE + 12);

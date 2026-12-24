@@ -242,22 +242,23 @@ describe('recording', () => {
     expect(keeping.parts).toEqual([]);
   });
 
-  test('would be lost with the page until it is downloaded or discarded', async () => {
+  test('would be lost with the page until it is discarded', async () => {
     expect(keeping.isUnsaved).toBe(false);
-    for (const answer of ['Download', 'Discard']) {
-      keeping.toggleRecording();
-      expect(keeping.isUnsaved).toBe(true);
-      await settle();
-      play(10);
-      expect(keeping.isUnsaved).toBe(true);
-      keeping.toggleRecording();
-      expect(keeping.isUnsaved).toBe(true);
-      await settle();
-      expect(keeping.isUnsaved).toBe(true);
-      press(answer);
-      await settle();
-      expect(keeping.isUnsaved).toBe(false);
-    }
+    keeping.toggleRecording();
+    expect(keeping.isUnsaved).toBe(true);
+    await settle();
+    play(10);
+    expect(keeping.isUnsaved).toBe(true);
+    keeping.toggleRecording();
+    expect(keeping.isUnsaved).toBe(true);
+    await settle();
+    // Nobody tells the page whether a download arrives.
+    press('Download');
+    await settle();
+    expect(keeping.isUnsaved).toBe(true);
+    press('Discard');
+    await settle();
+    expect(keeping.isUnsaved).toBe(false);
   });
 
   test('starts playback', () => {
@@ -266,29 +267,63 @@ describe('recording', () => {
     expect(model.playing.value).toBe(true);
   });
 
-  test('the offer comes back after another message, until it is answered', async () => {
+  test('the offer comes back after another message, also once it was downloaded', async () => {
     await record(10);
     said.say('Saved a.wav, 5 min.');
     said.clear();
     expect(said.current.value).toMatchObject({ text: 'Recorded 10 s.', isOver: false });
 
-    press('Download');
-    await settle();
-    expect(sound.files.downloadRecording).toHaveBeenCalledOnce();
-    expect(text()).toBe('Saved the recording.');
+    for (const times of [1, 2]) {
+      press('Download');
+      await settle();
+      expect(sound.files.downloadRecording).toHaveBeenCalledTimes(times);
+      expect(said.current.value).toMatchObject({ text: 'Did the file arrive?', stays: true });
+      said.say('Saved a.wav, 5 min.');
+      said.clear();
+      expect(said.current.value).toMatchObject({ text: 'Did the file arrive?', isOver: false });
+    }
+    press('Discard');
     said.clear();
-    expect(said.current.value).toMatchObject({ text: 'Saved the recording.', isOver: true });
+    expect(said.current.value).toMatchObject({ text: 'Recording discarded.', isOver: true });
   });
 
-  test('a new one does not replace one that nobody has decided about', async () => {
+  test('a new one never replaces one that was not discarded', async () => {
     await record(10);
+    for (const answer of ['Download', 'Discard']) {
+      keeping.toggleRecording();
+      await settle();
+      expect(sound.files.startRecording).toHaveBeenCalledOnce();
+      expect(text()).toBe('Keep the last one?');
+      press(answer);
+      await settle();
+    }
+    keeping.toggleRecording();
+    expect(sound.files.startRecording).toHaveBeenCalledTimes(2);
+  });
+
+  test('says when its end is missing, and offers the rest', async () => {
     keeping.toggleRecording();
     await settle();
-    expect(sound.files.startRecording).toHaveBeenCalledOnce();
-    expect(text()).toBe('Keep the last one?');
-
-    press('Download');
+    play(10);
+    const reason = 'the end of the recording is missing: the disk is full';
+    sound.files.stopRecording.mockImplementation(() => {
+      sound.files.startRecording.mock.lastCall?.[0](reason);
+      return Promise.resolve();
+    });
+    keeping.toggleRecording();
     await settle();
+
+    expect(text()).toBe('The end of the recording is missing: the disk is full.');
+    said.clear();
+    expect(text()).toBe('Ended at 10 s.');
+  });
+
+  test('can still be discarded if its files are not handed over', async () => {
+    sound.files.stopRecording.mockRejectedValue(new Error('the disk is gone'));
+    await record(10);
+    expect(text()).toBe('The disk is gone.');
+    said.clear();
+    press('Discard');
     keeping.toggleRecording();
     expect(sound.files.startRecording).toHaveBeenCalledTimes(2);
   });

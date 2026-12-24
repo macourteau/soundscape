@@ -126,7 +126,8 @@ test('the browser asks before a recording is lost with the page', async ({ page 
 
   await record.click();
   await stop.click();
-  await expect(page.getByRole('button', { name: 'Download' })).toBeVisible();
+  await page.getByRole('button', { name: 'Download' }).click();
+  await expect(status(page)).toHaveText('Did the file arrive?');
   await page.reload();
   expect(questions).toBe(2);
 
