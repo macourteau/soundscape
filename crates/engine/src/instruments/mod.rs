@@ -2,7 +2,8 @@
 //!
 //! To add one: write its [`Definition`] and add it to [`InstrumentId`]. If no method here can make
 //! its sound, also write a module with a type that implements [`Instrument`] and add that to
-//! [`AnyInstrument`]. The compiler and a test point at every place that needs it.
+//! [`AnyInstrument`]. The compiler and a test point at every place that needs it, except the scenes:
+//! list it in those that it suits, or only listeners who allow it hear it.
 
 mod bass;
 mod bells;
@@ -612,6 +613,18 @@ mod tests {
     }
 
     #[test]
+    fn drift_stays_where_settings_make_sense() {
+        for id in InstrumentId::ALL {
+            let Definition { profile, drift, .. } = id.definition();
+            // Beyond 1 a swell would turn its partial upside down, and below 0 make it louder.
+            assert!(profile.motion + drift.motion <= 1.0, "{id:?}");
+            assert!(profile.motion >= drift.motion, "{id:?}");
+            // Below zero the filter would be open on the first beat, where the bass comes in.
+            assert!(profile.tide >= drift.tide, "{id:?}");
+        }
+    }
+
+    #[test]
     fn notes_that_fade_are_as_loud_as_others_of_their_kind() {
         let fading = InstrumentId::ALL.into_iter().filter(|&id| {
             let element = id.definition().element;
@@ -628,14 +641,23 @@ mod tests {
                 _ if is_struck => (-19.2, PHRASE, 1.0),
                 _ => (-21.5, PHRASE, 2.0),
             };
-            let mut player = Player::new(id);
-            let heard = pitches.iter().fold(Recording::default(), |heard, &pitch| {
-                player.press(pitch);
-                heard.then(player.play(pause))
+            let definition = id.definition();
+            let [as_it_is, low, high] = [0.0, -1.0, 1.0].map(|place| {
+                let mut player = Player::new(id);
+                player.profile = definition.profile.drifted(&definition.drift, |_, _| place);
+                let heard = pitches.iter().fold(Recording::default(), |heard, &pitch| {
+                    player.press(pitch);
+                    heard.then(player.play(pause))
+                });
+                heard.loudest() - usual
             });
-            let louder = heard.loudest() - usual;
-            println!("{id:?}: {louder:+.1} dB");
-            assert!(louder.abs() < 1.0, "{id:?}: {louder} dB");
+            println!("{id:?}: {as_it_is:+.1} dB, with its drift {low:+.1} and {high:+.1}");
+            assert!(as_it_is.abs() < 1.0, "{id:?}: {as_it_is} dB");
+            // The attack of a note that fades by itself also decides how loud it gets.
+            for drifted in [low, high] {
+                let louder = drifted - as_it_is;
+                assert!(louder.abs() < 1.2, "{id:?}: {louder} dB");
+            }
         });
     }
 
