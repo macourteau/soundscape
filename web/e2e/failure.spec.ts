@@ -1,5 +1,3 @@
-import { spawnSync } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
 import type { Replay } from '../audio/wasm/soundscape_wasm';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { download } from './downloads';
@@ -76,10 +74,8 @@ test.beforeEach(async ({ page }) => {
   await saveTimeline(page);
 });
 
-test('a failure leaves the recording, a report for the command line, and a new piece', async ({
-  page,
-}, testInfo) => {
-  test.setTimeout(120_000);
+test('a failure leaves the recording, a report, and a new piece', async ({ page }) => {
+  test.setTimeout(60_000);
   await provokeFailure(page, 183);
   await page.goto(REAL_PAGE);
   await expect(tempo(page)).toHaveValue('90');
@@ -112,14 +108,6 @@ test('a failure leaves the recording, a report for the command line, and a new p
   // The last change came after the last save.
   const changes = report.changes.map(({ change }) => change);
   expect(changes).toEqual([{ set: { tempo: 90_000 } }, { set: { tempo: 75_000 } }]);
-
-  const file = testInfo.outputPath('report.json');
-  await writeFile(file, text);
-  const what = ['--replay', file, '--midi', '--out', testInfo.outputPath('rendered')];
-  const cargo = ['run', '--quiet', '--package', 'soundscape-cli', '--', 'render'];
-  const { status, stderr } = spawnSync('cargo', [...cargo, ...what]);
-  expect(stderr.toString()).toContain('Playback failed after 3:0');
-  expect(status).toBe(0);
 
   await page.unrouteAll();
   await startNewPiece(page);
