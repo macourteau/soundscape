@@ -2,12 +2,18 @@ import { describe, expect, test } from 'vitest';
 import { instrumentsOf } from '../music';
 import { CONTROLS } from '../testing/fakes';
 import { type Controls, controlsFrom, ELEMENTS } from './controls';
-import { linkTo, sceneFrom } from './scene-link';
+import { INSTRUMENT_NUMBERS, linkTo, sceneFrom } from './scene-link';
 
 /** What the listener would get from a link. */
-function controlsIn(text: string): Controls | undefined {
-  const scene = sceneFrom(text);
+function controlsIn(text: string, numbers = INSTRUMENT_NUMBERS): Controls | undefined {
+  const scene = sceneFrom(text, numbers);
   return scene && controlsFrom(scene.controls ?? []);
+}
+
+/** The numbers if this many other instruments had come first. No two are the same. */
+function numbersAfter(others: number): typeof INSTRUMENT_NUMBERS {
+  const moved = Object.entries(INSTRUMENT_NUMBERS).map(([id, number]) => [id, (number + others) % 64]);
+  return Object.fromEntries(moved) as typeof INSTRUMENT_NUMBERS;
 }
 
 /** Every level and every amount at one value, with all instruments. */
@@ -42,8 +48,7 @@ test.each([
   expect(controlsIn(linkTo(controls))).toEqual(controls);
 });
 
-test('a link of version 1 always means the same', () => {
-  const link = 'https://macourteau.github.io/soundscape/#BAAAQUSxkGQiv6Jimwe3IAcWQAAAZDISxkH0liVf8kazVVAAWM';
+describe('a link always means the same', () => {
   const settings: Controls = {
     level: {
       noise: { low: 0, high: 1 },
@@ -78,8 +83,41 @@ test('a link of version 1 always means the same', () => {
     keyMayChange: true,
     modeMayChange: false,
   };
-  expect(controlsIn(link)).toEqual(settings);
-  expect(linkTo(settings)).toBe(link);
+
+  test.each([
+    [1, 'BAAAQUSxkGQiv6Jimwe3IAcWQAAAZDISxkH0liVf8kazVVAAWM', INSTRUMENT_NUMBERS],
+    // Its instruments have numbers from 20 to 39.
+    [2, 'CAAAQUSxkGQiv6Jimwe3IAcWQAAAZDISxkH0liVf8kYAAAs1VQAAAANz', numbersAfter(20)],
+  ])('in version %i', (_, fragment, numbers) => {
+    const link = `https://macourteau.github.io/soundscape/#${fragment}`;
+    expect(controlsIn(link, numbers)).toEqual(settings);
+    expect(linkTo(settings, numbers)).toBe(link);
+  });
+});
+
+test('no instrument in published links gets another number', () => {
+  const published = [
+    ...['brown', 'airy', 'glassy', 'slowOrgan', 'softReed', 'warmAnalogue', 'bowedMetal', 'round'],
+    ...['rubber', 'sub', 'smallGlass', 'bronze', 'softPluck', 'glidingSine', 'feltDrums'],
+    ...['handDrums', 'paperDrums', 'woodDrums', 'breathingOrgan', 'breathingReed'],
+  ];
+  const numbers = Object.fromEntries(published.map((instrument, number) => [instrument, number]));
+  expect(INSTRUMENT_NUMBERS).toMatchObject(numbers);
+});
+
+test.each([
+  [0, 50],
+  [31, 50],
+  [32, 56],
+  [63, 56],
+])('a link that names the instrument with number %i has %i characters', (number, length) => {
+  const numbers = numbersAfter(number);
+  const none = Object.fromEntries(ELEMENTS.map((element) => [element, []]));
+  const instruments = { ...none, noise: ['brown'] } as unknown as Controls['instruments'];
+  const [, fragment = ''] = linkTo({ ...CONTROLS, instruments }, numbers).split('#');
+
+  expect(fragment).toHaveLength(length);
+  expect(controlsIn(fragment, numbers)?.instruments).toEqual(instruments);
 });
 
 test('only the part after the # counts, with or without space around it', () => {
@@ -92,26 +130,32 @@ test('only the part after the # counts, with or without space around it', () => 
 
 describe('nothing is taken from', () => {
   const [, fragment = ''] = linkTo(CONTROLS).split('#');
+  const later = numbersAfter(32);
+  const [, longer = ''] = linkTo(CONTROLS, later).split('#');
+  const both: [string, typeof later][] = [
+    [fragment, INSTRUMENT_NUMBERS],
+    [longer, later],
+  ];
 
-  test('a link that was cut short or has something added', () => {
+  test.each(both)('%s, cut short or with something added', (fragment, numbers) => {
     for (let length = 0; length < fragment.length; length++) {
-      expect(sceneFrom(fragment.slice(0, length))).toBeUndefined();
-      expect(sceneFrom(fragment.slice(length + 1))).toBeUndefined();
+      expect(sceneFrom(fragment.slice(0, length), numbers)).toBeUndefined();
+      expect(sceneFrom(fragment.slice(length + 1), numbers)).toBeUndefined();
     }
-    expect(sceneFrom(`${fragment}A`)).toBeUndefined();
-    expect(sceneFrom(fragment.repeat(2))).toBeUndefined();
-    expect(sceneFrom(`${fragment} and more`)).toBeUndefined();
+    expect(sceneFrom(`${fragment}A`, numbers)).toBeUndefined();
+    expect(sceneFrom(fragment.repeat(2), numbers)).toBeUndefined();
+    expect(sceneFrom(`${fragment} and more`, numbers)).toBeUndefined();
   });
 
-  test('a link with any other character in any place', () => {
+  test.each(both)('%s with any other character in any place', (fragment, numbers) => {
     for (let at = 0; at < fragment.length; at++) {
       for (const other of 'ABab09-_%é') {
         if (other === fragment[at]) continue;
         const altered = fragment.slice(0, at) + other + fragment.slice(at + 1);
-        expect(sceneFrom(altered), altered).toBeUndefined();
+        expect(sceneFrom(altered, numbers), altered).toBeUndefined();
       }
     }
-    expect(sceneFrom(fragment.toLowerCase())).toBeUndefined();
+    expect(sceneFrom(fragment.toLowerCase(), numbers)).toBeUndefined();
   });
 
   test('other text', () => {
@@ -122,11 +166,16 @@ describe('nothing is taken from', () => {
   });
 
   test.each([
-    ['instrument', 'BPpXjIcKWJYibIJYlhwq8V6WAAABzHMaRLJYV51MBGH__AgAmy'],
     ['mode', 'BPpXjIcKWJYibIJYlhwq8V6WAAABzHMaRLJYV51MBMH__AAA27'],
     ['bass style', 'BPpXjIcKWJYibIJYlhwq8V6WAAABzHMaRLJYV51MBGn__AAAcA'],
+    ['length', 'BAAAQUSxkGQiv6Jimwe3IAcWQAAAZDISxkH0liVf8kazVVAAAAAAAAes'],
   ])('a link with an unknown %s, though its checksum is right', (_, unknown) => {
     expect(sceneFrom(unknown)).toBeUndefined();
+  });
+
+  test('a link with an instrument that the page does not know', () => {
+    const others = { ...INSTRUMENT_NUMBERS, brown: 64 };
+    expect(sceneFrom(fragment, others)).toBeUndefined();
   });
 
   test.each<[string, Partial<Controls>]>([
