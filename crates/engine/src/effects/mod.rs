@@ -3,6 +3,7 @@
 //! To add one: write its module with a type that implements [`Effect`], then add it to
 //! [`EffectSettings`] and [`AnyEffect`]. The compiler points at every place that needs it.
 
+mod compressor;
 mod echo;
 mod equalizer;
 mod limiter;
@@ -14,6 +15,7 @@ mod saturation;
 use serde::{Deserialize, Serialize};
 
 use crate::{audio::StereoBlock, dsp::StereoDelay, music::Music};
+pub use compressor::{Compressor, CompressorSettings};
 pub use echo::{Echo, EchoSettings, NoteValue};
 pub use equalizer::{BandSettings, BandShape, Equalizer, EqualizerSettings};
 pub use limiter::{Limiter, LimiterSettings};
@@ -35,6 +37,8 @@ pub trait Effect {
 /// Names an effect and says how it is set. The same effect can be set differently in each slot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EffectSettings {
+    /// Evens out loud and quiet notes.
+    Compressor(CompressorSettings),
     /// Dark repeats in time with the beat.
     Echo(EchoSettings),
     /// Bells, shelves, low-passes and high-passes, one after the other.
@@ -56,6 +60,7 @@ impl EffectSettings {
     #[must_use]
     pub fn build(self) -> AnyEffect {
         match self {
+            Self::Compressor(settings) => AnyEffect::Compressor(Compressor::new(settings)),
             Self::Echo(settings) => AnyEffect::Echo(Echo::new(settings)),
             Self::Equalizer(settings) => AnyEffect::Equalizer(Equalizer::new(settings)),
             Self::Limiter(settings) => AnyEffect::Limiter(Limiter::new(settings)),
@@ -74,7 +79,8 @@ impl EffectSettings {
     pub const fn latency(self) -> usize {
         match self {
             Self::Limiter(_) => limiter::LATENCY,
-            Self::Echo(_)
+            Self::Compressor(_)
+            | Self::Echo(_)
             | Self::Equalizer(_)
             | Self::LongEcho(_)
             | Self::MonoBass
@@ -94,6 +100,8 @@ pub(crate) fn total_latency(chain: &[SlotSettings]) -> usize {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AnyEffect {
+    /// See [`EffectSettings::Compressor`].
+    Compressor(Compressor),
     /// See [`EffectSettings::Echo`].
     Echo(Echo),
     /// See [`EffectSettings::Equalizer`].
@@ -113,6 +121,7 @@ pub enum AnyEffect {
 impl AnyEffect {
     fn get_mut(&mut self) -> &mut dyn Effect {
         match self {
+            Self::Compressor(compressor) => compressor,
             Self::Echo(echo) => echo,
             Self::Equalizer(equalizer) => equalizer,
             Self::Limiter(limiter) => limiter,
@@ -204,7 +213,7 @@ mod tests {
     };
 
     /// One of each, in a typical setting.
-    const EVERY_EFFECT: [EffectSettings; 7] = [
+    const EVERY_EFFECT: [EffectSettings; 8] = [
         EffectSettings::Echo(EchoSettings {
             interval: NoteValue::Eighth,
             feedback: 0.5,
@@ -240,6 +249,14 @@ mod tests {
             high_decay: 0.5,
         }),
         EffectSettings::Saturation(SaturationSettings { drive: 1.0 }),
+        EffectSettings::Compressor(CompressorSettings {
+            threshold: -20.0,
+            ratio: 2.0,
+            knee: 6.0,
+            attack: 0.02,
+            release: 0.25,
+            make_up: 2.0,
+        }),
     ];
 
     /// Music in which the long echo repeats what it hears.
