@@ -26,7 +26,7 @@ const SECOND: u64 = SAMPLE_RATE as u64;
 const START: u64 = 10;
 const LENGTH: u64 = 12;
 
-const STEMS: [&str; 10] = [
+const STEMS: [&str; 12] = [
     "noise.wav",
     "tuned-noise.wav",
     "drone.wav",
@@ -37,6 +37,8 @@ const STEMS: [&str; 10] = [
     "percussion.wav",
     "reverb.wav",
     "echo.wav",
+    "ping-pong-echo.wav",
+    "long-echo.wav",
 ];
 
 /// An engine at the start of the stretch.

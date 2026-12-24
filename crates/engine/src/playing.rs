@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    echo::ShortEcho,
     element::{Element, PerElement},
     event::{Event, Note},
     harmony::HarmonicPlan,
@@ -8,12 +9,14 @@ use crate::{
     time::Tempo,
 };
 
-/// What is in force at one moment of the music: the tempo, the harmony, every element's instrument
-/// and the notes that are held.
+/// What is in force at one moment of the music: the tempo, the harmony, the short echo, every
+/// element's instrument and the notes that are held.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Playing {
     tempo: Option<Tempo>,
     harmony: Option<HarmonicPlan>,
+    /// None while it is the one that a timeline starts with.
+    short_echo: Option<ShortEcho>,
     instruments: PerElement<Option<InstrumentId>>,
     /// In the order they started.
     held: Vec<HeldNote>,
@@ -51,6 +54,7 @@ impl Playing {
     pub fn events(&self) -> Vec<Event> {
         let mut events: Vec<_> = self.tempo.map(Event::Tempo).into_iter().collect();
         events.extend(self.harmony.map(Event::Harmony));
+        events.extend(self.short_echo.map(Event::ShortEcho));
         for (element, latest) in self.instruments.iter() {
             let notes = self.held.iter().filter(|held| held.note.element == element);
             let notes = notes.map(|held| (held.instrument, Some(held.note)));
@@ -122,6 +126,9 @@ impl Playing {
                 self.held.retain(|held| held.note.id != id);
                 return self.held.len() < before;
             }
+            Event::ShortEcho(echo) => self.short_echo = Some(echo),
+            // Like a short note, a phrase in the long echo belongs to the moment it was played in.
+            Event::LongEcho(_) => {}
         }
         true
     }
@@ -168,13 +175,19 @@ mod tests {
         };
         let playing = after(&[
             Event::Tempo(Tempo::MIN),
+            Event::ShortEcho(ShortEcho::PingPong),
             organ,
             note_on(1, Element::Drone),
             Event::Tempo(Tempo::MAX),
             note_on(2, Element::Drone),
             note_off(1, Element::Drone),
         ]);
-        let expected = [Event::Tempo(Tempo::MAX), organ, note_on(2, Element::Drone)];
+        let expected = [
+            Event::Tempo(Tempo::MAX),
+            Event::ShortEcho(ShortEcho::PingPong),
+            organ,
+            note_on(2, Element::Drone),
+        ];
         assert_eq!(playing.events(), expected);
         let releases: Vec<_> = playing.releases().collect();
         assert_eq!(releases, [note_off(2, Element::Drone)]);

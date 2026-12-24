@@ -123,7 +123,10 @@ impl Transcript {
                     notes[note].end = time;
                 }
                 Event::Harmony(plan) => plans.push((time, plan)),
-                Event::Tempo(_) | Event::Instrument { .. } => {}
+                Event::Tempo(_)
+                | Event::Instrument { .. }
+                | Event::ShortEcho(_)
+                | Event::LongEcho(_) => {}
             }
         }
         Self { notes, plans }
