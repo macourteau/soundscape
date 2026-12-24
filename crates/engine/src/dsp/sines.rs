@@ -164,16 +164,17 @@ mod tests {
         pairs.place(5, [0.25, 0.0]);
         let gains =
             GAIN.map(|gain| array::from_fn(|lane| if lane == 5 { gain as f32 } else { 0.0 }));
-        // The gains arrive at their value during the first stretch.
-        pairs.render(gains, [&mut [0.0; 100], &mut [0.0; 100]]);
-        let mut time = 100;
-        for stretch in [1, 128, 37, 90].into_iter().cycle().take(4000) {
+        let mut time = 0;
+        let stretches = [100, 1, 128, 37, 90].into_iter().cycle();
+        for stretch in stretches.take(4000) {
             let mut rows = [[0.0; 128]; 2];
             pairs.render(gains, rows.each_mut().map(|row| &mut row[..stretch]));
             for (((row, hertz), gain), phase) in rows.iter().zip(HERTZ).zip(GAIN).zip([0.25, 0.0]) {
                 for (index, &sample) in row[..stretch].iter().enumerate() {
                     let cycles = hertz * f64::from(time + index as u32) / f64::from(SAMPLE_RATE);
-                    let exact = gain * (TAU * (cycles + phase)).sin();
+                    // The gains arrive at their value during the first stretch.
+                    let arrived = (f64::from(time + index as u32 + 1) / 100.0).min(1.0);
+                    let exact = arrived * gain * (TAU * (cycles + phase)).sin();
                     assert!(
                         (f64::from(sample) - exact).abs() < 1e-5,
                         "{hertz} at {time}"
