@@ -17,7 +17,7 @@ use soundscape_engine::{
     scenes::{ControlChange, Scene},
     time::{SampleTime, Tempo},
 };
-use soundscape_export::{Contents, Export, Manner};
+use soundscape_export::{Contents, Export, Manner, Rate};
 use soundscape_session::LoggedChange;
 
 const SECOND: u64 = SAMPLE_RATE as u64;
@@ -76,7 +76,8 @@ fn render(manner: Manner) -> Memory {
 fn export_with(changes: Vec<LoggedChange>, manner: Manner, contents: Contents) -> Memory {
     let end = SampleTime((START + LENGTH) * SECOND);
     let storage = Memory::default();
-    let export = Export::new(at_start(), changes, end, manner, contents, storage);
+    let rate = Rate::ENGINE;
+    let export = Export::new(at_start(), changes, end, manner, contents, rate, storage);
     let mut export = export.expect("new files");
     while !export.is_done() {
         export.render().expect("a written block");
@@ -242,7 +243,8 @@ fn end_is_rounded_up_to_a_whole_block() {
     };
     let (engine, end) = (at_start(), SampleTime(START * SECOND + 1));
     let storage = Memory::default();
-    let export = Export::new(engine, Vec::new(), end, Manner::AsHeard, contents, storage);
+    let (manner, rate) = (Manner::AsHeard, Rate::ENGINE);
+    let export = Export::new(engine, Vec::new(), end, manner, contents, rate, storage);
     let mut export = export.expect("a new file");
     while !export.is_done() {
         export.render().expect("a written block");
@@ -363,6 +365,41 @@ fn entries(csv: &str) -> Vec<(usize, u64, Entry)> {
     csv.lines().filter_map(entry).collect()
 }
 
+/// Checks what the program `ffprobe` says about an audio file.
+fn assert_probe(path: &str, rate: u32, frames: usize) {
+    let show = "stream=codec_name,sample_rate,channels,duration_ts";
+    let probe = ["-v", "error", "-of", "csv=p=0", "-show_entries", show, path];
+    if let Some(found) = tools::run("ffprobe", &probe) {
+        let found = String::from_utf8(found).expect("a text");
+        assert_eq!(found.trim(), format!("pcm_s24le,{rate},2,{frames}"));
+    }
+}
+
+#[test]
+fn files_say_which_rate_they_have() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let contents = Contents {
+        mix: true,
+        stems: false,
+        midi: false,
+    };
+    for rate in Rate::ALL {
+        let (end, storage) = (SampleTime((START + 1) * SECOND), Memory::default());
+        let (engine, manner) = (at_start(), Manner::AsHeard);
+        let export = Export::new(engine, Vec::new(), end, manner, contents, rate, storage);
+        let mut export = export.expect("a new file");
+        while !export.is_done() {
+            export.render().expect("a written block");
+        }
+        let files = export.finish().expect("a finished file").storage;
+        let path = folder.join(format!("{}.wav", rate.hertz()));
+        fs::write(&path, files.file("mix.wav")).expect("a written file");
+        // It lasts a second.
+        let path = path.to_str().expect("a plain path");
+        assert_probe(path, rate.hertz(), rate.hertz() as usize);
+    }
+}
+
 #[test]
 fn independent_readers_find_the_same_in_the_files() {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -375,14 +412,8 @@ fn independent_readers_find_the_same_in_the_files() {
             let path = folder.join(format!("{prefix}-{name}"));
             fs::write(&path, files.file(name)).expect("a written file");
             let path = path.to_str().expect("a plain path");
-            let show = "stream=codec_name,sample_rate,channels,duration_ts";
-            let probe = ["-v", "error", "-of", "csv=p=0", "-show_entries", show, path];
             let expected = samples(files, name);
-            if let Some(found) = tools::run("ffprobe", &probe) {
-                let frames = expected.len() / 2;
-                let found = String::from_utf8(found).expect("a text");
-                assert_eq!(found.trim(), format!("pcm_s24le,48000,2,{frames}"));
-            }
+            assert_probe(path, 48_000, expected.len() / 2);
             let decode = ["-v", "error", "-i", path, "-f", "f32le", "-"];
             if let Some(decoded) = tools::run("ffmpeg", &decode) {
                 let decoded = decoded.as_chunks::<4>().0.iter();

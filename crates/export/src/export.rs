@@ -12,6 +12,7 @@ use soundscape_engine::{
 use soundscape_session::{LoggedChange, play};
 
 use crate::{
+    convert::{Converter, Rate},
     envelope::{Envelope, FADE},
     midi::MidiFile,
     storage::Storage,
@@ -125,6 +126,8 @@ impl<S: Storage> Export<S> {
     /// The end is rounded up to a whole block. Of the changes, those from the start of the stretch
     /// to its end apply. Later ones do not belong to it, even while it rings out.
     ///
+    /// The audio files have the given rate. Nothing else depends on it.
+    ///
     /// # Errors
     ///
     /// When a file cannot be created.
@@ -134,6 +137,7 @@ impl<S: Storage> Export<S> {
         end: SampleTime,
         manner: Manner,
         contents: Contents,
+        rate: Rate,
         mut storage: S,
     ) -> io::Result<Self> {
         let start = engine.time();
@@ -156,6 +160,7 @@ impl<S: Storage> Export<S> {
             ),
         };
 
+        let converter = Converter::new(rate);
         let mix = contents.mix.then_some(Source::Mix);
         let stems = engine.stems().filter(|_| contents.stems).map(Source::Stem);
         let audio = mix
@@ -168,7 +173,7 @@ impl<S: Storage> Export<S> {
                 };
                 Ok(Part {
                     source,
-                    files: WavFiles::create(source.name(), &mut storage)?,
+                    files: WavFiles::create(source.name(), converter.clone(), &mut storage)?,
                     waiting: vec![StereoBlock::SILENCE; ahead / BLOCK].into(),
                 })
             })
@@ -261,7 +266,7 @@ impl<S: Storage> Export<S> {
         }
         let mut clipped = Vec::new();
         for part in self.audio {
-            clipped.extend(part.files.finish()?);
+            clipped.extend(part.files.finish(&mut self.storage)?);
         }
         if let Some(midi) = self.midi {
             midi.finish(end, BufWriter::new(self.storage.create("notes.mid")?))?;
@@ -300,6 +305,7 @@ mod tests {
             SampleTime(SECOND),
             Manner::FinishedPiece,
             contents,
+            Rate::ENGINE,
             Memory::default(),
         );
         let mut export = export.expect("a new file");
@@ -327,6 +333,7 @@ mod tests {
             SampleTime(SECOND),
             Manner::AsHeard,
             contents,
+            Rate::ENGINE,
             storage,
         );
         let mut export = export.expect("new files");
@@ -342,5 +349,66 @@ mod tests {
         }
         let finished = export.finish().expect("finished files");
         assert_eq!(finished.clipped, ["drone.wav", "pads.wav"]);
+    }
+
+    #[test]
+    fn stems_add_up_at_every_rate() {
+        const BLOCKS: usize = 600;
+        let contents = Contents {
+            mix: false,
+            stems: true,
+            midi: false,
+        };
+        for rate in [44_100, 96_000].map(Rate) {
+            let mut engine = Engine::new(5, Scene::Everyday.controls());
+            let export = Export::new(
+                engine.clone(),
+                Vec::new(),
+                SampleTime(60 * SECOND),
+                Manner::FinishedPiece,
+                contents,
+                rate,
+                Memory::default(),
+            );
+            let mut export = export.expect("new files");
+            for _ in 0..BLOCKS {
+                export.render().expect("a written block");
+            }
+            let files = export.finish().expect("finished files").storage;
+
+            // What the engine mixes, converted in one go.
+            let mut mix = Vec::new();
+            for _ in 0..engine.mix_latency() / BLOCK {
+                engine.render();
+            }
+            for _ in 0..BLOCKS {
+                engine.render();
+                let block = engine.mix();
+                mix.extend(block.left.iter().zip(&block.right).map(|(l, r)| [*l, *r]));
+            }
+            let mut converter = Converter::new(rate).expect("another rate");
+            let mut expected = converter.convert(&mix);
+            expected.extend(converter.finish());
+
+            let mut sum = vec![0.0; 2 * expected.len()];
+            let names = files.names();
+            assert_eq!(names.len(), 12);
+            for name in names {
+                let file = files.file(&name);
+                let reader = hound::WavReader::new(&*file).expect("a WAV file");
+                assert_eq!(reader.len() as usize, sum.len(), "{name}");
+                for (sum, sample) in sum.iter_mut().zip(reader.into_samples::<i32>()) {
+                    *sum += sample.expect("a sample") as f32 / 8_388_608.0;
+                }
+            }
+            let peak = expected
+                .as_flattened()
+                .iter()
+                .fold(0.0_f32, |a, b| a.max(b.abs()));
+            assert!(peak > 0.01, "nothing to compare");
+            for (sum, expected) in sum.iter().zip(expected.as_flattened()) {
+                assert!((sum - expected).abs() < 2e-6, "{sum} is not {expected}");
+            }
+        }
     }
 }
