@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
+import { SCENES } from '../src/state/own-scenes';
 import type { Command, ControlChange, Update } from './messages';
 import { initSync, LiveSession } from './wasm/soundscape_wasm';
 
@@ -96,6 +97,22 @@ test('the browser build plays the same session as the native one', { timeout: 12
   expect(difference).toBeLessThan(INAUDIBLE);
 });
 
+test.each(SCENES)('the engine has the scene %s that the page offers', (name) => {
+  const session = new LiveSession(1, [], false);
+  const block = new Float32Array(BLOCK * 2);
+  const play = () => {
+    while (session.work() !== 'done') continue;
+    session.render(block);
+  };
+  play();
+  session.execute({ changeScene: { name } });
+  play();
+  // A new timeline is in Everyday already, and says so at its start.
+  expect(session.takeUpdates()).toContainEqual({
+    scene: expect.objectContaining({ name }) as unknown,
+  });
+});
+
 describe('an invalid command is refused with a reason', () => {
   test.each([
     [{ setControl: { tempo: 1000 } }, /tempo must be from/],
@@ -103,6 +120,7 @@ describe('an invalid command is refused with a reason', () => {
     [{ setControl: { level: { element: 'drone', range: { low: 5, high: 4 } } } }, /low end/],
     [{ setControl: { instruments: { element: 'bells', allowed: ['slowOrgan'] } } }, /cannot use/],
     [{ setControl: { volume: 1 } }, /volume/],
+    [{ changeScene: { name: 'Nowhere' } }, /scene/],
   ])('%j', (command, reason) => {
     const session = new LiveSession(1, [], false);
     expect(() => {
