@@ -490,11 +490,10 @@ fn another_instrument_is_announced_and_takes_over_held_notes() {
     let mut desk = Desk::new(1, everyday());
     desk.play(10);
     let now = desk.transport.time().0;
-    // Any other instrument will do. While the engine has one only, there is nothing to change to.
-    let Some(other) = InstrumentId::ALL.into_iter().nth(1) else {
-        return;
-    };
+    // None of them has this one, and none of theirs can turn into it.
+    let other = InstrumentId::Rubber;
     for element in Element::ALL {
+        assert!(!desk.controls.instruments[element].contains(other));
         desk.controls.instruments[element] = [other].into_iter().collect();
     }
     desk.play(1);
