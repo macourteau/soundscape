@@ -193,10 +193,8 @@ fn cycles(share: f64) -> u64 {
 
 /// Adds a table to the samples, with a gain that moves in a straight line.
 fn add(table: &Table, course: Course, [from, to]: [f32; 2], out: &mut [f32]) {
-    /// Bits of the phase that say how far it is from one point to the next, as many as fit the
-    /// precision of the samples.
-    const BETWEEN: u32 = 24;
-    const BELOW: u32 = u64::BITS - POINTS.ilog2() - BETWEEN;
+    /// The bits below those that say which point it is. They say how far it is to the next one.
+    const BETWEEN: u32 = u32::BITS - POINTS.ilog2();
     let Course {
         mut phase,
         mut turn,
@@ -205,8 +203,10 @@ fn add(table: &Table, course: Course, [from, to]: [f32; 2], out: &mut [f32]) {
     let step = (to - from) / out.len() as f32;
     let mut gain = from;
     for out in out {
-        let place = (phase >> BELOW) as usize;
-        let point = place >> BETWEEN;
+        // The upper half of the phase is as precise as the samples. The size of a `usize` must not
+        // matter here, because it has 64 bits where the tests run and 32 in WebAssembly.
+        let place = (phase >> u32::BITS) as u32;
+        let point = (place >> BETWEEN) as usize;
         let between = (place % (1 << BETWEEN)) as f32 / (1 << BETWEEN) as f32;
         let (here, next) = (table[point], table[point + 1]);
         gain += step;
