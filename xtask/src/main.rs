@@ -1,7 +1,9 @@
 //! Development tasks, run with `cargo xtask <task>`.
 
+mod licenses;
+
 use std::{
-    env,
+    env, fs,
     path::Path,
     process::{Command, ExitCode},
 };
@@ -35,8 +37,7 @@ fn wasm() -> Result<()> {
     // Panic messages name source files. The published file must not show where it was built.
     let home = env::home_dir().context("the home directory is unknown")?;
     let hide_home = format!("--remap-path-prefix={}=~", home.display());
-    let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-        .current_dir(root)
+    let status = cargo(root)
         .args(["build", "--release", "--package", "soundscape-wasm"])
         .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
         .arg(&target)
@@ -56,6 +57,17 @@ fn wasm() -> Result<()> {
         .omit_default_module_path(false)
         .generate(&output)
         .context("cannot generate the JavaScript module")?;
+    fs::write(
+        output.join("licenses.txt"),
+        licenses::of_browser_build(root)?,
+    )?;
     println!("Built {}", output.display());
     Ok(())
+}
+
+/// The same `cargo` that runs this task.
+fn cargo(root: &Path) -> Command {
+    let mut command = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.current_dir(root);
+    command
 }
