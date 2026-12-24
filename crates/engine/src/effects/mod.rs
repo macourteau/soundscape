@@ -3,7 +3,6 @@
 //! To add one: write its module with a type that implements [`Effect`], then add it to
 //! [`EffectSettings`] and [`AnyEffect`]. The compiler points at every place that needs it.
 
-mod chorus;
 mod echo;
 mod filter;
 mod limiter;
@@ -15,7 +14,6 @@ mod saturation;
 use serde::{Deserialize, Serialize};
 
 use crate::{audio::StereoBlock, dsp::StereoDelay, music::Music};
-pub use chorus::{Chorus, ChorusSettings};
 pub use echo::{Echo, EchoSettings, NoteValue};
 pub use filter::{Filter, FilterSettings, FilterShape};
 pub use limiter::{Limiter, LimiterSettings};
@@ -37,8 +35,6 @@ pub trait Effect {
 /// Names an effect and says how it is set. The same effect can be set differently in each slot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EffectSettings {
-    /// Slow stereo movement.
-    Chorus(ChorusSettings),
     /// Dark repeats in time with the beat.
     Echo(EchoSettings),
     /// A low-pass or high-pass.
@@ -60,7 +56,6 @@ impl EffectSettings {
     #[must_use]
     pub fn build(self) -> AnyEffect {
         match self {
-            Self::Chorus(settings) => AnyEffect::Chorus(Chorus::new(settings)),
             Self::Echo(settings) => AnyEffect::Echo(Echo::new(settings)),
             Self::Filter(settings) => AnyEffect::Filter(Filter::new(settings)),
             Self::Limiter(settings) => AnyEffect::Limiter(Limiter::new(settings)),
@@ -79,8 +74,7 @@ impl EffectSettings {
     pub const fn latency(self) -> usize {
         match self {
             Self::Limiter(_) => limiter::LATENCY,
-            Self::Chorus(_)
-            | Self::Echo(_)
+            Self::Echo(_)
             | Self::Filter(_)
             | Self::LongEcho(_)
             | Self::MonoBass
@@ -100,8 +94,6 @@ pub(crate) fn total_latency(chain: &[SlotSettings]) -> usize {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AnyEffect {
-    /// See [`EffectSettings::Chorus`].
-    Chorus(Chorus),
     /// See [`EffectSettings::Echo`].
     Echo(Echo),
     /// See [`EffectSettings::Filter`].
@@ -121,7 +113,6 @@ pub enum AnyEffect {
 impl AnyEffect {
     fn get_mut(&mut self) -> &mut dyn Effect {
         match self {
-            Self::Chorus(chorus) => chorus,
             Self::Echo(echo) => echo,
             Self::Filter(filter) => filter,
             Self::Limiter(limiter) => limiter,
@@ -213,11 +204,7 @@ mod tests {
     };
 
     /// One of each, in a typical setting.
-    const EVERY_EFFECT: [EffectSettings; 8] = [
-        EffectSettings::Chorus(ChorusSettings {
-            rate: 0.15,
-            depth: 3.0,
-        }),
+    const EVERY_EFFECT: [EffectSettings; 7] = [
         EffectSettings::Echo(EchoSettings {
             interval: NoteValue::Eighth,
             feedback: 0.5,
@@ -259,7 +246,7 @@ mod tests {
 
     #[test]
     fn blending_with_an_effect_that_looks_ahead_keeps_the_sound_whole() {
-        let effect = EVERY_EFFECT[3];
+        let effect = EVERY_EFFECT[2];
         let quiet = || {
             sine(1_000.0, 0.1).map(|mut block| {
                 block
@@ -282,7 +269,7 @@ mod tests {
     fn mix_blends_the_original_with_the_effect() {
         let settings = SlotSettings {
             // A fresh echo is silent, so what remains is the share of the original.
-            effect: EVERY_EFFECT[1],
+            effect: EVERY_EFFECT[0],
             mix: 0.25,
         };
         let mut chain = EffectChain::new(&[settings]);
