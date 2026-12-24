@@ -1,0 +1,28 @@
+name: Title
+
+# The title of a pull request becomes the subject of its commit on `main`. The prefix decides the
+# version of the next release, and the rest appears in the release notes.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  title:
+    name: Title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|docs|test|refactor|chore|ci)(\([a-z0-9-]+\))?!?: [^ ]'
+          if [[ ! $TITLE =~ $pattern ]]; then
+            echo "::error::The title has to start with feat:, fix:, docs:, test:, refactor:, chore: or ci:. CONTRIBUTING.md says what they mean."
+            exit 1
+          fi

@@ -1,6 +1,6 @@
 # Releasing the command-line program
 
-`.github/workflows/release.yml` looks once a day whether the program has changed since the last release. If it has, and CI is green for the last commit on `main`, the workflow releases that commit. The page has no part in this: every push to `main` that passes CI publishes it.
+`.github/workflows/release.yml` looks once a day whether the program has changed since the last release. If it has, and CI is green for the last commit on `main`, the workflow releases that commit. The page has no part in this: every merge into `main` that passes CI publishes it.
 
 The repository variable `RELEASE_ENABLED` turns releases on:
 
@@ -21,7 +21,7 @@ A change to the page, the documents, the workflow or the Rust version releases n
 
 ## The version
 
-The first release has the version in the root `Cargo.toml`. After that, the commits since the last tag decide it:
+The first release has the version in the root `Cargo.toml`. After that, the commits since the last tag decide it. Each is a pull request, with its title as the subject and its description as the body:
 
 | Most important commit | Before 1.0.0 | From 1.0.0 |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ A release never has a lower version than `Cargo.toml`, so raising it there to 1.
 
 ## What a run does
 
-1. It decides whether a release is due.
+1. It decides whether a release is due. If CI has never run for the last commit, which happens after an automatic merge, the run starts it, and the next day's run can release the commit.
 2. It builds the program on six systems.
 3. One job signs the programs for macOS and has Apple notarize them. Another signs those for Windows. Both verify the signatures.
 4. It makes the archives and `SHA256SUMS`.
