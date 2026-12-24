@@ -1,6 +1,6 @@
 //! Leads: quiet and dark, for short phrases.
 
-use super::{Definition, Drift, Profile, harmonics, struck::ringing};
+use super::{Definition, Drift, Profile, Waves, harmonics, struck::ringing};
 use crate::element::Element;
 
 /// A string plucked with a soft finger.
@@ -45,6 +45,36 @@ pub(super) const GLIDING_SINE: Definition = Definition {
         partials: harmonics(&[1.0, 0.25, 0.15]),
         cutoff: 700.0,
         detune: 0.19,
+        width: 0.15,
+        reverb_send: 0.5,
+        echo_send: 0.35,
+        ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        cutoff: 0.3,
+        echo_send: 0.7,
+        ..Drift::NONE
+    },
+    effects: &[],
+};
+
+/// Like a bow drawn softly across low strings, which connects the notes of a phrase.
+pub(super) const GLIDING_STRING: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.1,
+        attack: 0.3,
+        decay: 4.0,
+        sustain: 0.65,
+        release: 1.6,
+        waves: Waves {
+            sawtooth: 0.5,
+            triangle: 0.5,
+            ..Waves::NONE
+        },
+        detune: 0.15,
+        cutoff: 500.0,
         width: 0.15,
         reverb_send: 0.5,
         echo_send: 0.35,

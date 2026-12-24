@@ -16,6 +16,7 @@ mod noise;
 mod pads;
 mod profile;
 mod struck;
+mod subtractive;
 #[cfg(test)]
 mod testing;
 mod tuned_noise;
@@ -40,6 +41,7 @@ use noise::Noise;
 use profile::same_ratio;
 pub use profile::{Drift, PARTIALS, Partial, Profile, Waves, harmonics};
 use struck::Struck;
+use subtractive::Subtractive;
 use tuned_noise::TunedNoise;
 
 /// Time in which one instrument turns into another that it resembles.
@@ -130,11 +132,17 @@ pub enum InstrumentId {
     BreathingOrgan,
     /// The soft reed, which comes and goes in the same way.
     BreathingReed,
+    /// A bass from a sawtooth behind a filter that closes softly.
+    Velvet,
+    /// A bass from a pulse that slowly gets wider and narrower.
+    Reedy,
+    /// A dark sawtooth that glides from note to note.
+    GlidingString,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -155,6 +163,9 @@ impl InstrumentId {
         Self::WoodDrums,
         Self::BreathingOrgan,
         Self::BreathingReed,
+        Self::Velvet,
+        Self::Reedy,
+        Self::GlidingString,
     ];
 
     /// What the instrument is made of.
@@ -181,6 +192,9 @@ impl InstrumentId {
             Self::WoodDrums => &drums::WOOD_DRUMS,
             Self::BreathingOrgan => &drone::BREATHING_ORGAN,
             Self::BreathingReed => &drone::BREATHING_REED,
+            Self::Velvet => &bass::VELVET,
+            Self::Reedy => &bass::REEDY,
+            Self::GlidingString => &leads::GLIDING_STRING,
         }
     }
 
@@ -234,6 +248,8 @@ impl InstrumentId {
                 AnyInstrument::Struck(Struck::default())
             }
             Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
+            Self::Velvet | Self::Reedy => AnyInstrument::Subtractive(Subtractive::polyphonic()),
+            Self::GlidingString => AnyInstrument::Subtractive(Subtractive::gliding()),
             Self::FeltDrums | Self::HandDrums | Self::PaperDrums | Self::WoodDrums => {
                 AnyInstrument::Drums(Drums::default())
             }
@@ -262,6 +278,8 @@ pub enum AnyInstrument {
     Gliding(Gliding),
     /// Struck drums and a brush.
     Drums(Drums),
+    /// Waveforms behind a filter that moves.
+    Subtractive(Subtractive),
 }
 
 impl AnyInstrument {
@@ -275,6 +293,7 @@ impl AnyInstrument {
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
             Self::Drums(drums) => drums,
+            Self::Subtractive(subtractive) => subtractive,
         }
     }
 
@@ -287,6 +306,7 @@ impl AnyInstrument {
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
             Self::Drums(drums) => drums,
+            Self::Subtractive(subtractive) => subtractive,
         }
     }
 }
@@ -430,8 +450,8 @@ mod tests {
     #[test]
     fn only_alike_instruments_turn_into_each_other() {
         use InstrumentId::{
-            Airy, BowedMetal, BreathingOrgan, BreathingReed, Bronze, Glassy, Round, SlowOrgan,
-            SmallGlass, SoftReed, Sub, WarmAnalogue,
+            Airy, BowedMetal, BreathingOrgan, BreathingReed, Bronze, Glassy, Reedy, Round,
+            SlowOrgan, SmallGlass, SoftReed, Sub, Velvet, WarmAnalogue,
         };
         let groups = [
             &[SlowOrgan, SoftReed, BreathingOrgan, BreathingReed][..],
@@ -439,6 +459,7 @@ mod tests {
             &[WarmAnalogue, BowedMetal],
             &[Round, Sub],
             &[SmallGlass, Bronze],
+            &[Velvet, Reedy],
         ];
         for a in InstrumentId::ALL {
             for b in InstrumentSet::all_for(a.definition().element).iter() {
@@ -453,10 +474,17 @@ mod tests {
     /// Every pair of which the first can turn into the second, with their profiles. Nothing in them
     /// moves by itself, so that only the way from one to the other counts.
     fn morphs() -> impl Iterator<Item = ([InstrumentId; 2], [Profile; 2])> {
-        let still = |id: InstrumentId| Profile {
-            motion: 0.0,
-            tide: 0.0,
-            ..id.definition().profile
+        let still = |id: InstrumentId| {
+            let profile = id.definition().profile;
+            Profile {
+                motion: 0.0,
+                tide: 0.0,
+                waves: Waves {
+                    movement: 0.0,
+                    ..profile.waves
+                },
+                ..profile
+            }
         };
         let ids = InstrumentId::ALL.into_iter();
         let pairs = ids.flat_map(|a| InstrumentId::ALL.map(|b| [a, b]));

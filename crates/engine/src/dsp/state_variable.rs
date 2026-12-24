@@ -68,7 +68,6 @@ impl StateVariable {
     /// The gains go there in a straight line, which costs one tangent for each call and little for
     /// each sample. The filter is stable on the way: no setting adds to the energy of the state,
     /// so a mixture of two does not either. It needs no [`flush`](Self::flush).
-    #[cfg(test)]
     pub(crate) fn low_pass(&mut self, cutoff: f32, q: f32, sides: [&mut [f32]; 2]) {
         let [left, right] = sides;
         let Self { damping, gains, .. } = Self::new(cutoff, q);

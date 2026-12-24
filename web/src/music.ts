@@ -34,6 +34,9 @@ const INSTRUMENTS: Record<InstrumentId, readonly [SoundElement, string]> = {
   woodDrums: ['percussion', 'Wood drums'],
   breathingOrgan: ['drone', 'Breathing organ'],
   breathingReed: ['drone', 'Breathing reed'],
+  velvet: ['bass', 'Velvet'],
+  reedy: ['bass', 'Reedy'],
+  glidingString: ['leads', 'Gliding string'],
 };
 
 export function instrumentName(instrument: InstrumentId): string {
