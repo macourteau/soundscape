@@ -403,3 +403,64 @@ fn rest_of(mut figure: Figure, position: u64, is_thin: bool) -> Figure {
     }
     figure
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+
+    use super::*;
+    use crate::scenes::{Course, Scene};
+
+    /// The strokes of one repeat, in ticks from its first beat.
+    type Strokes = Vec<(u64, Drum)>;
+
+    #[test]
+    fn drums_and_bass_move_on_together() {
+        let controls = Scene::Pulse.controls();
+        let controls = controls.musical(Course::Free);
+        let chance = Chance::new(1);
+        let strokes = |repeat| -> Strokes {
+            let strokes = write(repeat, controls, chance).into_iter().flatten();
+            let drum = |stroke: Planned| match stroke.tone {
+                Tone::Drum(drum) => ((stroke.start - repeat * PATTERN) / TICK, drum),
+                tone => panic!("{tone:?} is no drum"),
+            };
+            strokes.map(drum).collect()
+        };
+        // The strokes also depend on the notes of the bass, which rests now and then.
+        let by_bass = |repeats: Vec<u64>| {
+            let mut patterns: HashMap<Vec<u64>, Vec<Strokes>> = HashMap::new();
+            for repeat in repeats {
+                let bass = bass::rhythm(repeat, controls, chance).collect();
+                patterns.entry(bass).or_default().push(strokes(repeat));
+            }
+            patterns.into_values()
+        };
+        let echoes = |strokes: &Strokes| strokes.iter().any(|&(_, drum)| drum == EchoingHat);
+        let mut homes = HashSet::new();
+        for section in 0..40 {
+            let repeats: Vec<_> = (section * SECTION..(section + 1) * SECTION).collect();
+            for four in repeats.chunks(VARIATION as usize) {
+                let mut patterns = by_bass(four.to_vec());
+                assert!(patterns.all(|same| same.iter().all(|strokes| *strokes == same[0])));
+            }
+            // A variation is about one stroke. The patterns with echoes come and go.
+            for mut same in by_bass(repeats) {
+                same.retain(|strokes| !echoes(strokes));
+                let Some(home) = same.iter().max_by_key(|strokes| strokes.len()) else {
+                    continue;
+                };
+                let varies_little = |strokes: &Strokes| {
+                    let missing = home.iter().filter(|stroke| !strokes.contains(stroke));
+                    missing.count() <= 1
+                };
+                assert!(
+                    same.iter().all(varies_little),
+                    "section {section}: {same:?}"
+                );
+                homes.insert(home.clone());
+            }
+        }
+        assert!(homes.len() >= 8, "sections differ: {homes:?}");
+    }
+}
