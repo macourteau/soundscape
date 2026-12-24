@@ -3,7 +3,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
+import { controlsFrom } from '../src/state/controls';
 import { SCENES } from '../src/state/own-scenes';
+import { linkTo, sceneFrom } from '../src/state/scene-link';
 import type { Command, ControlChange, Update } from './messages';
 import { initSync, LiveSession } from './wasm/soundscape_wasm';
 
@@ -111,6 +113,27 @@ test.each(SCENES)('the engine has the scene %s that the page offers', (name) => 
   expect(session.takeUpdates()).toContainEqual({
     scene: expect.objectContaining({ name }) as unknown,
   });
+});
+
+test.each(SCENES)('a link to the scene %s sets the engine to the same values', (name) => {
+  const controlsAfter = (command: Command) => {
+    const session = new LiveSession(1, [], false);
+    session.execute({ setControl: { tempo: 99_000 } });
+    session.execute(command);
+    while (session.work() !== 'done') continue;
+    session.render(new Float32Array(BLOCK * 2));
+    const updates = session.takeUpdates();
+    return controlsFrom(
+      updates.flatMap((update) => {
+        return typeof update === 'object' && 'controls' in update ? update.controls : [];
+      }),
+    );
+  };
+  const controls = controlsAfter({ changeScene: { name } });
+  const scene = sceneFrom(linkTo(controls));
+
+  expect(controls.tempo).not.toBe(99_000);
+  expect(scene && controlsAfter({ changeScene: scene })).toEqual(controls);
 });
 
 describe('an invalid command is refused with a reason', () => {
