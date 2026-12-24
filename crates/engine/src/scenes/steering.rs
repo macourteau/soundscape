@@ -196,7 +196,7 @@ mod tests {
         element::Element,
         harmony::{Chord, Mode, PitchClass},
         instruments::{InstrumentId, InstrumentSet},
-        scenes::{Amount, BassStyle, LevelRange, Moment, Scene},
+        scenes::{Amount, BassStyle, LevelRange, Moment, Pull, Scene},
         time::Tempo,
     };
 
@@ -247,7 +247,8 @@ mod tests {
         assert_eq!(holds_until(&steering, now), Some(end));
 
         let falling = pass(&mut steering, &mut now, 10);
-        assert!(slowly(&falling) && falling.is_sorted_by(|a, b| a >= b));
+        assert!(slowly(&[420, falling[0]]) && slowly(&falling));
+        assert!(falling.is_sorted_by(|a, b| a >= b));
         assert_eq!(falling[9], 60);
         let held = pass(&mut steering, &mut now, 890);
         assert!(held.iter().all(|&reading| reading == 60));
@@ -276,7 +277,7 @@ mod tests {
                 .apply(move_on, SampleTime(now))
                 .expect("a valid change");
             let readings = pass(&mut steering, &mut now, 240);
-            assert!(slowly(&readings));
+            assert!(slowly(&[set, readings[0]]) && slowly(&readings));
             let peak = readings.iter().max().expect("a reading");
             assert!((highest - 20..=highest).contains(peak), "{peak}");
             let peak_at = readings.iter().position(|reading| reading == peak);
@@ -307,6 +308,30 @@ mod tests {
                 .expect("a valid change");
             assert_eq!(steering.set().course, Course::Stay(moment(expected)));
         }
+    }
+
+    #[test]
+    fn key_and_mode_chosen_later_belong_to_the_moment() {
+        let mut steering = Steering::new(Scene::Everyday.controls());
+        let mut expected = moment(0);
+        (expected.key, expected.mode) = (PitchClass::C, Mode::Minor);
+        let stay = Change::Course(Course::Stay(moment(0)));
+        let key = ControlChange::Key(expected.key).into();
+        let mode = ControlChange::Mode(expected.mode).into();
+        for change in [stay, key, mode] {
+            let now = SampleTime(0);
+            steering.apply(change, now).expect("a valid change");
+        }
+        assert_eq!(steering.set().course, Course::Stay(expected));
+    }
+
+    #[test]
+    fn harmony_is_done_with_a_moment_before_the_instruments_are() {
+        let move_on = Course::MoveOn(moment(0));
+        let [harmony, instruments] = [seconds(120), seconds(720)];
+        let later = SampleTime(harmony);
+        assert_eq!(move_on.pull(later, harmony), Pull::None);
+        assert_eq!(move_on.pull(later, instruments), Pull::Away(moment(0)));
     }
 
     /// A scene that differs from Everyday in everything.
@@ -363,10 +388,9 @@ mod tests {
         assert_ne!(scene, everyday);
 
         let first = steering.current(SampleTime(now));
-        assert_eq!(
-            (first.brightness, first.echo),
-            (everyday.brightness, everyday.echo)
-        );
+        let amounts =
+            |of: &Controls| [of.brightness, of.eventfulness, of.pulse, of.reverb, of.echo];
+        assert_eq!(amounts(&first), amounts(&everyday));
         // What cannot glide begins at once, but nothing changes about an element that leaves.
         assert_eq!((first.key, first.tempo), (scene.key, scene.tempo));
         assert_eq!(

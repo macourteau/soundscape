@@ -486,10 +486,8 @@ mod tests {
         };
         assert_eq!(there.strain(Pull::Towards(moment)), 0);
         assert!(elsewhere.strain(Pull::Towards(moment)) > 0);
-        assert!(there.strain(Pull::Away(moment)) > elsewhere.strain(Pull::Away(moment)));
-        assert!(
-            elsewhere.strain(Pull::Away(moment)) > 0,
-            "all notes are familiar"
-        );
+        let [there, elsewhere] = [there, elsewhere].map(|chord| chord.strain(Pull::Away(moment)));
+        assert!(there > elsewhere + 2, "much less likely");
+        assert!(elsewhere > 0, "all its notes are familiar");
     }
 }
