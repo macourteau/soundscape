@@ -38,6 +38,13 @@ impl Phrase {
     fn bars(&self, tempo: Tempo) -> f64 {
         f64::from(self.repeats.delay) / tempo.samples_per_beat() / 4.0
     }
+
+    /// Whether it ends before its last repeat does.
+    fn is_cut_short(&self) -> bool {
+        let last = self.notes.iter().map(|note| note.end).max();
+        let repeats = u64::from(self.repeats.count) * u64::from(self.repeats.delay);
+        last.is_some_and(|last| self.ended < last + repeats)
+    }
 }
 
 /// Every phrase in the long echo so far.
@@ -63,6 +70,7 @@ fn phrases(desk: &Desk) -> Vec<Phrase> {
                 });
             }
             Event::LongEcho(change) => {
+                assert!(open.is_some() || change == LongEcho::Ends, "closes once");
                 if let Some(phrase) = open.take() {
                     let phrase = &mut phrases[phrase];
                     let of_phrase = |note: &&Played| (phrase.opened..time).contains(&note.start);
@@ -127,7 +135,7 @@ fn long_repeats_fit_the_chords_they_meet() {
     let settings = [
         (60, 460, 420),
         (60, 1000, 1000),
-        (30, 1000, 420),
+        (30, 1000, 1000),
         (120, 460, 1000),
     ];
     for (bpm, eventfulness, temperature) in settings {
@@ -155,6 +163,8 @@ fn long_repeats_fit_the_chords_they_meet() {
         assert!((bars.iter().sum::<f64>() - 1.0).abs() < 1e-9);
         assert!((0.2..0.9).contains(&bells));
         assert!(all.iter().all(|phrase| !phrase.notes.is_empty()));
+        // Nobody changed the harmony, so every phrase was sure to fit when it began.
+        assert!(!all.iter().any(Phrase::is_cut_short));
     }
 }
 
@@ -181,12 +191,8 @@ fn repeats_that_no_longer_fit_fade_before_they_clash() {
             desk.apply(*change).play(10);
         }
         assert_repeats_fit(&desk);
-        let is_cut = |phrase: &&Phrase| {
-            let last = phrase.notes.iter().map(|note| note.end).max();
-            let repeats = u64::from(phrase.repeats.count) * u64::from(phrase.repeats.delay);
-            last.is_some_and(|last| phrase.ended < last + repeats)
-        };
-        cut_short += phrases(&desk).iter().filter(is_cut).count();
+        let phrases = phrases(&desk).into_iter();
+        cut_short += phrases.filter(Phrase::is_cut_short).count();
     }
     println!("{cut_short} phrases cut short");
     assert!(cut_short > 10);

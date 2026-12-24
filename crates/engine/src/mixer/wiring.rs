@@ -85,8 +85,8 @@ const PING_PONG_ECHO: &[SlotSettings] = &[
     })),
 ];
 
-/// The long echo, as dark as the others. Bells and leads have no deep bass. Its first repeat peaks
-/// as high as the short echo, which has a second one to add to it before the first has faded.
+/// The long echo, as dark as the others. Bells and leads have no deep bass. Its first repeat is
+/// louder, so that it peaks as high as the short echoes, whose repeats add up.
 const LONG_ECHO: &[SlotSettings] = &[
     SlotSettings::only(EffectSettings::Filter(FilterSettings {
         shape: FilterShape::LowPass,

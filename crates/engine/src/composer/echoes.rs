@@ -177,3 +177,56 @@ fn fits(note: &RingingNote, repeats: Repeats, harmony: &Harmony, now: SampleTime
         faded <= now || tones.contains(note.class)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        chance::Chance,
+        composer::{cast::Cast, plan::Wishes},
+        scenes::{Course, Scene},
+        transport::Transport,
+    };
+
+    #[test]
+    fn opens_only_as_far_as_the_chords_are_known() {
+        let controls = Scene::Everyday.controls();
+        let controls = controls.musical(Course::Free);
+        let (now, chance) = (Transport::start(controls.tempo()), Chance::new(1));
+        let harmony = Harmony::new(now, Wishes::of(controls, now.time()), chance);
+        // How a note comes back whose first repeat, one bar later, ends some samples after the
+        // known chords.
+        let repeats = |beyond: u64| {
+            let end = harmony.known_until().0 + beyond;
+            let [start, faded] = [end - seconds(1), end].map(SampleTime);
+            let tones = harmony.tones_between(start, faded);
+            let bar = seconds(4);
+            let note = RingingNote {
+                class: tones.iter().next().expect("a note of the chord"),
+                start: SampleTime(start.0 - bar),
+                faded: SampleTime(faded.0 - bar),
+            };
+            let mut figure = Ringing::default();
+            figure[0] = Some(note);
+            let mut events = Vec::new();
+            let mut stage = Stage {
+                now,
+                controls,
+                chance,
+                harmony: &harmony,
+                cast: &Cast::default(),
+                next_note: &mut 0,
+                events: &mut events,
+            };
+            let mut echoes = Echoes::default();
+            echoes.open(Element::Bells, 0, now.time(), &figure, &mut stage);
+            echoes.phrase.map(|phrase| phrase.repeats)
+        };
+        let once = Repeats {
+            delay: seconds(4) as u32,
+            count: 1,
+        };
+        assert_eq!(repeats(0), Some(once));
+        assert_eq!(repeats(1), None);
+    }
+}
