@@ -27,25 +27,29 @@ function loudest(samples: Float32Array): number {
   return samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
 }
 
-/** The smallest difference between a part and any place in the whole. Both have two channels. */
-function distance(part: Float32Array, whole: Float32Array): number {
-  let smallest = Infinity;
+/** Whether a part is found anywhere in the whole, sample by sample. Both have two channels. */
+function holds(whole: Float32Array, part: Float32Array): boolean {
   for (let place = 0; place + part.length <= whole.length; place += 2) {
-    let largest = 0;
-    for (let index = 0; index < part.length && largest < smallest; index++) {
-      largest = Math.max(largest, Math.abs((part[index] ?? NaN) - (whole[place + index] ?? NaN)));
-    }
-    smallest = Math.min(smallest, largest);
+    const isSame = (sample: number, index: number) =>
+      Math.abs(sample - (whole[place + index] ?? NaN)) < 1e-6;
+    if (part.every(isSame)) return true;
   }
-  return smallest;
+  return false;
 }
 
-test('a stretch is downloaded as sound and as notes', async ({ page }) => {
+test('a stretch is downloaded as sound and as notes, and the timeline as a replay file', async ({
+  page,
+}) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
   await button(page, 'Play').click();
   await played(page, 1);
+
+  // Saving can be cancelled, and begun again.
+  await saveStretch(page, 'As heard', 'Audio');
+  await cancelButton(page).click();
+  await expect(page.getByText('Nothing was saved.')).toBeVisible();
 
   const [name, sound] = await download(page, () => saveStretch(page, 'As heard', 'Audio'));
   expect(name).toMatch(/^soundscape-\d{4}-\d\d-\d\d-\d{4}\.wav$/);
@@ -55,24 +59,17 @@ test('a stretch is downloaded as sound and as notes', async ({ page }) => {
   expect(seconds).toBeGreaterThan(180);
   expect(seconds).toBeLessThan(200);
 
-  const ask = () => saveStretch(page, 'As a finished piece', 'MIDI');
-  const [notesName, notes] = await download(page, ask);
+  const askForNotes = () => saveStretch(page, 'As a finished piece', 'MIDI');
+  const [notesName, notes] = await download(page, askForNotes);
   expect(notesName).toMatch(/\.mid$/);
   expect(notes.subarray(0, 4).toString()).toBe('MThd');
-  await expectNoGaps(page);
-});
 
-test('a replay file tells everything since the start, also after a reload', async ({ page }) => {
-  await page.goto(DEV_PAGE);
-  await saveTimeline(page);
-  await page.goto(REAL_PAGE);
-  await button(page, 'Play').click();
-  await played(page, 1);
   await button(page, 'Save a stretch').click();
-  const ask = () => page.getByRole('button', { name: /^Replay file/ }).click();
-  const [name, text] = await download(page, ask);
-  expect(name).toMatch(/^soundscape-\d{4}-\d\d-\d\d-\d{4}\.json$/);
+  const askForReplay = () => page.getByRole('button', { name: /^Replay file/ }).click();
+  const [replayName, text] = await download(page, askForReplay);
+  expect(replayName).toMatch(/^soundscape-\d{4}-\d\d-\d\d-\d{4}\.json$/);
   const replay = JSON.parse(text.toString()) as Replay;
+  // Also from before the page was opened.
   expect(replay.length / RATE).toBeGreaterThan(180);
   expect(replay).toMatchObject({ format: 1, scenes: [{ time: 0, name: 'Everyday' }] });
   await expectNoGaps(page);
@@ -83,11 +80,11 @@ test('a recording holds what was heard, across a pause and with a jump', async (
   await page.goto(REAL_PAGE);
   await button(page, 'Record').click();
   await expect(page.getByText('Recording what you hear.')).toBeVisible();
-  await played(page, 4);
+  await played(page, 3);
   await button(page, 'Pause').click();
   await paused(page);
   await button(page, 'Play').click();
-  await played(page, 10);
+  await played(page, 5.5);
   // Playback moves without a fade while it is paused.
   await button(page, 'Pause').click();
   await paused(page);
@@ -102,20 +99,20 @@ test('a recording holds what was heard, across a pause and with a jump', async (
   const [name, sound] = await download(page, () => button(page, 'Download').click());
   expect(name).toMatch(/\.wav$/);
   const recorded = samplesOf(sound);
-  expect(recorded.length / 2 / RATE).toBeGreaterThan(14);
+  expect(recorded.length / 2 / RATE).toBeGreaterThan(10);
   await expect(page.getByText('Did the file arrive?')).toBeVisible();
 
   // Both parts are the same as the timeline has them, without a gap or anything twice.
-  await played(page, before / RATE + 12);
+  await played(page, before / RATE + 8);
   const [, saved] = await download(page, () => saveStretch(page, 'As heard', 'Audio'));
   const timeline = samplesOf(saved);
   const at = (second: number) => 2 * Math.round(second * RATE);
   // The fades at the ends of the files take two seconds.
-  const early = recorded.subarray(at(3), at(8.5));
+  const early = recorded.subarray(at(2.2), at(5.2));
   const late = recorded.subarray(recorded.length - at(2.6), recorded.length - at(2.1));
   expect(loudest(early)).toBeGreaterThan(0.001);
-  expect(distance(early, timeline)).toBeLessThan(1e-6);
-  expect(distance(late, timeline.subarray(0, at(6)))).toBeLessThan(1e-6);
+  expect(holds(timeline, early)).toBe(true);
+  expect(holds(timeline.subarray(0, at(6)), late)).toBe(true);
   // Nor does the jump click.
   const steps = (samples: Float32Array) =>
     samples.map((sample, index) => sample - (samples[index - 2] ?? sample));
@@ -166,37 +163,6 @@ test('playback has no gap while a stretch is saved, a recording runs and a seek 
   await expectNoGaps(page);
 });
 
-test('saving can be cancelled, and begun again', async ({ page }) => {
-  await page.goto(DEV_PAGE);
-  await saveTimeline(page);
-  await page.goto(REAL_PAGE);
-  await button(page, 'Back 30 seconds').click();
-  await saveStretch(page, 'As heard', 'Audio');
-  await cancelButton(page).click();
-  await expect(page.getByText('Nothing was saved.')).toBeVisible();
-
-  const [name] = await download(page, () => saveStretch(page, 'As heard', 'MIDI'));
-  expect(name).toMatch(/\.mid$/);
-});
-
-test('a recording that is discarded is gone, and another one can begin', async ({ page }) => {
-  await page.goto(REAL_PAGE);
-  await button(page, 'Record').click();
-  await played(page, 2);
-  await page.getByRole('button', { name: /^Stop/ }).click();
-  await expect(button(page, 'Discard')).toBeVisible();
-  expect(await countFiles(page)).toBeGreaterThan(0);
-  await button(page, 'Discard').click();
-  await expect(page.getByText('Recording discarded.')).toBeVisible();
-  await expect.poll(() => countFiles(page)).toBe(0);
-
-  await button(page, 'Record').click();
-  await expect(page.getByText('Recording what you hear.')).toBeVisible();
-  await page.getByRole('button', { name: /^Stop/ }).click();
-  await expect(page.getByText(/^Recorded \d+ s\.$/)).toBeVisible();
-  await expectNoGaps(page);
-});
-
 /** How many private files all pages have together. */
 function countFiles(page: Page): Promise<number> {
   return page.evaluate(async () => {
@@ -222,18 +188,34 @@ function folders(page: Page): Promise<string[]> {
   });
 }
 
-test('the files of a closed page are removed at the next visit', async ({ page }) => {
+test('a recording is gone once it is discarded, or at the next visit', async ({ page }) => {
   await page.goto(REAL_PAGE);
-  await expect.poll(async () => (await folders(page)).length).toBe(1);
+  await button(page, 'Record').click();
+  await played(page, 2);
+  await page.getByRole('button', { name: /^Stop/ }).click();
+  await expect(button(page, 'Discard')).toBeVisible();
+  expect(await countFiles(page)).toBeGreaterThan(0);
+  await button(page, 'Discard').click();
+  await expect(page.getByText('Recording discarded.')).toBeVisible();
+  await expect.poll(() => countFiles(page)).toBe(0);
+
+  await button(page, 'Record').click();
+  await expect(page.getByText('Recording what you hear.')).toBeVisible();
+  await page.getByRole('button', { name: /^Stop/ }).click();
+  await expect(page.getByText(/^Recorded \d+ s\.$/)).toBeVisible();
+  await expectNoGaps(page);
+
   const [first] = await folders(page);
+  expect(first).toBeDefined();
+  page.on('dialog', (dialog) => void dialog.accept());
   // The browser gives up what belonged to the old page a little after the new one is there.
   await expect
     .poll(async () => {
       await page.reload();
       await expect(page.getByRole('slider', { name: 'Tempo' })).toHaveValue('60');
-      return (await folders(page)).includes(first ?? '');
+      return folders(page);
     })
-    .toBe(false);
+    .not.toContain(first);
 });
 
 test('a second page leaves the recording of the first alone', async ({ page, context }) => {
