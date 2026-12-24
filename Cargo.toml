@@ -42,8 +42,8 @@ cast_sign_loss = "allow"
 module_name_repetitions = "allow"
 
 [profile.dev]
-# Unoptimized sound code is too slow to test minutes of audio in seconds.
-opt-level = 1
+# The tests play hours of music. They take far longer to run than to build.
+opt-level = 3
 
 [profile.release]
 codegen-units = 1
