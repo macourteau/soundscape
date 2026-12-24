@@ -446,7 +446,6 @@ mod tests {
 
     #[test]
     fn harmony_is_back_at_its_moment_within_two_minutes() {
-        let mut longest = 0;
         for seed in 0..200 {
             let mut music = Music::new(seed, 1000);
             for round in 0..20 {
@@ -467,11 +466,12 @@ mod tests {
                 back.harmony.follow(back.wishes, back.now, back.chance);
                 while back.harmony.current().tonality != then.tonality {
                     back.play_chord();
+                    // Here and not at the end, because a harmony that is stuck never gets there.
+                    let taken = back.now.time() - music.now.time();
+                    assert!(taken < seconds(120), "seed {seed}, round {round}");
                 }
-                longest = longest.max(back.now.time() - music.now.time());
             }
         }
-        assert!(longest < seconds(120), "{} s", longest / seconds(1));
     }
 
     #[test]
