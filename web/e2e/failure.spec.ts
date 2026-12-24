@@ -140,3 +140,16 @@ test('without an engine there is no report, but a new piece', async ({ page }) =
   await startNewPiece(page);
   await expect(tempo(page)).toHaveValue('90');
 });
+
+test('beside another tab, a new piece does not promise the settings', async ({ page, context }) => {
+  // Only one tab can save. The other one has nowhere to keep its settings for a reload.
+  await page.goto(REAL_PAGE);
+  await expect(tempo(page)).toHaveValue('90');
+  const second = await context.newPage();
+  await provokeFailure(second, 1);
+  await second.goto(REAL_PAGE);
+  await expect(second.getByText('Soundscape is open in another tab')).toBeVisible();
+  await button(second, 'Play').click();
+
+  await expect(choice(second, 'Start a new piece')).toContainText('perhaps your settings too');
+});

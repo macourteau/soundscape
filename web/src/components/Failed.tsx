@@ -77,9 +77,11 @@ export function Failed({ palette }: { palette: Palette }) {
         <Pick
           title="Start a new piece"
           text={
-            saveReport
-              ? 'With your settings. Timeline and report are then gone.'
-              : 'With your settings. The saved timeline is then gone.'
+            !isSaved
+              ? 'Timeline and report are then gone, perhaps your settings too.'
+              : saveReport
+                ? 'With your settings. Timeline and report are then gone.'
+                : 'With your settings. The saved timeline is then gone.'
           }
           preview={undefined}
           palette={palette}
