@@ -96,7 +96,13 @@
 | 92 | The page asks before it is left only while a recording runs or waits to be downloaded or discarded | implement, step 8b | Nothing else can be lost |
 | 93 | Percussion plays 7 to 12 minutes and rests 12 to 15. Switching it on begins a stretch at once | implement, step 9 | The first and last strokes are then still at least 6 minutes apart, and the listener hears what the slider does |
 | 94 | Other elements make no change of their own within 4 minutes of a stretch's beginning or end | implement, step 9 | Keeps changes apart without moving the stretches |
-| 95 | Percussion stays on the beat at any pulse and shares the bass's two-bar grid; the first beat belongs to the bass | implement, step 9 | They move on together |
+| 95 | Percussion stays on the beat at any pulse and shares the bass's two-bar grid. The first beat belonged to the bass alone until decision 99 | implement, step 9 | They move on together |
 | 96 | All scenes are within 2 dB of Everyday's loudness, which a test checks | implement, step 9 | Changing scene must not change the volume |
 | 97 | Every value of every scene is in `scenes/values.rs` | implement, step 9 | One place to tune |
 | 98 | The pads never hold a tritone above the root, and a major seventh above it only together with a third or a fifth | owner's note on Pulse | The bass and the drone hold the root, so it is one more held note. Without the rule one piece had B and F sharp over C for 80 seconds |
+| 99 | A low drum opens the bars, and the other low strokes fall on bass notes or halfway through a bar. In bars where the bass plays in threes, the drums play only with it | owner's notes on Pulse | Drums that shared few beats with the bass and left out the first one sounded off the beat |
+| 100 | Every stroke is loudest within about 30 ms of its beat. Only the reverse crash swells, and it ends on the first beat of a bar | owner's notes on Pulse | A swell of a quarter of a second was not heard as a hit, and late |
+| 101 | Four kits: two tuned to the chord, two with a kick without a clear pitch. All have muted hats and cymbals. A stretch after a rest may bring another kit | owner's notes on the scenes | Variety; the percussion enters anyway, so it is not one more change |
+| 102 | Some hats open the send to the short echoes for themselves, in patterns with few strokes | owner's notes on the scenes | The repeats become part of the rhythm and need room |
+| 103 | The drones of Still, Pulse and Glass are instruments of their own that come and go by about 10 dB | owner's notes on the scenes | Everyday, Deep and Cover share the steady ones and stay as they are |
+| 104 | In MIDI the reverse crash is key 88, which General MIDI leaves unused | tuning | Other programs leave it out instead of playing a crash too early |
