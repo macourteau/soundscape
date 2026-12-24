@@ -14,7 +14,7 @@ use soundscape_engine::{
     element::Element,
     event::{Event, NoteId, TimedEvent},
     harmony::{HarmonicPlan, Pitch},
-    instruments::{InstrumentId, InstrumentSet},
+    instruments::{InstrumentId, InstrumentSet, Partial},
     scenes::{Amount, ControlChange, Controls, Course, LevelRange, Scene},
     time::SampleTime,
 };
@@ -181,7 +181,8 @@ impl Transcript {
         let (_, _, instrument) = before.find(its).expect("an instrument plays every note");
         let after = |time: u64, seconds: f64| time + (seconds * SECOND as f64) as u64;
         let profile = &instrument.definition().profile;
-        let own = profile.partials.iter().find(|partial| partial.ratio == 1.0);
+        let is_own = |partial: &&Partial| (partial.ratio - 1.0).abs() < f32::EPSILON;
+        let own = profile.partials.iter().find(is_own);
         let damping = own.map_or(0.0, |partial| f64::from(partial.damping));
         if damping > 0.0 {
             // Higher notes ring shorter.
