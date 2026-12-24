@@ -112,7 +112,7 @@ impl Mixer {
                 self.buses.add_track(bus, &track.out, fade);
                 // The level of the element also applies to what its tracks send.
                 for (to, amount) in track.sends() {
-                    let gain = levels[bus].times(fade).times(sends[to]).scaled(amount);
+                    let gain = levels[bus].times(fade).times(sends[to]).times(amount);
                     self.buses.add_track(to, &track.out, gain);
                 }
             }
@@ -476,6 +476,48 @@ mod tests {
         for (sum, mix) in sum.left.iter().zip(&desk.mixer.mix().left) {
             assert!((sum - mix).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn a_hat_that_is_meant_to_echo_opens_the_send_for_itself_only() {
+        const HAT: u8 = 42;
+        const ECHOING_HAT: u8 = 44;
+        // The peak of an echo after the last of two strokes.
+        let echo_of = |keys: [u8; 2], echo: ShortEcho, bus: BusId| {
+            let mut desk = Desk::new(0);
+            let level = Amount::try_from(700).expect("a valid amount");
+            let level = LevelRange::new(level, level).expect("a valid range");
+            desk.controls.levels[Element::Percussion] = level;
+            let instrument = Event::Instrument {
+                element: Element::Percussion,
+                instrument: InstrumentId::PaperDrums,
+                gradual: false,
+            };
+            desk.block(&[(0, instrument), (0, Event::ShortEcho(echo))]);
+            // The sends take a while to move to an echo.
+            desk.listen(25, bus);
+            let [_, last] = keys.map(|key| {
+                desk.block(&[(
+                    0,
+                    Event::NoteOn(Note {
+                        id: NoteId(9),
+                        element: Element::Percussion,
+                        pitch: Pitch(key),
+                        velocity: Velocity(100),
+                    }),
+                )]);
+                // The echo of the first one fades meanwhile.
+                desk.listen(8, bus)
+            });
+            last
+        };
+        let ping_pong = |keys| echo_of(keys, ShortEcho::PingPong, BusId::PingPongEcho);
+        let plain = ping_pong([ECHOING_HAT, HAT]);
+        let echoing = ping_pong([HAT, ECHOING_HAT]);
+        let steady = echo_of([HAT, ECHOING_HAT], ShortEcho::Steady, BusId::Echo);
+        println!("echoes: plain {plain:.5}, echoing {echoing:.5}, steady {steady:.5}");
+        assert!(echoing > plain * 5.0);
+        assert!(steady > plain * 2.0 && steady < echoing);
     }
 
     #[test]

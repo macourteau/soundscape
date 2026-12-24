@@ -42,6 +42,11 @@ impl HeldNote {
         self.envelope.advance(samples) * self.strength
     }
 
+    /// The level as a share of that at the top of the envelope.
+    pub(super) const fn height(&self) -> f32 {
+        self.envelope.level()
+    }
+
     pub(super) fn is_silent(&self) -> bool {
         self.envelope.is_silent()
     }
@@ -50,7 +55,7 @@ impl HeldNote {
     /// counts more than any released one.
     pub(super) fn weight(&self) -> f32 {
         let held = self.id.is_some() && !self.is_silent();
-        self.envelope.level() + if held { 2.0 } else { 0.0 }
+        self.height() + if held { 2.0 } else { 0.0 }
     }
 }
 

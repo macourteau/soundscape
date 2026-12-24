@@ -60,6 +60,12 @@ pub trait Instrument {
 
     /// Whether every note has faded, so that an outgoing instrument can be removed.
     fn is_silent(&self) -> bool;
+
+    /// How far the sends to the short echoes are open, from 0 to 1: that to the steady one and that
+    /// to the ping-pong one. An instrument with several sounds can echo some of them only.
+    fn short_echoes(&self) -> [f32; 2] {
+        [1.0; 2]
+    }
 }
 
 /// What an instrument is made of.
@@ -112,11 +118,19 @@ pub enum InstrumentId {
     FeltDrums,
     /// Fingers on a small drum, and a quicker brush.
     HandDrums,
+    /// A soft kick and ticks of paper, all without a pitch.
+    PaperDrums,
+    /// A soft kick and a small block of wood.
+    WoodDrums,
+    /// The slow organ, whose stops come and go.
+    BreathingOrgan,
+    /// The soft reed, which comes and goes in the same way.
+    BreathingReed,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 20] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -133,6 +147,10 @@ impl InstrumentId {
         Self::GlidingSine,
         Self::FeltDrums,
         Self::HandDrums,
+        Self::PaperDrums,
+        Self::WoodDrums,
+        Self::BreathingOrgan,
+        Self::BreathingReed,
     ];
 
     /// What the instrument is made of.
@@ -155,11 +173,16 @@ impl InstrumentId {
             Self::GlidingSine => &leads::GLIDING_SINE,
             Self::FeltDrums => &drums::FELT_DRUMS,
             Self::HandDrums => &drums::HAND_DRUMS,
+            Self::PaperDrums => &drums::PAPER_DRUMS,
+            Self::WoodDrums => &drums::WOOD_DRUMS,
+            Self::BreathingOrgan => &drone::BREATHING_ORGAN,
+            Self::BreathingReed => &drone::BREATHING_REED,
         }
     }
 
     /// Whether one of the two can turn into the other while it plays: both work the same way, both
-    /// hold their notes or neither does, and their partials differ in strength only.
+    /// hold their notes or neither does, and their partials differ in strength only. A kit cannot,
+    /// because there is nothing between a drum and another one.
     #[must_use]
     pub fn resembles(self, other: Self) -> bool {
         /// Halfway between a slow sway and a wide band of noise lies a tremble.
@@ -170,6 +193,7 @@ impl InstrumentId {
         let same_ratios = partials
             .all(|(a, b)| a.level <= 0.0 || b.level <= 0.0 || (a.ratio - b.ratio).abs() < 1e-3);
         same_method
+            && a.element != Element::Percussion
             && same_ratios
             && (a.profile.sustain > 0.0) == (b.profile.sustain > 0.0)
             && a.effects == b.effects
@@ -188,12 +212,16 @@ impl InstrumentId {
             | Self::BowedMetal
             | Self::Round
             | Self::Rubber
-            | Self::Sub => AnyInstrument::Harmonic(Harmonic::default()),
+            | Self::Sub
+            | Self::BreathingOrgan
+            | Self::BreathingReed => AnyInstrument::Harmonic(Harmonic::default()),
             Self::SmallGlass | Self::Bronze | Self::SoftPluck => {
                 AnyInstrument::Struck(Struck::default())
             }
             Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
-            Self::FeltDrums | Self::HandDrums => AnyInstrument::Drums(Drums::default()),
+            Self::FeltDrums | Self::HandDrums | Self::PaperDrums | Self::WoodDrums => {
+                AnyInstrument::Drums(Drums::default())
+            }
         }
     }
 }
@@ -386,31 +414,30 @@ mod tests {
 
     #[test]
     fn only_alike_instruments_turn_into_each_other() {
-        use InstrumentId::{Round, SlowOrgan, SoftReed, Sub};
-        let alike: Vec<_> = InstrumentId::ALL
-            .into_iter()
-            .flat_map(|a| {
-                InstrumentSet::all_for(a.definition().element)
+        use InstrumentId::{BreathingOrgan, BreathingReed, Round, SlowOrgan, SoftReed, Sub};
+        let groups = [
+            &[SlowOrgan, SoftReed, BreathingOrgan, BreathingReed][..],
+            &[Round, Sub],
+        ];
+        for a in InstrumentId::ALL {
+            for b in InstrumentSet::all_for(a.definition().element).iter() {
+                let alike = groups
                     .iter()
-                    .map(move |b| (a, b))
-            })
-            .filter(|(a, b)| a != b && a.resembles(*b))
-            .collect();
-        assert_eq!(
-            alike,
-            [
-                (SlowOrgan, SoftReed),
-                (SoftReed, SlowOrgan),
-                (Round, Sub),
-                (Sub, Round)
-            ]
-        );
+                    .any(|all| all.contains(&a) && all.contains(&b));
+                assert!(a == b || a.resembles(b) == alike, "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]
     fn instrument_on_the_way_to_another_is_as_loud() {
-        use InstrumentId::{Round, SlowOrgan, SoftReed, Sub};
-        for (from, to) in [(SlowOrgan, SoftReed), (Round, Sub)] {
+        use InstrumentId::{BreathingOrgan, BreathingReed, Round, SlowOrgan, SoftReed, Sub};
+        let pairs = [
+            (SlowOrgan, SoftReed),
+            (BreathingOrgan, BreathingReed),
+            (Round, Sub),
+        ];
+        for (from, to) in pairs {
             let [from_profile, to_profile] = [from, to].map(|id| id.definition().profile);
             let loudness = [0.0, 0.25, 0.5, 0.75, 1.0].map(|progress| {
                 let mut player = playing(from);

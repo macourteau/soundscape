@@ -67,7 +67,7 @@ pub(super) fn everyday() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[]),
+        instruments: all_but_where_listed(&[InstrumentId::SlowOrgan, InstrumentId::SoftReed]),
         brightness: Amount::permille(460),
         tempo: Tempo::from_bpm(60),
         eventfulness: Amount::permille(460),
@@ -89,15 +89,18 @@ pub(super) fn still() -> Controls {
         levels: Levels {
             noise: (100, 220),
             tuned_noise: (400, 620),
-            drone: (520, 720),
-            pads: (580, 800),
+            drone: (270, 660),
+            pads: (440, 860),
             bass: OFF,
             bells: (300, 450),
             leads: OFF,
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[]),
+        instruments: all_but_where_listed(&[
+            InstrumentId::BreathingOrgan,
+            InstrumentId::BreathingReed,
+        ]),
         brightness: Amount::permille(340),
         tempo: Tempo::from_bpm(52),
         eventfulness: Amount::permille(100),
@@ -119,15 +122,19 @@ pub(super) fn pulse() -> Controls {
         levels: Levels {
             noise: (100, 230),
             tuned_noise: (180, 380),
-            drone: (420, 620),
-            pads: (520, 780),
+            drone: (220, 560),
+            pads: (360, 840),
             bass: (740, 800),
             bells: (350, 550),
             leads: (350, 550),
             percussion: (550, 750),
         }
         .into(),
-        instruments: all_but_where_listed(&[InstrumentId::Rubber]),
+        instruments: all_but_where_listed(&[
+            InstrumentId::Rubber,
+            InstrumentId::BreathingOrgan,
+            InstrumentId::BreathingReed,
+        ]),
         brightness: Amount::permille(550),
         tempo: Tempo::from_bpm(76),
         eventfulness: Amount::permille(350),
@@ -149,8 +156,8 @@ pub(super) fn glass() -> Controls {
         levels: Levels {
             noise: (80, 180),
             tuned_noise: (350, 550),
-            drone: (380, 540),
-            pads: (520, 780),
+            drone: (200, 490),
+            pads: (360, 840),
             bass: (420, 500),
             bells: (650, 900),
             leads: (500, 700),
@@ -159,6 +166,8 @@ pub(super) fn glass() -> Controls {
         .into(),
         instruments: all_but_where_listed(&[
             InstrumentId::Glassy,
+            InstrumentId::BreathingOrgan,
+            InstrumentId::BreathingReed,
             InstrumentId::BowedMetal,
             InstrumentId::SmallGlass,
             InstrumentId::GlidingSine,
@@ -194,6 +203,8 @@ pub(super) fn deep() -> Controls {
         .into(),
         instruments: all_but_where_listed(&[
             InstrumentId::Airy,
+            InstrumentId::SlowOrgan,
+            InstrumentId::SoftReed,
             InstrumentId::WarmAnalogue,
             InstrumentId::Bronze,
         ]),
@@ -227,7 +238,11 @@ pub(super) fn cover() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[InstrumentId::Airy]),
+        instruments: all_but_where_listed(&[
+            InstrumentId::Airy,
+            InstrumentId::SlowOrgan,
+            InstrumentId::SoftReed,
+        ]),
         brightness: Amount::permille(400),
         tempo: Tempo::from_bpm(56),
         eventfulness: Amount::permille(120),
