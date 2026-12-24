@@ -177,7 +177,7 @@ impl Instrument for TunedNoise {
                 });
                 let tuning = Tuning::new(hertz, width);
                 let sides = [&mut *out.left, &mut *out.right];
-                bands.render(&input[..samples], &tuning, gain, sides);
+                bands.render(&input[..samples], &tuning, [gain; 2], sides);
             }
         }
     }

@@ -694,8 +694,9 @@ mod tests {
         let every = InstrumentId::ALL.map(|id| (id, id.definition().profile));
         let halfway = morphs().map(|([id, _], [from, to])| (id, from.blend(&to, 0.5)));
         for (id, mut profile) in every.into_iter().chain(halfway) {
-            // Voices then differ in every instrument that can set them apart.
+            // Voices then differ in every instrument that can set them apart, and breathe.
             profile.tolerance = 1.0;
+            profile.air = 0.5;
             let mut player = playing(id);
             player.profile = profile;
             player.play(player.profile.attack);

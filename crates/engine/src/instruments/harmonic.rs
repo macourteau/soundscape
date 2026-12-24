@@ -6,9 +6,13 @@
 //! would make its upper partials tremble. The filter is a gain for each partial.
 //!
 //! Voices can differ a little in pitch and filter, and go through a curve one by one. The curve
-//! would turn a chord into tones between its notes.
+//! would turn a chord into tones between its notes. Noise around the first partials, the breath of
+//! a flute, belongs to the voice as well and goes the same way.
 
-use std::f32::consts::LN_2;
+use std::{
+    array,
+    f32::consts::{LN_2, PI},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +20,10 @@ use super::{Instrument, PARTIALS, Partial, Profile, held_note::HeldNote, profile
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoMut, flush},
     chance::Chance,
-    dsp::{Curve, LANES, SinePairs, SlowHighPass, Swells, centre_and_side, width_at},
+    dsp::{
+        BANDS, Curve, LANES, Resonators, SinePairs, SlowHighPass, Swells, Tuning, centre_and_side,
+        white, width_at,
+    },
     event::{Note, NoteId},
     music::Music,
 };
@@ -39,6 +46,14 @@ const OCTAVES_APART: f32 = 0.12;
 /// Seconds that a voice takes to wander through its share of that and back, about.
 const WANDERING: f32 = 12.0;
 
+/// Width in hertz of the breath around a partial. Narrower bands flutter more.
+const BREATH_WIDTH: f32 = 200.0;
+
+/// The first of the noises from [`white`] that breath is made of. Notes take turns with the 128
+/// from here on, so that those that sound together, in whatever element, have a breath of their
+/// own.
+const FIRST_SOURCE: u8 = 128;
+
 /// The instrument.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Harmonic {
@@ -56,6 +71,7 @@ struct Voice {
     /// Share of the filter's sweep that is still ahead.
     sweep: f32,
     groups: [Group; PARTIALS / LANES],
+    breath: Breath,
 }
 
 /// Some of the partials of a voice.
@@ -66,6 +82,15 @@ struct Group {
     level: [f32; LANES],
     damping: [f32; LANES],
     sines: SinePairs,
+}
+
+/// Noise around the first partials of a voice.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Breath {
+    /// Picks the noise that [`white`] returns.
+    source: u8,
+    /// Those in the centre, and those that are opposite on the two sides.
+    bands: Resonators,
 }
 
 impl Instrument for Harmonic {
@@ -89,6 +114,7 @@ impl Instrument for Harmonic {
         self.swells.advance(profile.motion_time, samples);
         self.wandering.advance(WANDERING, samples);
         let tide = profile.tide(music.transport);
+        let start = music.transport.time().0;
         // The level belongs to the loudness of the instrument, not to its tone.
         let curve = (profile.drive > 0.0)
             .then(|| Curve::new(profile.drive / profile.level, profile.offset));
@@ -97,14 +123,22 @@ impl Instrument for Harmonic {
             if voice.note.is_silent() {
                 continue;
             }
-            let motion = |partial| self.swells.gain(index * PARTIALS + partial, profile.motion);
+            let pulse = pulse(
+                self.swells.gain(VOICES * PARTIALS + index, 1.0),
+                profile.narrowing,
+            );
+            let motion = |partial, ratio| {
+                self.swells.gain(index * PARTIALS + partial, profile.motion) * pulse(ratio)
+            };
             let apart = profile.tolerance * place(index, &self.wandering);
             if let Some(curve) = curve {
                 let mut clean = [[0.0; BLOCK]; 2];
-                voice.render(profile, tide, motion, apart, &mut clean, samples);
+                let own = clean.each_mut().map(|tone| &mut tone[..samples]);
+                voice.render(profile, tide, motion, apart, start, own);
                 add_bent(curve, &clean, &mut tones);
             } else {
-                voice.render(profile, tide, motion, apart, &mut tones, samples);
+                let shared = tones.each_mut().map(|tone| &mut tone[..samples]);
+                voice.render(profile, tide, motion, apart, start, shared);
             }
         }
         // Also for a clean sound. If it stopped when a drive fades to nothing, its small shift of
@@ -133,6 +167,30 @@ fn place(voice: usize, wandering: &Swells) -> f32 {
     own + wandering.gain(voice, 1.0) - 1.0
 }
 
+/// What turns the partials of a sawtooth, given by their ratios, into those of a pulse wave as far
+/// as `narrowing` says. `swell`, from 0 to 1, moves its width from an eighth of a cycle to a half.
+///
+/// The fundamental stays as it is. Up to the sixteenth partial, none comes and goes twice a second
+/// if a swell lasts 13 seconds or more.
+fn pulse(swell: f32, narrowing: f32) -> impl Fn(f32) -> f32 {
+    let half_width = PI * (0.13 + 0.37 * swell);
+    let fundamental = half_width.sin();
+    move |ratio| {
+        if narrowing <= 0.0 {
+            return 1.0;
+        }
+        let of_pulse = ((half_width * ratio).sin() / fundamental).abs();
+        // A mix of both waves. If the narrowing set the width instead, a sound that starts to turn
+        // into a pulse would lose its even partials at once.
+        1.0 + narrowing * (of_pulse - 1.0)
+    }
+}
+
+/// Keeps breath out of the lowest range, where a band as wide as [`BREATH_WIDTH`] is a rumble.
+fn above_rumble(hertz: f32) -> f32 {
+    (1.0 + (150.0 / hertz).powi(4)).recip()
+}
+
 /// Adds a sound that consists of a centre and a side tone to others, after a curve has bent what is
 /// heard on the left and what is heard on the right.
 fn add_bent(curve: Curve, clean: &[[f32; BLOCK]; 2], [centre, side]: &mut [[f32; BLOCK]; 2]) {
@@ -150,6 +208,7 @@ impl Voice {
         // A voice that still sounds keeps its phases, so that taking it over cannot click.
         let fresh = self.note.is_silent();
         self.note.start(note, profile);
+        self.breath.source = FIRST_SOURCE + (note.id.0 % 128) as u8;
         self.sweep = 1.0;
         let chance = Chance::new(note.id.0);
         let random = |partial: usize, purpose| {
@@ -177,11 +236,12 @@ impl Voice {
         &mut self,
         profile: &Profile,
         tide: f32,
-        motion: impl Fn(usize) -> f32,
+        motion: impl Fn(usize, f32) -> f32,
         apart: f32,
-        tones: &mut [[f32; BLOCK]; 2],
-        samples: usize,
+        start: u64,
+        mut tones: [&mut [f32]; 2],
     ) {
+        let samples = tones[0].len();
         let seconds = samples as f32 / SAMPLE_RATE as f32;
         self.sweep = flush(self.sweep * (-4.6 * seconds / profile.sweep_time).exp());
         let filter = profile.filter(profile.sweep * self.sweep + tide + apart * OCTAVES_APART);
@@ -198,16 +258,45 @@ impl Voice {
             let mut gains = [[0.0; LANES]; 2];
             for lane in 0..LANES {
                 let hertz = group.hertz[lane];
-                let swell = motion(index * LANES + lane);
+                let swell = motion(index * LANES + lane, hertz / self.hertz);
                 let gain = group.level[lane] * filter.gain(hertz) * swell * envelope;
                 let [centre, side] = centre_and_side(width_at(hertz, profile.width));
                 gains[0][lane] = gain * centre;
                 gains[1][lane] = gain * side;
             }
-            let tones = tones.each_mut().map(|tone| &mut tone[..samples]);
+            if index == 0 && profile.air > 0.0 {
+                let hertz = array::from_fn(|band| group.hertz[band]);
+                let gains = gains.map(|row| array::from_fn(|band| row[band] * profile.air));
+                let tones = tones.each_mut().map(|tone| &mut **tone);
+                self.breath.render(start, hertz, gains, tones);
+            }
+            let tones = tones.each_mut().map(|tone| &mut **tone);
             group.sines.render(gains, shift.into(), tones);
             group.fade(seconds);
         }
+    }
+}
+
+impl Breath {
+    /// Adds noise around partials at some frequencies, each as loud as a sine with the same gain.
+    fn render(
+        &mut self,
+        start: u64,
+        hertz: [f32; BANDS],
+        gains: [[f32; BANDS]; 2],
+        tones: [&mut [f32]; 2],
+    ) {
+        /// The root of 3 / 2, because a sine has a power of 1 / 2 and the noise one of 1 / 3.
+        const AS_LOUD: f32 = 1.224_745;
+        let samples = tones[0].len();
+        let mut noise = [[0.0; 2]; BLOCK];
+        for (index, noise) in noise[..samples].iter_mut().enumerate() {
+            *noise = white(self.source, start + index as u64);
+        }
+        let shares = hertz.map(|hertz| AS_LOUD * above_rumble(hertz));
+        let gains = gains.map(|row| array::from_fn(|band| row[band] * shares[band]));
+        let tuning = Tuning::new(hertz.map(f64::from), BREATH_WIDTH);
+        self.bands.render(&noise[..samples], &tuning, gains, tones);
     }
 }
 
@@ -532,6 +621,83 @@ mod tests {
             println!("{pitch}, partial {partial}: {far} {fast}");
             // A beat of 0.7 Hz changes by half in a quarter of a second.
             assert!(far > 0.5 && fast < 0.55, "{pitch}, {partial}: {far} {fast}");
+        }
+    }
+
+    #[test]
+    fn breath_is_as_loud_as_what_it_surrounds_but_never_a_rumble() {
+        // Power of the breath against that of the tones, in decibels.
+        let breath = |pitches: &[u8]| {
+            let [tones, both] = [0.0, 1.0].map(|air| {
+                let mut player = player(&Profile {
+                    air,
+                    width: 1.0,
+                    detune: 0.5,
+                    ..Profile::PLAIN
+                });
+                for &pitch in pitches {
+                    player.press(pitch);
+                }
+                player.play(1.0);
+                player.play(10.0).left
+            });
+            let power =
+                |samples: &mut dyn Iterator<Item = f32>| samples.map(|s| s * s).sum::<f32>();
+            let alone = power(&mut both.iter().zip(&tones).map(|(both, tone)| both - tone));
+            10.0 * (alone / power(&mut tones.iter().copied())).log10()
+        };
+        // The bands of these notes overlap. If they shared their noise, it would add up.
+        for pitches in [&[69][..], &[69, 71, 72, 74]] {
+            let level = breath(pitches);
+            assert!(level.abs() < 1.0, "{pitches:?}: {level} dB");
+        }
+        let low = breath(&[33]);
+        assert!(low < -20.0, "{low} dB");
+    }
+
+    #[test]
+    fn curve_bends_the_breath_together_with_its_note() {
+        const DRIVE: f32 = 8.0;
+        let mut player = player(&Profile {
+            air: 1.0,
+            drive: DRIVE,
+            ..Profile::PLAIN
+        });
+        player.press(69);
+        // The curve lets nothing through that is louder than this.
+        let peak = player.play(2.0).peak() * DRIVE;
+        assert!((0.9..1.1).contains(&peak), "{peak}");
+    }
+
+    #[test]
+    fn narrowing_moves_the_upper_partials_and_sets_in_gently() {
+        // Lowest and highest level of a partial while the width of the pulse moves, next to its
+        // level in the profile.
+        let range = |narrowing, partial: f64| {
+            let mut player = player(&Profile {
+                partials: harmonics(&[1.0; 3]),
+                narrowing,
+                motion_time: 10.0,
+                ..Profile::PLAIN
+            });
+            player.press(69);
+            player.play(1.0);
+            let levels = (0..100).map(|_| player.play(0.2).amplitude(440.0 * partial) * 1.27);
+            levels.fold([f32::MAX, 0.0], |[low, high], level| {
+                [low.min(level), high.max(level)]
+            })
+        };
+        for partial in [1.0, 2.0, 3.0] {
+            let [low, high] = range(1.0, partial);
+            if partial > 1.0 {
+                assert!(low < 0.1 && high > 1.5, "{partial}: {low} to {high}");
+            } else {
+                assert!(low > 0.99 && high < 1.01, "{partial}: {low} to {high}");
+            }
+            // A pulse has no even partials when it is a square. The first step towards it takes
+            // little from them.
+            let [low, high] = range(0.02, partial);
+            assert!(low > 0.97 && high < 1.03, "{partial}: {low} to {high}");
         }
     }
 }

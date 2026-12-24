@@ -45,7 +45,7 @@ Effects: a dark reverb, echoes timed to the beat (one of them leans gently to th
 
 ## Evolving instruments
 
-An instrument profile holds the envelope (ADSR), harmonics or waveforms, filtering, detune, motion, width and effect sends of a sound, how hard its notes are driven into a soft curve, and how far they differ from each other in pitch and filter.
+An instrument profile holds the envelope (ADSR), harmonics or waveforms, filtering, detune, breath, motion, width and effect sends of a sound, how hard its notes are driven into a soft curve, and how far they differ from each other in pitch and filter.
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.

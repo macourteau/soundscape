@@ -70,16 +70,21 @@ impl Stage {
 }
 
 impl Resonators {
-    /// Adds the bands of a stereo input to the output. During the stretch the gain of each band
-    /// moves in a straight line to a new value.
+    /// Adds the bands of a stereo input to the output. During the stretch the gains, those of the
+    /// left bands and those of the right ones, move in a straight line to new values.
+    ///
+    /// On its own the compiler makes a slower function of it, which costs all tuned noise about
+    /// 0.9 ms per second of sound in WebAssembly. Measure any change.
+    #[allow(clippy::inline_always, reason = "see above")]
+    #[inline(always)]
     pub(crate) fn render(
         &mut self,
         input: &[[f32; 2]],
         tuning: &Tuning,
-        gain: [f32; BANDS],
+        gains: [[f32; BANDS]; 2],
         [left, right]: [&mut [f32]; 2],
     ) {
-        let gain: [f32; LANES] = array::from_fn(|lane| gain[lane % BANDS]);
+        let gain: [f32; LANES] = array::from_fn(|lane| gains[lane / BANDS][lane % BANDS]);
         let step: [f32; LANES] =
             array::from_fn(|lane| (gain[lane] - self.gain[lane]) / input.len() as f32);
         for ((input, left), right) in input.iter().zip(left).zip(right) {
@@ -115,7 +120,7 @@ mod tests {
             resonators.render(
                 &input,
                 &tuning,
-                [1.0, 0.0, 0.0, 0.0],
+                [[1.0, 0.0, 0.0, 0.0]; 2],
                 [&mut left, &mut right],
             );
             assert!(right[0].abs() <= 0.0, "the sides are separate");
