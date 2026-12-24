@@ -80,7 +80,7 @@ impl Instrument for Noise {
         if self.is_silent() {
             return;
         }
-        let target = self.note.advance(out.left.len());
+        let target = self.note.advance(profile, out.left.len());
         let gain_step = (target - self.gain) / out.left.len() as f32;
         let filter = profile.filter(0.0);
         let steps = CORNERS.map(step);

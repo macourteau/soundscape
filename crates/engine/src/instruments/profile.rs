@@ -9,7 +9,9 @@ pub const PARTIALS: usize = 16;
 ///
 /// Everything that may drift, or change while one instrument becomes another, is here. A method
 /// ignores the settings it has no use for. What a note takes from the profile when it starts, it
-/// keeps: its level, envelope, partials and detune. The rest also shapes notes that already sound.
+/// keeps: the times of its envelope, the frequencies and damping of its partials, their detune, and
+/// everything about a sound that is struck. The rest also shapes notes that already sound, so that
+/// a held one goes along when its instrument turns into another.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Profile {
     /// Fixed trim that makes instruments equally loud.
@@ -211,6 +213,11 @@ impl Profile {
     pub(super) fn filter(&self, octaves: f32) -> LowPassResponse {
         LowPassResponse::new(self.open_cutoff(octaves), self.resonance)
     }
+}
+
+/// Whether two ratios are those of the same partial.
+pub(super) fn same_ratio(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
 }
 
 /// How far settings of a [`Profile`] move by themselves, to either side of their value.

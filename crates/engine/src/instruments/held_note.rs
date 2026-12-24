@@ -12,7 +12,7 @@ pub(super) struct HeldNote {
     /// None once the note is released.
     id: Option<NoteId>,
     envelope: Envelope,
-    /// Level of the note at the top of its envelope.
+    /// How hard the note is played.
     strength: f32,
 }
 
@@ -20,7 +20,7 @@ impl HeldNote {
     /// Starts a note from the present level, so that a voice can be taken over without a click.
     pub(super) fn start(&mut self, note: Note, profile: &Profile) {
         self.id = Some(note.id);
-        self.strength = note.velocity.gain() * profile.level;
+        self.strength = note.velocity.gain();
         self.envelope.start(Adsr {
             attack: profile.attack,
             decay: profile.decay,
@@ -37,9 +37,11 @@ impl HeldNote {
         }
     }
 
-    /// Moves on by some samples and returns the level then.
-    pub(super) fn advance(&mut self, samples: usize) -> f32 {
-        self.envelope.advance(samples) * self.strength
+    /// Moves on by some samples and returns the level then. The note follows the level and the
+    /// sustain of the profile, because it may be held for as long as a morph takes.
+    pub(super) fn advance(&mut self, profile: &Profile, samples: usize) -> f32 {
+        self.envelope.hold_at(profile.sustain);
+        self.envelope.advance(samples) * self.strength * profile.level
     }
 
     /// The level as a share of that at the top of the envelope.
@@ -76,31 +78,29 @@ mod tests {
         let mut held = HeldNote::default();
         assert!(held.is_silent());
         held.start(NOTE, &Profile::PLAIN);
-        held.advance(48_000);
+        held.advance(&Profile::PLAIN, 48_000);
         held.release(NoteId(2));
-        assert!((held.advance(48_000) - 1.0).abs() < 1e-3);
+        assert!((held.advance(&Profile::PLAIN, 48_000) - 1.0).abs() < 1e-3);
         held.release(NOTE.id);
-        assert!(held.advance(48_000) < 0.01);
+        assert!(held.advance(&Profile::PLAIN, 48_000) < 0.01);
     }
 
     #[test]
     fn held_notes_outweigh_released_ones_until_they_have_faded() {
         let mut held = HeldNote::default();
-        held.start(
-            NOTE,
-            &Profile {
-                sustain: 0.0,
-                ..Profile::PLAIN
-            },
-        );
+        let fading = Profile {
+            sustain: 0.0,
+            ..Profile::PLAIN
+        };
+        held.start(NOTE, &fading);
         let mut released = HeldNote::default();
         released.start(NOTE, &Profile::PLAIN);
-        released.advance(4800);
+        released.advance(&Profile::PLAIN, 4800);
         released.release(NOTE.id);
         assert!(held.weight() > released.weight());
-        held.advance(4800);
+        held.advance(&fading, 4800);
         for _ in 0..5 {
-            held.advance(48_000);
+            held.advance(&fading, 48_000);
         }
         assert!(held.weight() < released.weight());
     }

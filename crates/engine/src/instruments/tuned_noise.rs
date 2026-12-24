@@ -131,7 +131,7 @@ impl Instrument for TunedNoise {
 
         self.swells.advance(profile.motion_time, samples);
         let filter = profile.filter(0.0);
-        let level = self.note.advance(samples);
+        let level = self.note.advance(profile, samples);
 
         let chord = music.harmony.chord.tones;
         let mut power = 0.0;

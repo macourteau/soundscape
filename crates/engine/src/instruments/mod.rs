@@ -37,6 +37,7 @@ use drums::Drums;
 use gliding::Gliding;
 use harmonic::Harmonic;
 use noise::Noise;
+use profile::same_ratio;
 pub use profile::{Drift, PARTIALS, Partial, Profile, Waves, harmonics};
 use struck::Struck;
 use tuned_noise::TunedNoise;
@@ -46,8 +47,7 @@ use tuned_noise::TunedNoise;
 /// All of its state must be serialized, because a snapshot copies it, except caches that can be
 /// computed again. It must not allocate memory after it is created.
 pub trait Instrument {
-    /// Starts a note on the next sample rendered. The note keeps the envelope and harmonics that
-    /// the profile has at this moment.
+    /// Starts a note on the next sample rendered. [`Profile`] says what the note keeps of it.
     fn note_on(&mut self, note: Note, profile: &Profile, music: &Music);
 
     /// Releases a note. A note the instrument is not playing is ignored: after a change of
@@ -202,8 +202,8 @@ impl InstrumentId {
         let [a, b] = [self, other].map(Self::definition);
         let same_method = discriminant(&self.build()) == discriminant(&other.build());
         let mut partials = a.profile.partials.iter().zip(&b.profile.partials);
-        let same_ratios = partials
-            .all(|(a, b)| a.level <= 0.0 || b.level <= 0.0 || (a.ratio - b.ratio).abs() < 1e-3);
+        let same_ratios =
+            partials.all(|(a, b)| a.level <= 0.0 || b.level <= 0.0 || same_ratio(a.ratio, b.ratio));
         same_method
             && a.element != Element::Percussion
             && same_ratios

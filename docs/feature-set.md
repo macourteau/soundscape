@@ -50,7 +50,7 @@ An instrument profile holds the envelope (ADSR), harmonics, filtering, detune, m
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.
 - Different instruments **hand over**: later notes use the incoming profile while earlier notes finish in the outgoing one. Pads hand over one voice at a time.
-- A note that is already sounding keeps its own envelope and harmonics.
+- A note that is held through a morph goes along with it: its harmonics get stronger or weaker, but never change their pitch. A struck note, or one that finishes in an outgoing instrument, keeps its own envelope and harmonics.
 - At most one layer changes instrument, enters or leaves in any 4 minutes. A soft noise swell may cover the change.
 
 ## Temperature
