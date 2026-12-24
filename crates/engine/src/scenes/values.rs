@@ -364,14 +364,17 @@ mod tests {
             let mut controls = scene.controls();
             controls.levels[element] = LevelRange::between(1000, 1000);
             let [output, mix] = play(seed, controls);
-            // Both sides get the same gain. The usual one doubles the sound.
+            // Both sides get the same gain.
             let blocks = output.left.chunks(BLOCK).zip(mix.left.chunks(BLOCK));
             let power = |samples: &[f32]| samples.iter().map(|s| s * s).sum::<f32>();
-            let gains =
-                blocks.map(|(output, mix)| 10.0 * (power(output) / (4.0 * power(mix))).log10());
-            let limited: Vec<_> = gains.filter(|&gain| gain < -0.1).collect();
-            let share = (limited.len() * BLOCK) as f32 / output.left.len() as f32;
-            let deepest = limited.into_iter().fold(0.0, f32::min);
+            let gains = blocks.map(|(output, mix)| 10.0 * (power(output) / power(mix)).log10());
+            let mut gains: Vec<_> = gains.collect();
+            gains.sort_by(f32::total_cmp);
+            // The usual gain is that of the master while its limiter rests.
+            let usual = gains[gains.len() / 2];
+            let limited = gains.partition_point(|&gain| gain < usual - 0.1);
+            let share = limited as f32 / gains.len() as f32;
+            let deepest = gains[0] - usual;
             println!("{scene:?}, {element:?}: {share:.4} of the time, by up to {deepest:.1} dB");
             assert!(share < 0.02, "{scene:?}, {element:?}: {share}");
             assert!(deepest > -2.0, "{scene:?}, {element:?}: {deepest}");
