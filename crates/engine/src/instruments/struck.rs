@@ -47,6 +47,11 @@ const REFERENCE: f32 = 440.0;
 /// Share of its damping that a partial has at least, in the lowest notes.
 const LEAST_DAMPING: f32 = 0.7;
 
+/// How many times faster a note fades than one at 440 Hz, as strings and bells do.
+pub(super) fn haste(hertz: f32) -> f32 {
+    (hertz / REFERENCE).powf(0.6).max(LEAST_DAMPING)
+}
+
 /// Partials at whole multiples of the note, below it, or above this multiple keep their ratio. The
 /// others are strong enough to clash, so they move to the nearest note of the harmony.
 const TUNED_BELOW: f32 = 5.0;
@@ -150,7 +155,7 @@ impl Voice {
         // A softer strike is darker, as with a real mallet.
         let mallet = profile.filter(strength.log2() / 2.0);
         let level = profile.level * strength;
-        let haste = (main / REFERENCE).powf(0.6).max(LEAST_DAMPING);
+        let haste = haste(main);
 
         let mut ratios = [0.0; PLAYED];
         for (index, partial) in profile.partials[..PLAYED].iter().enumerate() {
@@ -282,10 +287,11 @@ mod tests {
         time::SampleTime,
     };
 
-    const ALL: [InstrumentId; 3] = [
+    const ALL: [InstrumentId; 4] = [
         InstrumentId::SmallGlass,
         InstrumentId::Bronze,
         InstrumentId::SoftPluck,
+        InstrumentId::LongPluck,
     ];
 
     const D4: u8 = 62;
@@ -378,6 +384,11 @@ mod tests {
             (InstrumentId::Bronze, [62, 69, 65, 72, 57, 62, 69, 60], 4.5),
             (
                 InstrumentId::SoftPluck,
+                [69, 72, 74, 77, 74, 72, 69, 76],
+                1.0,
+            ),
+            (
+                InstrumentId::LongPluck,
                 [69, 72, 74, 77, 74, 72, 69, 76],
                 1.0,
             ),

@@ -27,7 +27,9 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 ![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
 (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
-Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. A second, long echo of 1, 2 or 4 bars stays closed until the composer opens it for a phrase whose repeats fit the chords they meet. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. A second, long echo of 1, 2 or 4 bars stays closed until the composer opens it for a phrase whose repeats fit the chords they meet. An instrument turns into one that resembles it on the same track. While any other one replaces it, its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+
+When the music changes an instrument by itself, it goes towards a distant one in up to three steps, through instruments that the listener allows. A step leads to an instrument that resembles the present one, or across a bridge: a listed pair that different methods make and that sounds nearly the same.
 
 A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
@@ -112,8 +114,8 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 | Unit | Tests cover | Coverage target |
 |---|---|---|
-| `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
-| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
+| `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone, at least 80% of the pairs of an element connected in up to three steps, as a mean over the elements | 90% |
+| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, even morphs, the difference between the two sides of a bridge, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |

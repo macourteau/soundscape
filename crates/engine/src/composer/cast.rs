@@ -272,7 +272,7 @@ impl Cast {
         let (instrument, goal) = if is_pulled {
             (pick(choices, chance, element, part.turn + 1)?, None)
         } else {
-            part.step(choices, chance, element, InstrumentId::resembles)?
+            part.step(choices, chance, element, InstrumentId::leads_to)?
         };
         let gradual = instrument.resembles(part.instrument);
         part.turn_to(instrument, gradual, now);
@@ -336,8 +336,7 @@ impl Cast {
     }
 
     /// An element that still has its instrument of a moment, and its others, without those that it
-    /// could gradually turn into if there are any. The elements that make the most difference come
-    /// first.
+    /// leads to if there are any more. The elements that make the most difference come first.
     fn stale(
         &self,
         controls: MusicalControls<'_>,
@@ -349,7 +348,7 @@ impl Cast {
                 return None;
             }
             let others = self.others(element, controls)?;
-            Some((element, unlike(others, current, InstrumentId::resembles)))
+            Some((element, unlike(others, current, InstrumentId::leads_to)))
         })
     }
 

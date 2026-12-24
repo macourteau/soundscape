@@ -37,6 +37,9 @@ const INSTRUMENTS: Record<InstrumentId, readonly [SoundElement, string]> = {
   velvet: ['bass', 'Velvet'],
   reedy: ['bass', 'Reedy'],
   glidingString: ['leads', 'Gliding string'],
+  longPluck: ['leads', 'Long pluck'],
+  sinePluck: ['leads', 'Sine pluck'],
+  slowAnalogue: ['bass', 'Slow analogue'],
 };
 
 export function instrumentName(instrument: InstrumentId): string {

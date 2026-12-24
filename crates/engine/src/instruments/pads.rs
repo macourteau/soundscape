@@ -1,6 +1,6 @@
 //! Instruments for wide, slow chords.
 
-use super::{Definition, Drift, PARTIALS, Partial, Profile, harmonics};
+use super::{Definition, Drift, Partial, Profile, harmonics, profile::sawtooth};
 use crate::element::Element;
 
 /// A dark sawtooth that opens as it swells.
@@ -80,14 +80,3 @@ pub(super) const BOWED_METAL: Definition = Definition {
     },
     effects: &[],
 };
-
-/// Levels of the harmonics of a sawtooth.
-const fn sawtooth() -> [f32; PARTIALS] {
-    let mut levels = [0.0; PARTIALS];
-    let mut index = 0;
-    while index < PARTIALS {
-        levels[index] = 1.0 / (index + 1) as f32;
-        index += 1;
-    }
-    levels
-}

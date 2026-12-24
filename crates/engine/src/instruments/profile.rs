@@ -380,6 +380,17 @@ pub const fn harmonics(levels: &[f32]) -> [Partial; PARTIALS] {
     partials
 }
 
+/// Levels of the harmonics of a sawtooth.
+pub(super) const fn sawtooth() -> [f32; PARTIALS] {
+    let mut levels = [0.0; PARTIALS];
+    let mut index = 0;
+    while index < PARTIALS {
+        levels[index] = 1.0 / (index + 1) as f32;
+        index += 1;
+    }
+    levels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
