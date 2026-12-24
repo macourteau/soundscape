@@ -153,11 +153,14 @@ const fn damped(levels: [f32; super::PARTIALS]) -> [Partial; super::PARTIALS] {
 
 #[cfg(test)]
 mod tests {
-    use crate::instruments::{InstrumentId, testing::Player};
+    use crate::{
+        element::Element,
+        instruments::{InstrumentSet, testing::Player},
+    };
 
     #[test]
     fn basses_are_in_the_middle_and_reach_above_the_lowest_range() {
-        for id in [InstrumentId::Round, InstrumentId::Rubber, InstrumentId::Sub] {
+        for id in InstrumentSet::all_for(Element::Bass).iter() {
             let mut player = Player::new(id);
             player.press(38);
             player.play(0.2);

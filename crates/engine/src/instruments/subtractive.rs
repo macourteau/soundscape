@@ -245,28 +245,88 @@ mod tests {
     }
 
     #[test]
+    fn filter_closes_after_the_start_of_a_note_and_keeps_the_fundamental() {
+        let mut player = Player::new(InstrumentId::Velvet);
+        player.profile = Profile {
+            // The envelope is at rest before the filter is.
+            decay: 0.05,
+            waves: player.profile.waves,
+            cutoff: 300.0,
+            sweep: 2.0,
+            sweep_time: 2.0,
+            ..Profile::PLAIN
+        };
+        player.press(LOW);
+        let heard = player.play(3.0);
+        let [early, late] = [0.3, 2.5].map(|start| heard.between(start, start + 0.2));
+        let level = |heard: &Recording, n: f64| heard.amplitude(n * hertz(LOW));
+        assert!(level(&early, 2.0) > level(&late, 2.0) * 1.5);
+        let change = level(&early, 1.0) / level(&late, 1.0);
+        assert!((change - 1.0).abs() < 0.02, "{change}");
+    }
+
+    #[test]
+    fn companion_moves_the_sound_between_the_ears_and_not_on_a_single_speaker() {
+        let mut lead = Player::new(InstrumentId::GlidingString);
+        lead.press(LOW);
+        lead.play(6.0);
+        let levels: Vec<_> = (0..70)
+            .map(|_| {
+                let heard = lead.play(0.1);
+                let mut single = heard.clone();
+                for (left, right) in single.left.iter_mut().zip(&heard.right) {
+                    *left += right;
+                }
+                [&heard, &heard.swapped(), &single].map(|heard| heard.amplitude(hertz(LOW)))
+            })
+            .collect();
+        let range = |ratio: fn(&[f32; 3]) -> f32| {
+            let ratios = levels.iter().map(ratio);
+            let [low, high] = [
+                ratios.clone().fold(f32::MAX, f32::min),
+                ratios.fold(0.0, f32::max),
+            ];
+            high / low
+        };
+        // From 0.15 more on one side to 0.15 more on the other.
+        let expected = (1.15_f32 / 0.85).powi(2);
+        let ears = range(|[left, right, _]| left / right);
+        assert!((ears / expected - 1.0).abs() < 0.05, "{ears}");
+        let single = range(|[.., single]| *single);
+        assert!(single < 1.02, "{single}");
+    }
+
+    #[test]
     fn nothing_clicks_when_notes_start_change_and_end() {
         let mut lead = Player::new(InstrumentId::GlidingString);
         lead.strike(HIGH, 127);
         let attack = lead.play(1.0).sharpest_bend();
-        let held = lead.play(1.0).sharpest_bend();
+        let mut before = lead.play(1.0);
+        let held = before.sharpest_bend();
         assert!(attack < held * 1.2, "{attack} {held}");
         for (pitch, velocity) in [(LOW, 50), (HIGH, 127)] {
             lead.strike(pitch, velocity);
-            let bend = lead.play(1.0).sharpest_bend();
+            // A click would be where the two recordings meet.
+            let after = lead.play(1.0);
+            let bend = before.then(after.clone()).sharpest_bend();
             assert!(bend < held * 1.2, "{pitch}: {bend} {held}");
+            before = after;
         }
         lead.release(HIGH);
-        assert!(lead.play(5.0).sharpest_bend() < held * 1.1);
+        assert!(before.then(lead.play(5.0)).sharpest_bend() < held * 1.1);
 
         for id in [InstrumentId::Velvet, InstrumentId::Reedy] {
             let mut bass = Player::new(id);
+            let mut before = Recording::default();
             // More notes than voices.
             for pitch in 31..=31 + VOICES as u8 {
                 bass.strike(pitch, 127);
-                let start = bass.play(0.01).sharpest_bend();
-                let after = bass.play(0.3).sharpest_bend();
-                assert!(start < after * 1.2, "{id:?} {pitch}: {start} {after}");
+                let start = bass.play(0.01);
+                let after = bass.play(0.3);
+                let usual = before.sharpest_bend().max(after.sharpest_bend());
+                let bend = before.then(start).sharpest_bend();
+                assert!(bend < usual * 1.2, "{id:?} {pitch}: {bend} {usual}");
+                before = after;
             }
         }
     }
