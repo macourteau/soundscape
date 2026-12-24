@@ -15,24 +15,25 @@ const BLOCKS_PER_SECOND = 48_000 / BLOCK;
 /** Quieter than any 16-bit file can hold: 100 dB below full scale. */
 const INAUDIBLE = 1e-5;
 
+/** Every chord that sounds after 22 seconds is in the other key. The seek goes back to before it. */
 const script = {
   seed: 7,
-  blocks: 65 * BLOCKS_PER_SECOND,
+  blocks: 36 * BLOCKS_PER_SECOND,
   commands: [
     [0, { setPaused: false }],
-    [5 * BLOCKS_PER_SECOND, { setControl: { tempo: 97_000 } }],
-    [20 * BLOCKS_PER_SECOND, { setControl: { key: 9 } }],
-    [30 * BLOCKS_PER_SECOND, { setControl: { brightness: 900 } }],
+    [2 * BLOCKS_PER_SECOND, { setControl: { tempo: 97_000 } }],
+    [5 * BLOCKS_PER_SECOND, { setControl: { key: 9 } }],
+    [8 * BLOCKS_PER_SECOND, { setControl: { brightness: 900 } }],
     [
-      40 * BLOCKS_PER_SECOND,
+      12 * BLOCKS_PER_SECOND,
       { setControl: { level: { element: 'drone', range: { low: 0, high: 0 } } } },
     ],
     [
-      45 * BLOCKS_PER_SECOND,
+      16 * BLOCKS_PER_SECOND,
       { setControl: { level: { element: 'drone', range: { low: 600, high: 600 } } } },
     ],
-    [50 * BLOCKS_PER_SECOND, { seek: { to: 28 * 48_000, hidden: true } }],
-    [58 * BLOCKS_PER_SECOND, { choose: 'keepCurrent' }],
+    [26 * BLOCKS_PER_SECOND, { seek: { to: 14 * 48_000, hidden: true } }],
+    [30 * BLOCKS_PER_SECOND, { choose: 'keepCurrent' }],
   ] satisfies [number, Command][],
 };
 
@@ -86,6 +87,9 @@ test('the browser build plays the same session as the native one', { timeout: 12
     (update) => typeof update === 'object' && 'event' in update && 'noteOn' in update.event.event,
   );
   expect(notes.length).toBeGreaterThan(2);
+  const inKey = expect.objectContaining({ key: 9 }) as unknown;
+  const harmony = { time: expect.any(Number) as number, event: { harmony: inKey } };
+  expect(wasm.updates).toContainEqual({ event: harmony });
   expect(wasm.updates).toContainEqual({ cut: expect.any(Number) as number });
 
   expect(wasm.audio.length).toBe(native.audio.length);

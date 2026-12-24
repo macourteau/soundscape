@@ -84,10 +84,10 @@ describe('the page and the command line give the same files', () => {
   const changes: [chunk: number, ControlChange][] = [
     [100, { tempo: 97_000 }],
     [700, { brightness: 900 }],
-    [1000, { level: { element: 'drone', range: { low: 0, high: 0 } } }],
+    [800, { level: { element: 'drone', range: { low: 0, high: 0 } } }],
   ];
   // Neither of them is the start of a block.
-  const stretch: [number, number] = [592_345, 1_249_999];
+  const stretch: [number, number] = [592_345, 899_999];
   let session: LiveSession;
 
   beforeAll(() => {
@@ -103,19 +103,19 @@ describe('the page and the command line give the same files', () => {
       session.execute({ setControl: change });
     }
     // This one is left behind when the seek starts another branch.
-    playUntil(800);
+    playUntil(760);
     session.execute({ setControl: { tempo: 40_000 } });
-    playUntil(1400);
+    playUntil(960);
     session.execute({ seek: { to: 750 * CHUNK, hidden: false } });
     session.execute({ choose: 'restoreEarlier' });
-    playUntil(1401);
+    playUntil(961);
     // Playback is at the start of chunk 751 now.
     played = 751;
     for (const [chunk, change] of changes.slice(2)) {
       playUntil(chunk);
       session.execute({ setControl: change });
     }
-    playUntil(1300);
+    playUntil(900);
   });
 
   function saveNatively(manner: string): Map<string, Uint8Array> {
@@ -178,13 +178,15 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
   listen(5, 'moveOn');
   listen(8, { seek: { to: 12 * SECOND, hidden: false } }, { choose: 'replayChanges' });
   listen(6, { setControl: { level: { element: 'drone', range: { low: 0, high: 200 } } } });
-  listen(50);
+  // Up to the save after a minute.
+  listen(43);
 
   // The page is closed, and opened again.
   if (!saved) throw new Error('nothing was saved');
   session = LiveSession.open(saved.history, stored.get(saved.position) ?? new Uint8Array());
-  listen(5, own);
-  const last = listen(10);
+  // It fades in for four seconds, which the file does not.
+  listen(4, own);
+  const last = listen(5);
 
   const { files, said } = render('replay', replayText(session.replay()), []);
   // Both are built from the same engine, and know it.
@@ -230,7 +232,7 @@ test('the report of a failure leads the command line past it', { timeout: 60_000
   expect(frames).toBe(time + 20 * SECOND);
 
   // The change counts, as it would have in the page.
-  play(session, 25);
+  play(session, 21);
   const page = save(session, [0, time + 20 * SECOND], 'midi', 'asHeard').folder;
   expect([...(files.get('notes.mid') ?? [])]).toEqual([...page.read('notes.mid')]);
 });
@@ -267,14 +269,17 @@ test('nothing is saved where nothing was played, or when a file cannot be writte
 });
 
 test('an export reads the snapshot it needs, or an earlier one', { timeout: 60_000 }, () => {
-  const session = new LiveSession(SEED, [], true);
+  const first = new LiveSession(SEED, [], true);
   const stored = new Map<number, Uint8Array>();
-  for (let minute = 0; minute < 7; minute++) {
-    play(session, 60);
-    for (let save; (save = session.takeSave()); ) {
-      if (save.snapshot) stored.set(save.position, save.snapshot);
-    }
+  let history: Uint8Array = new Uint8Array();
+  play(first, 121);
+  for (let save; (save = first.takeSave()); ) {
+    if (save.snapshot) stored.set(save.position, save.snapshot);
+    history = save.history;
   }
+  expect(stored.size).toBe(3);
+  // A later visit has only the last snapshot in memory.
+  const session = LiveSession.open(history, [...stored.values()].at(-1) ?? new Uint8Array());
   const saveWith = (read: (id: number) => Uint8Array | undefined) => {
     const folder = new MemoryFolder();
     const stretch = [62 * SECOND, 63 * SECOND] as const;
