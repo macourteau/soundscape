@@ -1,16 +1,16 @@
 # UX design
 
-Status: settled, as shown by the combined prototype. The feature set is in [feature-set.md](feature-set.md); prototypes are in [mocks](mocks/).
+Status: settled. The feature set is in [feature-set.md](feature-set.md).
 
 ## Direction
 
-The current prototype is [combined](mocks/combined/), based on the Score prototype: time runs left to right, with one row per sound and shapes coloured by the chord. The timeline is the main thing on the page. The plain-language description of the sound is a quiet supporting line. It is not a control.
+Time runs left to right, with one row per sound and shapes coloured by the chord. The timeline is the main thing on the page. The plain-language description of the sound is a quiet supporting line. It is not a control.
 
 Each sound's name sits level with its row. "More controls" narrows the timeline and opens space on the right, where each sound's controls appear on the same line as its row.
 
 The next 15 seconds show planned notes for bells, leads, bass and percussion only. Elements that sound continuously have none.
 
-"Save a stretch" offers one choice besides the format: "As heard" (default) or "As a finished piece". The prototype does not show it.
+"Save a stretch" offers one choice besides the format: "As heard" (default) or "As a finished piece".
 
 After "Download", a recording stays on offer with the question "Did the file arrive?" until it is discarded, because the browser does not say whether a download was cancelled or blocked. Another recording cannot begin before that.
 
@@ -29,4 +29,4 @@ Considered and dropped: the woven cloth, lines linking rows to controls, and an 
 
 ## Checks
 
-The scripts in [mocks/checks](mocks/checks/) run headless with Playwright, for example `uv run --with playwright --with pillow python docs/mocks/checks/shift.py docs/mocks/combined`. `check.py` screenshots every state and looks for page errors, `drive.py` exercises the main interactions, and `shift.py` fails if a control or label moves because something else changed.
+The browser tests in `web/e2e` check these rules in every layout. `steady.spec.ts` fails if a control or label moves because something else changed. The page can be opened in each of its states without the engine, through `web/scripted`.

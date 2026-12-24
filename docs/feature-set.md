@@ -1,6 +1,6 @@
 # Soundscape feature set
 
-Status: approved as the basis for the UX design. This document says what the page does. Screen layout and wording belong to the UX design; engine structure belongs to the technical design. The reports behind it are in [ideation](ideation/); where they differ from this document, this document wins.
+Status: approved as the basis for the UX design. This document says what the page does. Screen layout and wording belong to the UX design; engine structure belongs to the technical design.
 
 ## Purpose
 

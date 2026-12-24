@@ -7,16 +7,15 @@ A web page that generates endless ambient music. A Rust engine runs as WASM in t
 ## Where things are decided
 
 - `docs/feature-set.md`: what the product does.
-- `docs/ux-design.md` and `docs/mocks/combined/`: how the page looks and behaves.
+- `docs/ux-design.md`: how the page looks and behaves.
 - `docs/design/2026-12-23-sound-engine.md`: the engine, with smaller choices in its `.decisions.md` file. Code that has to depart from the design changes the design first, with the owner's agreement.
-- `docs/ideation/` and the other mocks are background, not requirements.
 
 ## Rules that are easy to break
 
 - The composer never sees levels. A slider move changes no notes.
 - Musical decisions are hashes of seed, element, time slot and purpose, in whole-number arithmetic. No running random sequence.
 - All state that affects sound is in the snapshot. Nothing allocates while playing.
-- On the page, nothing moves because something else changed. `docs/mocks/checks/shift.py` shows how that is tested.
+- On the page, nothing moves because something else changed. `web/e2e/steady.spec.ts` tests it.
 - The repository is private and the published page is public. Only `web/dist` is ever published.
 
 ## Checks before a push

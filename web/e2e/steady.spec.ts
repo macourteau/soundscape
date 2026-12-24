@@ -2,8 +2,8 @@ import { openScripted, SIZES, usableSliders, waitForStillness } from './scripted
 import { expect, type Page, test } from './test';
 
 /**
- * Nothing on the page moves because something else changed: the rule of `docs/ux-design.md`, and
- * what `docs/mocks/checks/shift.py` proved for the prototype.
+ * Nothing on the page moves because something else changed: the rule of
+ * `docs/ux-design.md`.
  */
 
 type Places = Record<string, [left: number, top: number, width: number]>;

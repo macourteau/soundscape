@@ -45,7 +45,7 @@ function press(name: string): void {
   }
 }
 
-/** The states of the settled prototype, and an hour for measurements. */
+/** The states that the page can be in, and an hour for measurements. */
 const SCRIPTS: Record<string, Script> = {
   first: { history: NOTHING, arrange: () => undefined },
   playing: { history: TWENTY_MINUTES, arrange: play },
