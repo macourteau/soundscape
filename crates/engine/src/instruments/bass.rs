@@ -9,7 +9,7 @@ use crate::element::Element;
 pub(super) const ROUND: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0927,
+        level: 0.131,
         attack: 0.15,
         decay: 2.0,
         sustain: 0.7,
@@ -34,7 +34,7 @@ pub(super) const ROUND: Definition = Definition {
 pub(super) const RUBBER: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0633,
+        level: 0.0895,
         attack: 0.02,
         decay: 1.6,
         sustain: 0.0,
@@ -64,7 +64,7 @@ pub(super) const RUBBER: Definition = Definition {
 pub(super) const SUB: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0759,
+        level: 0.107,
         attack: 0.25,
         release: 2.2,
         partials: harmonics(&[1.0, 0.5, 0.28, 0.1]),

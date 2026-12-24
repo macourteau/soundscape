@@ -39,7 +39,7 @@ pub(crate) use resonators::{BANDS, Resonators, Tuning};
 pub(crate) use sine::sine;
 pub(crate) use sines::{LANES, SinePairs};
 pub(crate) use state_variable::{FLAT, StateVariable, warped};
-pub(crate) use stereo::spread;
+pub(crate) use stereo::{centre_and_side, spread, width_at};
 pub(crate) use swells::Swells;
 
 /// Turns even progress from 0 to 1 into one that starts and ends gently.

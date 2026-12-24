@@ -178,6 +178,16 @@ impl Recording {
         }
     }
 
+    /// What a single speaker plays: half of the sum of the sides.
+    pub(crate) fn mono(&self) -> Self {
+        let sides = self.left.iter().zip(&self.right);
+        let middle: Vec<_> = sides.map(|(left, right)| (left + right) / 2.0).collect();
+        Self {
+            left: middle.clone(),
+            right: middle,
+        }
+    }
+
     /// Share of the left side's energy that lies between two frequencies, in decibels.
     pub(crate) fn share(&self, low: f64, high: f64) -> f32 {
         let resolution = f64::from(SAMPLE_RATE) / self.left.len() as f64;
