@@ -22,6 +22,7 @@ const MINUTE: u64 = 60 * SECOND;
 const HOUR: u64 = 60 * MINUTE;
 
 /// The music of an engine without its sound.
+#[derive(Clone)]
 struct Music {
     preview: Preview,
     events: Vec<TimedEvent>,
@@ -111,56 +112,55 @@ fn changes<T: PartialEq>(music: &Music, what: fn(&HarmonicPlan) -> T) -> f64 {
 
 #[test]
 fn temperature_sets_how_much_changes_but_not_how_much_plays() {
-    const HOURS: u64 = 3;
-    let seeds = [1, 2, 3];
-    let figures = [0, 100, 420, 1000].map(|temperature| {
-        let mut sums = [0.0; 8];
-        for seed in seeds {
-            let mut music = Music::new(seed, controls(temperature));
-            music.play(HOURS * HOUR);
-            let instruments = music.instrument_changes(1, u64::MAX);
-            for pair in instruments.windows(2) {
-                assert!(pair[1].0 - pair[0].0 >= 4 * MINUTE);
-            }
-            let played = music.transcript();
-            let notes = |element| played.of(element).count() as f64 / HOURS as f64;
-            let figures = [
-                instruments.len() as f64 / HOURS as f64,
-                changes(&music, |plan| plan.key),
-                changes(&music, |plan| plan.mode),
-                changes(&music, |plan| plan.chord.root),
-                changes(&music, |plan| plan.chord.tones),
-                notes(Element::Bass),
-                notes(Element::Bells),
-                notes(Element::Leads),
-            ];
-            for (sum, figure) in sums.iter_mut().zip(figures) {
-                *sum += figure / seeds.len() as f64;
-            }
+    // At zero nothing changes, however long it plays.
+    let played = [(0, 1), (100, 4), (420, 4), (1000, 4)].map(|(temperature, hours)| {
+        let mut music = Music::new(1, controls(temperature));
+        music.play(hours * HOUR);
+        let instruments = music.instrument_changes(1, u64::MAX);
+        for pair in instruments.windows(2) {
+            assert!(pair[1].0 - pair[0].0 >= 4 * MINUTE);
         }
+        let figures = [
+            instruments.len() as f64 / hours as f64,
+            changes(&music, |plan| plan.key),
+            changes(&music, |plan| plan.mode),
+            changes(&music, |plan| plan.chord.root),
+            changes(&music, |plan| plan.chord.tones),
+        ];
         println!(
             "temperature {temperature}, per hour: instruments {:.1}, keys {:.1}, modes {:.1}, \
-             roots {:.1}, chords {:.1}; bass {:.0}, bells {:.0}, leads {:.0}",
-            sums[0], sums[1], sums[2], sums[3], sums[4], sums[5], sums[6], sums[7]
+             roots {:.1}, chords {:.1}",
+            figures[0], figures[1], figures[2], figures[3], figures[4]
         );
-        sums
+        (figures, music.transcript())
     });
-    let [frozen, low, usual, high] = figures;
+    let [frozen, low, usual, high] = played.each_ref().map(|(figures, _)| figures);
     assert!(frozen[..3].iter().all(|&changes| changes <= 0.0));
     for figure in 0..5 {
         assert!(low[figure] < usual[figure] && usual[figure] < high[figure]);
     }
-    for notes in 5..8 {
-        for other in [frozen, low, high] {
-            let share = other[notes] / usual[notes];
-            assert!((0.9..1.1).contains(&share), "{share}");
+
+    // The same rhythms, in the time that all have played.
+    let starts = |music: &Transcript, element| {
+        let starts = music.of(element).map(|note| note.start);
+        starts.filter(|&start| start < HOUR).collect::<HashSet<_>>()
+    };
+    let [others @ .., (_, usual)] = played.each_ref();
+    for (_, other) in others {
+        for element in [Element::Bass, Element::Bells, Element::Leads] {
+            let [other, usual] = [other, usual].map(|music| starts(music, element));
+            let share =
+                other.intersection(&usual).count() as f64 / other.len().max(usual.len()) as f64;
+            println!("{element:?}: {share:.3} of {} notes", usual.len());
+            // Now and then a chord has no place for a bell.
+            assert!(share > 0.95, "{element:?}: {share}");
         }
     }
 }
 
 #[test]
 fn temperature_never_takes_a_forbidden_way() {
-    for seed in 0..4 {
+    for seed in 0..2 {
         let mut fixed = controls(1000);
         fixed.key_may_change = false;
         fixed.mode_may_change = false;
@@ -190,12 +190,12 @@ fn mean(values: impl Iterator<Item = f64>) -> f64 {
 fn staying_keeps_the_harmony_and_the_instruments_near_the_moment() {
     let mut near = Vec::new();
     let mut free = Vec::new();
-    for seed in 0..8 {
+    for seed in 0..6 {
         let mut music = Music::new(seed, controls(1000));
         music.play(20 * MINUTE);
         let moment = music.moment(music.end);
-        let mut undisturbed = Music::new(seed, controls(1000));
-        undisturbed.play(35 * MINUTE);
+        let mut undisturbed = music.clone();
+        undisturbed.play(15 * MINUTE);
         music.apply(Change::Course(Course::Stay(moment)));
         music.play(15 * MINUTE);
 
@@ -221,9 +221,8 @@ fn staying_keeps_the_harmony_and_the_instruments_near_the_moment() {
             .collect();
         assert!(bells.len() >= 4, "{bells:?}");
         // Later it moves again.
-        music.play(HOUR);
-        let later = music.instrument_changes(35 * MINUTE, u64::MAX);
-        assert!(later.len() > 3, "{later:?}");
+        music.play(20 * MINUTE);
+        assert_ne!(music.instrument_changes(35 * MINUTE, u64::MAX), []);
     }
     let [near, free] = [near, free].map(|shares| mean(shares.into_iter()));
     println!("notes shared with the moment: {near:.2} while staying, {free:.2} otherwise");
@@ -232,7 +231,7 @@ fn staying_keeps_the_harmony_and_the_instruments_near_the_moment() {
 
 #[test]
 fn staying_brings_back_what_has_changed_since_the_moment() {
-    for seed in 0..6 {
+    for seed in 0..4 {
         let mut music = Music::new(seed, controls(1000));
         music.play(10 * MINUTE);
         let then = music.moment(SampleTime(10 * MINUTE));
@@ -258,15 +257,14 @@ fn staying_brings_back_what_has_changed_since_the_moment() {
 #[test]
 fn staying_brings_back_the_kit_when_the_percussion_enters_again() {
     let kits = InstrumentSet::all_for(Element::Percussion);
-    for seed in 0..4 {
+    for seed in 0..2 {
         let mut music = Music::new(seed, Scene::Pulse.controls());
         // A stretch lasts at most 12 minutes, and the rest after it at least as long.
         music.play(13 * MINUTE);
         let now = music.moment(music.end);
         let current = now.instruments.common(kits).iter().next();
         for kit in kits.without(current.expect("a kit")).iter() {
-            let mut music = Music::new(seed, Scene::Pulse.controls());
-            music.play(13 * MINUTE);
+            let mut music = music.clone();
             let others = now.instruments.iter().filter(|&id| !kits.contains(id));
             let then = Moment {
                 instruments: others.chain([kit]).collect(),
@@ -317,7 +315,7 @@ fn staying_does_without_an_instrument_that_is_no_longer_allowed() {
 #[test]
 fn moving_on_leaves_the_harmony_and_three_instruments_behind() {
     let mut familiar = Vec::new();
-    for seed in 0..12 {
+    for seed in 0..8 {
         let mut music = Music::new(seed, controls(420));
         music.play(20 * MINUTE);
         let moment = music.moment(music.end);

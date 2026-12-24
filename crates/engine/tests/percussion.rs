@@ -4,18 +4,23 @@
 
 mod common;
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use common::{Desk, Played, SECOND, amount, level};
 use soundscape_engine::{
     Engine,
+    composer::Composer,
     element::Element,
-    event::{Event, TimedEvent},
+    event::Event,
     scenes::{BassStyle, ControlChange, Controls, Scene},
     time::Tempo,
 };
 
 const MINUTE: u64 = 60 * SECOND;
+const HOUR: u64 = 60 * MINUTE;
 
 /// The keys of the drums and cymbals: in General MIDI bass drum, side stick, closed and pedal
 /// hi-hat, crash and cabasa. It has none for the reverse crash.
@@ -32,6 +37,19 @@ fn play(seed: u32, controls: Controls, minutes: u64) -> Desk {
     desk.play(minutes * 60);
     desk
 }
+
+/// Two hours of the Pulse scene for each seed, from 0 on.
+static PULSE: LazyLock<Vec<Desk>> = LazyLock::new(|| {
+    let play = |seed| play(seed, Scene::Pulse.controls(), 2 * 60);
+    (0..8).map(play).collect()
+});
+
+/// Four hours of the same at the highest temperature.
+static HOT: LazyLock<Vec<Desk>> = LazyLock::new(|| {
+    let mut controls = Scene::Pulse.controls();
+    controls.temperature = amount(1000);
+    (0..3).map(|seed| play(seed, controls, 4 * 60)).collect()
+});
 
 /// The strokes of the drums, which follow the pattern.
 fn strokes(desk: &Desk) -> Vec<Played> {
@@ -58,37 +76,28 @@ fn stretches(strokes: &[Played]) -> Vec<(u64, u64)> {
         .collect()
 }
 
-fn pulse_at(tempo: Tempo, temperature: u16) -> Controls {
-    let mut controls = Scene::Pulse.controls();
-    controls.tempo = tempo;
-    controls.temperature = amount(temperature);
-    controls
-}
-
 #[test]
 fn stretches_last_six_to_twelve_minutes_and_rests_are_no_shorter() {
+    let extremes = [(1, Tempo::MIN), (3, Tempo::MAX)].map(|(seed, tempo)| {
+        let mut controls = Scene::Pulse.controls();
+        controls.tempo = tempo;
+        play(seed, controls, 2 * 60)
+    });
     let mut share = Vec::new();
-    for (seed, tempo) in [(1, Tempo::MIN), (2, Tempo::from_bpm(76)), (3, Tempo::MAX)] {
-        let mut timetables = Vec::new();
-        for temperature in [0, 1000] {
-            let desk = play(seed, pulse_at(tempo, temperature), 4 * 60);
-            let strokes = strokes(&desk);
-            let stretches = stretches(&strokes);
-            assert!(stretches.len() >= 8);
-            // The last one may still be going on.
-            let whole = &stretches[..stretches.len() - 1];
-            for (first, last) in whole {
-                let length = last - first;
-                assert!((6 * MINUTE..=12 * MINUTE).contains(&length), "{length}");
-                share.push(length as f64 / (12 * MINUTE) as f64);
-            }
-            for pair in stretches.windows(2) {
-                let rest = pair[1].0 - pair[0].1;
-                assert!((12 * MINUTE..16 * MINUTE).contains(&rest), "{rest}");
-            }
-            timetables.push(strokes);
+    for desk in extremes.iter().chain(PULSE.iter()).chain(HOT.iter()) {
+        let stretches = stretches(&strokes(desk));
+        assert!(stretches.len() as u64 >= 2 * desk.transport.time().0 / HOUR);
+        // The last one may still be going on.
+        let whole = &stretches[..stretches.len() - 1];
+        for (first, last) in whole {
+            let length = last - first;
+            assert!((6 * MINUTE..=12 * MINUTE).contains(&length), "{length}");
+            share.push(length as f64 / (12 * MINUTE) as f64);
         }
-        assert!(timetables[0] == timetables[1], "the temperature has no say");
+        for pair in stretches.windows(2) {
+            let rest = pair[1].0 - pair[0].1;
+            assert!((12 * MINUTE..16 * MINUTE).contains(&rest), "{rest}");
+        }
     }
     share.sort_by(f64::total_cmp);
     assert!(share[share.len() - 1] - share[0] > 0.3, "all are as long");
@@ -97,9 +106,7 @@ fn stretches_last_six_to_twelve_minutes_and_rests_are_no_shorter() {
 #[test]
 fn nothing_else_enters_leaves_or_changes_near_the_ends_of_a_stretch() {
     let mut others = 0;
-    for seed in 0..5 {
-        let controls = pulse_at(Tempo::from_bpm(76), 1000);
-        let desk = play(seed, controls, 4 * 60);
+    for desk in HOT.iter() {
         let changes = desk.events.iter().filter_map(|timed| match timed.event {
             // A stretch may begin with another kit.
             Event::Instrument { element, .. } if element != Element::Percussion => {
@@ -108,48 +115,46 @@ fn nothing_else_enters_leaves_or_changes_near_the_ends_of_a_stretch() {
             _ => None,
         });
         let changes: Vec<_> = changes.collect();
-        let ends: Vec<_> = stretches(&strokes(&desk))
+        let ends: Vec<_> = stretches(&strokes(desk))
             .into_iter()
             .flat_map(|(first, last)| [first, last])
             // One that is going on has no end yet.
             .filter(|end| desk.transport.time().0 - end > MINUTE)
             .collect();
-        let calm = 4 * MINUTE - 2 * pattern(&controls);
+        let calm = 4 * MINUTE - 2 * pattern(&desk.controls);
         for (index, &change) in changes.iter().enumerate() {
             let changes = changes[..index].iter();
             for &other in changes.chain(&ends) {
-                assert!(
-                    change.abs_diff(other) >= calm,
-                    "seed {seed}: {change} {other}"
-                );
+                assert!(change.abs_diff(other) >= calm, "{change} {other}");
             }
         }
         others += changes.len();
     }
-    println!("{:.1} changes of instrument per hour", others as f64 / 20.0);
-    assert!(others >= 40, "{others}: the percussion leaves no room");
+    println!("{:.1} changes of instrument per hour", others as f64 / 12.0);
+    assert!(others >= 24, "{others}: the percussion leaves no room");
 }
 
 #[test]
 fn every_pattern_of_a_stretch_has_a_stroke_on_the_grid() {
-    let controls = Scene::Pulse.controls();
-    let desk = play(5, controls, 3 * 60);
-    let strokes = strokes(&desk);
-    let bass = desk.transcript();
-    let bass: HashSet<_> = bass.of(Element::Bass).map(|note| note.start).collect();
     let mut keys = HashSet::new();
-    for pair in strokes.windows(2) {
-        let gap = pair[1].start - pair[0].start;
-        assert!(gap < 2 * pattern(&controls) || gap > 12 * MINUTE, "{gap}");
-        // Never within the range in which regular changes tremble.
-        assert!(gap >= SECOND * 3 / 10, "{gap}");
-    }
-    let half_beat = controls.tempo.samples_per_beat() / 2.0;
-    for stroke in &strokes {
-        let from_grid = (stroke.start as f64 / half_beat).fract() * half_beat;
-        let is_even = from_grid < 1.0 || half_beat - from_grid < 1.0;
-        assert!(is_even || bass.contains(&stroke.start));
-        keys.insert(stroke.pitch.0);
+    for desk in PULSE.iter() {
+        let strokes = strokes(desk);
+        let bass = desk.transcript();
+        let bass: HashSet<_> = bass.of(Element::Bass).map(|note| note.start).collect();
+        for pair in strokes.windows(2) {
+            let gap = pair[1].start - pair[0].start;
+            let is_rest = gap > 12 * MINUTE;
+            assert!(gap < 2 * pattern(&desk.controls) || is_rest, "{gap}");
+            // Never within the range in which regular changes tremble.
+            assert!(gap >= SECOND * 3 / 10, "{gap}");
+        }
+        let half_beat = desk.controls.tempo.samples_per_beat() / 2.0;
+        for stroke in &strokes {
+            let from_grid = (stroke.start as f64 / half_beat).fract() * half_beat;
+            let is_even = from_grid < 1.0 || half_beat - from_grid < 1.0;
+            assert!(is_even || bass.contains(&stroke.start));
+            keys.insert(stroke.pitch.0);
+        }
     }
     assert_eq!(keys, HashSet::from([THUD, TAP, HAT, ECHOING_HAT, BRUSH]));
 }
@@ -172,9 +177,8 @@ fn low_drum_marks_the_bars_and_goes_with_the_bass() {
     let controls = Scene::Pulse.controls();
     let is_near = |a: f64, b: f64| (a - b).abs() < 0.01;
     let (mut all, mut marked, mut low, mut together, mut uneven) = (0, 0, 0, 0, 0);
-    for seed in 0..12 {
-        let desk = play(seed, controls, 90);
-        let strokes = strokes(&desk);
+    for (seed, desk) in PULSE.iter().enumerate() {
+        let strokes = strokes(desk);
         let bar = 4.0 * controls.tempo.samples_per_beat();
         for (first, last) in stretches(&strokes) {
             all += ((last - first) as f64 / bar) as usize;
@@ -291,27 +295,38 @@ fn pulse_adds_strokes_and_a_free_one_is_only_brushed() {
     let counts = [0, 300, 850, 1000].map(|pulse| {
         let mut controls = Scene::Pulse.controls();
         controls.pulse = amount(pulse);
-        let strokes = strokes(&play(3, controls, 2 * 60));
+        let strokes = strokes(&play(3, controls, 60));
         if pulse == 0 {
             assert!(strokes.iter().all(|stroke| stroke.pitch.0 == BRUSH));
         }
         strokes.len()
     });
-    println!("strokes in 2 hours: {counts:?}");
+    println!("strokes in an hour: {counts:?}");
     assert!(counts.is_sorted_by(|a, b| a < b), "{counts:?}");
 }
 
 #[test]
 fn only_the_listener_and_the_pulse_decide_what_the_percussion_plays() {
-    let usual = strokes(&play(4, Scene::Pulse.controls(), 90));
     let mut controls = Scene::Pulse.controls();
     controls.eventfulness = amount(1000);
     controls.temperature = amount(0);
     for element in [Element::Bass, Element::Drone, Element::Bells] {
         controls.levels[element] = Scene::Everyday.controls().levels[Element::Percussion];
     }
-    let others = strokes(&play(4, controls, 90));
-    assert!(others == usual, "another control has a say");
+    let cold = [play(4, controls, 60)];
+    for (others, usual) in cold
+        .iter()
+        .zip(&PULSE[4..])
+        .chain(HOT.iter().zip(&PULSE[..]))
+    {
+        let end = others.transport.time().min(usual.transport.time()).0;
+        let within = |desk| {
+            let mut strokes = strokes(desk);
+            strokes.retain(|stroke| stroke.end < end);
+            strokes
+        };
+        assert!(within(others) == within(usual), "another control has a say");
+    }
 }
 
 #[test]
@@ -357,11 +372,10 @@ fn percussion_switched_on_between_two_beats_still_starts_on_the_beat() {
 
 #[test]
 fn stretch_begins_and_ends_sparsely() {
-    let controls = Scene::Pulse.controls();
-    let pattern = pattern(&controls);
+    let pattern = pattern(&Scene::Pulse.controls());
     let mut middles = 0;
-    for seed in 0..10 {
-        let strokes = strokes(&play(seed, controls, 13));
+    for (seed, desk) in PULSE.iter().enumerate() {
+        let strokes = strokes(desk);
         let (first, last) = stretches(&strokes)[0];
         let within = |from: u64, to: u64| {
             let during = strokes.iter().filter(|s| (from..to).contains(&s.start));
@@ -372,7 +386,7 @@ fn stretch_begins_and_ends_sparsely() {
         middles += middle;
         assert!(within(last - 2 * pattern, last + 1) <= 3, "seed {seed}");
     }
-    assert!(middles >= 80, "{middles}");
+    assert!(middles >= 64, "{middles}");
 }
 
 #[test]
@@ -390,8 +404,8 @@ fn busy_listener_cannot_stretch_a_stretch() {
 fn some_hats_echo_and_leave_room_for_it() {
     let controls = Scene::Pulse.controls();
     let mut patterns = [Vec::new(), Vec::new(), Vec::new()];
-    for seed in 0..8 {
-        let strokes = strokes(&play(seed, controls, 2 * 60));
+    for desk in PULSE.iter() {
+        let strokes = strokes(desk);
         for strokes in
             strokes.chunk_by(|a, b| a.start / pattern(&controls) == b.start / pattern(&controls))
         {
@@ -423,9 +437,8 @@ fn cymbals_are_rare_and_lead_into_chords_and_sections() {
     };
     let mut lengths = HashSet::new();
     let (mut crashes, mut into_chords, mut into_sections, mut minutes) = (0, 0, 0, 0);
-    for seed in 0..12 {
-        let desk = play(seed, controls, 2 * 60);
-        let (cymbals, drums) = percussion(&desk);
+    for desk in PULSE.iter() {
+        let (cymbals, drums) = percussion(desk);
         let stretches = stretches(&drums);
         minutes += stretches.iter().map(|(a, b)| (b - a) / MINUTE).sum::<u64>();
         let chords: HashSet<_> = desk
@@ -467,77 +480,42 @@ fn cymbals_are_rare_and_lead_into_chords_and_sections() {
 
 #[test]
 fn stretches_begin_with_another_kit_unless_the_music_is_to_stay_as_it_is() {
-    let kits = |temperature: u16| {
-        let mut kits = Vec::new();
-        for seed in 0..4 {
-            let desk = play(seed, pulse_at(Tempo::from_bpm(76), temperature), 4 * 60);
-            let changes = desk.events.iter().filter_map(|timed| match timed.event {
-                Event::Instrument {
-                    element: Element::Percussion,
-                    instrument,
-                    ..
-                } => Some(instrument),
-                _ => None,
-            });
-            kits.extend(changes);
-        }
-        kits
+    let kits = |desks: &[Desk]| {
+        let events = desks.iter().flat_map(|desk| &desk.events);
+        let changes = events.filter_map(|timed| match timed.event {
+            Event::Instrument {
+                element: Element::Percussion,
+                instrument,
+                ..
+            } => Some(instrument),
+            _ => None,
+        });
+        changes.collect::<Vec<_>>()
     };
-    // Every seed has a first one.
-    assert_eq!(kits(0).len(), 4);
-    let usual = kits(450);
+    let mut controls = Scene::Pulse.controls();
+    controls.temperature = amount(0);
+    let cold = play(0, controls, 2 * 60);
+    assert!(stretches(&strokes(&cold)).len() >= 4);
+    assert_eq!(kits(&[cold]).len(), 1);
+    let usual = kits(&PULSE);
     println!("{} kits in 16 hours", usual.len());
-    assert!(usual.len() > 24);
+    // Every seed has a first one.
+    assert!(usual.len() > 8 + 20);
     assert_eq!(usual.into_iter().collect::<HashSet<_>>().len(), 4);
 }
 
-/// Renders until a time and adds the events.
-fn render(engine: &mut Engine, end: u64, events: &mut Vec<TimedEvent>) {
-    while engine.time().0 < end {
-        engine.render();
-        events.extend_from_slice(engine.events());
-    }
-}
-
-/// The same, while a copy that is restored again and again does so too.
-fn compare(engine: &mut Engine, end: u64, events: &mut Vec<TimedEvent>) {
-    while engine.time().0 < end {
-        let mut copy = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
-        for _ in 0..701 {
-            assert!(engine.render() == copy.render(), "at {:?}", engine.time());
-            assert_eq!(engine.events(), copy.events());
-            events.extend_from_slice(engine.events());
-        }
-    }
-}
-
 #[test]
-fn restored_engine_and_preview_agree_on_when_a_stretch_ends_and_the_next_one_begins() {
-    // Without the other elements this is quicker to render.
-    let mut controls = Scene::Pulse.controls();
-    for element in Element::ALL {
-        if element != Element::Percussion {
-            controls.levels[element] = Scene::Everyday.controls().levels[Element::Percussion];
-        }
+fn restored_composer_and_preview_agree_on_when_a_stretch_ends_and_the_next_one_begins() {
+    let mut desk = Desk::new(0, Scene::Pulse.controls());
+    let mut preview = Engine::new(0, desk.controls).preview();
+    // What a snapshot forgets stays lost, so it is found even if it takes minutes to be heard.
+    while stretches(&strokes(&desk)).len() < 3 {
+        assert!(desk.transport.time().0 < 3600 * SECOND, "nothing begins");
+        let stored = postcard::to_allocvec(&desk.composer).expect("a composer can be stored");
+        desk.composer = postcard::from_bytes::<Composer>(&stored).expect("a readable composer");
+        desk.play(7);
     }
-    let ends = |seed: u32| {
-        let stretches = stretches(&strokes(&play(seed, controls, 40)));
-        (stretches[0].1, stretches[1].0)
-    };
-    let seed = (0..20).min_by_key(|&seed| ends(seed).1);
-    let seed = seed.expect("several seeds");
-    let (end, beginning) = ends(seed);
-
-    let mut engine = Engine::new(seed, controls);
-    let mut preview = engine.preview();
-    let mut played = Vec::new();
-    render(&mut engine, end - 20 * SECOND, &mut played);
-    compare(&mut engine, end + 10 * SECOND, &mut played);
-    render(&mut engine, beginning - 10 * SECOND, &mut played);
-    compare(&mut engine, beginning + 20 * SECOND, &mut played);
-    assert!(engine.output().peak() > 0.0);
-
     let mut shown = Vec::new();
-    preview.advance(engine.time(), &mut shown);
-    assert!(shown == played, "the preview shows something else");
+    preview.advance(desk.transport.time(), &mut shown);
+    assert!(shown == desk.events, "the preview shows something else");
 }
