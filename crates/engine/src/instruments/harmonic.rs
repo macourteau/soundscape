@@ -4,6 +4,11 @@
 //! that is opposite on the two sides, so that the partial leans slowly from one side to the other.
 //! A pair detuned in hertz sways equally slowly in every register, while detuning a whole waveform
 //! would make its upper partials tremble. The filter is a gain for each partial.
+//!
+//! Voices can differ a little in pitch and filter, and go through a curve one by one. The curve
+//! would turn a chord into tones between its notes.
+
+use std::f32::consts::LN_2;
 
 use serde::{Deserialize, Serialize};
 
@@ -11,7 +16,7 @@ use super::{Instrument, PARTIALS, Partial, Profile, held_note::HeldNote, profile
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoMut, flush},
     chance::Chance,
-    dsp::{LANES, SinePairs, Swells, centre_and_side, width_at},
+    dsp::{Curve, LANES, SinePairs, SlowHighPass, Swells, centre_and_side, width_at},
     event::{Note, NoteId},
     music::Music,
 };
@@ -22,11 +27,25 @@ const VOICES: usize = 10;
 /// Partials above this frequency are left out, well before they could fold back.
 const HIGHEST: f32 = 16_000.0;
 
+/// How far the voices are apart at a tolerance of 1, to either side: in cents, but never more than
+/// some hertz, and in octaves of the filter.
+///
+/// All partials of a voice move by the same number of hertz. Two voices on one note then beat less
+/// than once a second in every register, while a ratio would make their upper partials tremble.
+const CENTS_APART: f32 = 3.0;
+const HERTZ_APART: f32 = 0.35;
+const OCTAVES_APART: f32 = 0.12;
+
+/// Seconds in which a voice wanders from one end of its share of that to the other, about.
+const WANDERING: f32 = 12.0;
+
 /// The instrument.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Harmonic {
     voices: [Voice; VOICES],
     swells: Swells,
+    wandering: Swells,
+    high_pass: SlowHighPass,
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -68,14 +87,30 @@ impl Instrument for Harmonic {
     fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
         let samples = out.left.len();
         self.swells.advance(profile.motion_time, samples);
+        self.wandering.advance(WANDERING, samples);
         let tide = profile.tide(music.transport);
+        // The level belongs to the loudness of the instrument, not to its tone.
+        let curve = (profile.drive > 0.0)
+            .then(|| Curve::new(profile.drive / profile.level, profile.offset));
         let mut tones = [[0.0; BLOCK]; 2];
         for (index, voice) in self.voices.iter_mut().enumerate() {
-            if !voice.note.is_silent() {
-                let motion = |partial| self.swells.gain(index * PARTIALS + partial, profile.motion);
-                voice.render(profile, tide, motion, &mut tones, samples);
+            if voice.note.is_silent() {
+                continue;
+            }
+            let motion = |partial| self.swells.gain(index * PARTIALS + partial, profile.motion);
+            let apart = profile.tolerance * place(index, &self.wandering);
+            if let Some(curve) = curve {
+                let mut clean = [[0.0; BLOCK]; 2];
+                voice.render(profile, tide, motion, apart, &mut clean, samples);
+                add_bent(curve, &clean, &mut tones);
+            } else {
+                voice.render(profile, tide, motion, apart, &mut tones, samples);
             }
         }
+        // Also for a clean sound. If it stopped when a drive fades to nothing, its small shift of
+        // phase would end in a click.
+        self.high_pass
+            .process(tones.each_mut().map(|tone| &mut tone[..samples]));
         let [centre, side] = tones;
         let tones = centre.into_iter().zip(side);
         for ((left, right), (centre, side)) in out.left.iter_mut().zip(out.right).zip(tones) {
@@ -86,6 +121,29 @@ impl Instrument for Harmonic {
 
     fn is_silent(&self) -> bool {
         self.voices.iter().all(|voice| voice.note.is_silent())
+    }
+}
+
+/// Where a voice is between the ends of what sets voices apart, from -1 to 1. Half of it is fixed,
+/// and half wanders.
+fn place(voice: usize, wandering: &Swells) -> f32 {
+    /// Spreads any number of voices evenly.
+    const GOLDEN: f32 = 0.618_034;
+    let own = ((voice as f32 + 1.0) * GOLDEN).fract();
+    own + wandering.gain(voice, 1.0) - 1.0
+}
+
+/// Adds a sound that consists of a centre and a side tone to others, after a curve has bent what is
+/// heard on the left and what is heard on the right.
+fn add_bent(curve: Curve, clean: &[[f32; BLOCK]; 2], [centre, side]: &mut [[f32; BLOCK]; 2]) {
+    // The compiler finds vector instructions for this loop. It found none in one with indices, and
+    // driving basses, pads and drones then nearly doubled the time of the whole engine.
+    let clean = clean[0].iter().zip(&clean[1]);
+    for ((&middle, &apart), (centre, side)) in clean.zip(centre.iter_mut().zip(side)) {
+        let left = curve.at(middle + apart) * 0.5;
+        let right = curve.at(middle - apart) * 0.5;
+        *centre += left + right;
+        *side += left - right;
     }
 }
 
@@ -122,12 +180,13 @@ impl Voice {
         profile: &Profile,
         tide: f32,
         motion: impl Fn(usize) -> f32,
+        apart: f32,
         tones: &mut [[f32; BLOCK]; 2],
         samples: usize,
     ) {
         let seconds = samples as f32 / SAMPLE_RATE as f32;
         self.sweep = flush(self.sweep * (-4.6 * seconds / profile.sweep_time).exp());
-        let filter = profile.filter(profile.sweep * self.sweep + tide);
+        let filter = profile.filter(profile.sweep * self.sweep + tide + apart * OCTAVES_APART);
         // The first partial keeps its level, so that a darker sound is not a quieter one and high
         // notes are as strong as low ones.
         let makeup = filter.gain(self.groups[0].hertz[0]).recip();
@@ -135,6 +194,8 @@ impl Voice {
         for (group, partials) in self.groups.iter_mut().zip(profile.partials.chunks(LANES)) {
             group.follow(partials, self.hertz);
         }
+        let cent = self.hertz * LN_2 / 1200.0;
+        let shift = apart * (CENTS_APART * cent).min(HERTZ_APART);
         for (index, group) in self.groups.iter_mut().enumerate() {
             let mut gains = [[0.0; LANES]; 2];
             for lane in 0..LANES {
@@ -146,7 +207,7 @@ impl Voice {
                 gains[1][lane] = gain * side;
             }
             let tones = tones.each_mut().map(|tone| &mut tone[..samples]);
-            group.sines.render(gains, tones);
+            group.sines.render(gains, shift.into(), tones);
             group.fade(seconds);
         }
     }
@@ -184,7 +245,10 @@ impl Group {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instruments::{InstrumentId, harmonics, testing::Player};
+    use crate::{
+        instruments::{InstrumentId, harmonics, testing::Player},
+        test_sound::{Recording, level_at},
+    };
 
     /// A plain player of this method, with only the changes given.
     fn player(profile: &Profile) -> Player {
@@ -358,5 +422,92 @@ mod tests {
         let [low, high] = differences(1.0);
         assert!((0.1..0.35).contains(&low), "{low}");
         assert!((0.6..1.0).contains(&high), "{high}");
+    }
+
+    /// Three seconds of a chord, driven hard into an uneven curve, after a second to settle.
+    fn driven(pitches: &[u8], level: f32) -> Recording {
+        let mut player = player(&Profile {
+            level,
+            drive: 1.0,
+            offset: 0.3,
+            ..Profile::PLAIN
+        });
+        for &pitch in pitches {
+            player.press(pitch);
+        }
+        player.play(1.0);
+        player.play(3.0)
+    }
+
+    #[test]
+    fn curve_makes_harmonics_but_no_tones_between_the_notes() {
+        const A: f64 = 220.0;
+        const D: f64 = 293.664_8;
+        let heard = driven(&[57, 62], 0.1);
+        let level = |hertz| level_at(&heard.left, hertz) - level_at(&heard.left, A);
+        for harmonic in [2.0 * A, 2.0 * D] {
+            assert!((-20.0..-12.0).contains(&level(harmonic)), "{harmonic}");
+        }
+        for between in [D - A, D + A, 2.0 * A - D, 2.0 * D - A] {
+            assert!(level(between) < -90.0, "{between}: {}", level(between));
+        }
+        // The constant that an uneven curve adds is gone.
+        let mean = heard.left.iter().sum::<f32>() / heard.left.len() as f32;
+        assert!(mean.abs() < 1e-5, "{mean}");
+    }
+
+    #[test]
+    fn level_does_not_change_what_the_curve_does() {
+        let [quiet, loud] = [0.05, 0.5].map(|level| driven(&[57], level));
+        for (quiet, loud) in quiet.left.iter().zip(&loud.left) {
+            assert!((quiet * 10.0 - loud).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn drive_can_fade_to_nothing_without_a_click() {
+        let mut player = player(&Profile {
+            drive: 1e-3,
+            offset: 0.3,
+            ..Profile::PLAIN
+        });
+        player.press(33);
+        player.play(1.0);
+        let before = player.play(0.5);
+        let usual = before.steepest();
+        player.profile.drive = 0.0;
+        let across = before.then(player.play(0.1)).steepest();
+        assert!(across < usual * 1.1, "{usual} {across}");
+    }
+
+    #[test]
+    fn tolerance_sets_voices_apart_so_little_that_they_never_tremble() {
+        /// Repeats one note, and returns how far the level of a partial moves and how far it
+        /// moves in a quarter of a second, as shares of the highest.
+        fn movement(tolerance: f32, pitch: u8, partial: f64) -> [f32; 2] {
+            let mut player = player(&Profile {
+                partials: harmonics(&[1.0, 0.0, 0.0, 1.0]),
+                tolerance,
+                ..Profile::PLAIN
+            });
+            player.press(pitch);
+            player.press(pitch);
+            player.play(1.0);
+            let hertz = partial * 440.0 * ((f64::from(pitch) - 69.0) / 12.0).exp2();
+            let levels: Vec<_> = (0..80)
+                .map(|_| player.play(0.25).amplitude(hertz))
+                .collect();
+            let highest = levels.iter().copied().fold(0.0, f32::max);
+            let lowest = levels.iter().copied().fold(f32::MAX, f32::min);
+            let steps = levels.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+            [highest - lowest, steps.fold(0.0, f32::max)].map(|change| change / highest)
+        }
+        for (pitch, partial) in [(45, 1.0), (57, 4.0), (81, 1.0), (81, 4.0)] {
+            assert!(movement(0.0, pitch, partial)[0] < 0.01);
+            let [far, fast] = movement(1.0, pitch, partial);
+            println!("{pitch}, partial {partial}: {far} {fast}");
+            // A beat of 0.7 Hz changes by half in a quarter of a second.
+            assert!(far > 0.5 && fast < 0.55, "{pitch}, {partial}: {far} {fast}");
+        }
     }
 }

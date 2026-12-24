@@ -27,7 +27,7 @@ pub(crate) struct SinePairs {
 struct Sines {
     cos: [f64; LANES],
     sin: [f64; LANES],
-    /// The turn made with each sample.
+    /// The turn made with each sample at the frequency they are tuned to.
     turn_cos: [f64; LANES],
     turn_sin: [f64; LANES],
 }
@@ -51,28 +51,34 @@ impl SinePairs {
     }
 
     /// Adds the next samples of the first and of the second sines to `out`, two stretches of the same
-    /// length. Meanwhile the gains move in a straight line to new values.
-    pub(crate) fn render(&mut self, gains: [[f32; LANES]; 2], out: [&mut [f32]; 2]) {
+    /// length. Meanwhile the gains move in a straight line to new values, and every sine is `shift`
+    /// hertz above the frequency it is tuned to.
+    pub(crate) fn render(&mut self, gains: [[f32; LANES]; 2], shift: f64, out: [&mut [f32]; 2]) {
         let samples = out[0].len();
         let from = std::mem::replace(&mut self.gains, gains);
+        let (sin, cos) = (TAU * shift / f64::from(SAMPLE_RATE)).sin_cos();
+        let further = ([cos; LANES], [sin; LANES]);
+        let turns = self
+            .rows
+            .each_ref()
+            .map(|sines| multiply((sines.turn_cos, sines.turn_sin), further));
         let mut every = from.iter().chain(&gains).flatten();
         if every.any(|&gain| gain > INAUDIBLE) {
             let steps = array::from_fn(|row| {
                 array::from_fn(|lane| (gains[row][lane] - from[row][lane]) / samples as f32)
             });
-            let points = self.rows.each_ref().map(Points::new);
+            let points = array::from_fn(|row| Points::new(&self.rows[row], &turns[row]));
             Points::add(&points, from, steps, out);
         }
-        for sines in &mut self.rows {
-            sines.skip(samples);
+        for (sines, turn) in self.rows.iter_mut().zip(turns) {
+            sines.skip(samples, turn);
         }
     }
 }
 
 impl Sines {
-    /// Moves on by some samples: multiplies by that power of the turn.
-    fn skip(&mut self, samples: usize) {
-        let mut turn = (self.turn_cos, self.turn_sin);
+    /// Moves on by some samples: multiplies by that power of the turn made with each.
+    fn skip(&mut self, samples: usize, mut turn: Turns) {
         let mut left = samples;
         while left > 0 {
             if left & 1 == 1 {
@@ -96,13 +102,13 @@ struct Points {
 }
 
 impl Points {
-    fn new(sines: &Sines) -> Self {
+    fn new(sines: &Sines, turn: &Turns) -> Self {
         let single = |values: [f64; LANES]| values.map(|value| value as f32);
         Self {
             cos: single(sines.cos),
             sin: single(sines.sin),
-            turn_cos: single(sines.turn_cos),
-            turn_sin: single(sines.turn_sin),
+            turn_cos: single(turn.0),
+            turn_sin: single(turn.1),
         }
     }
 
@@ -156,29 +162,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn follows_the_exact_sine_however_time_is_divided() {
+    fn follows_the_exact_sine_however_time_is_divided_and_pitch_shifted() {
         const HERTZ: [f64; 2] = [440.3, 7001.7];
         const GAIN: [f64; 2] = [0.5, 0.25];
         let mut pairs = SinePairs::default();
         pairs.tune(5, HERTZ);
-        pairs.place(5, [0.25, 0.0]);
+        let mut cycles = [0.25, 0.0];
+        pairs.place(5, cycles);
         let gains =
             GAIN.map(|gain| array::from_fn(|lane| if lane == 5 { gain as f32 } else { 0.0 }));
         let mut time = 0;
         let stretches = [100, 1, 128, 37, 90].into_iter().cycle();
-        for stretch in stretches.take(4000) {
+        let shifts = [0.0, 0.3, -0.35].into_iter().cycle();
+        for (stretch, shift) in stretches.zip(shifts).take(4000) {
             let mut rows = [[0.0; 128]; 2];
-            pairs.render(gains, rows.each_mut().map(|row| &mut row[..stretch]));
-            for (((row, hertz), gain), phase) in rows.iter().zip(HERTZ).zip(GAIN).zip([0.25, 0.0]) {
+            pairs.render(gains, shift, rows.each_mut().map(|row| &mut row[..stretch]));
+            for (((row, hertz), gain), cycles) in rows.iter().zip(HERTZ).zip(GAIN).zip(&mut cycles)
+            {
                 for (index, &sample) in row[..stretch].iter().enumerate() {
-                    let cycles = hertz * f64::from(time + index as u32) / f64::from(SAMPLE_RATE);
                     // The gains arrive at their value during the first stretch.
                     let arrived = (f64::from(time + index as u32 + 1) / 100.0).min(1.0);
-                    let exact = arrived * gain * (TAU * (cycles + phase)).sin();
+                    let exact = arrived * gain * (TAU * *cycles).sin();
                     assert!(
                         (f64::from(sample) - exact).abs() < 1e-5,
                         "{hertz} at {time}"
                     );
+                    *cycles = (*cycles + (hertz + shift) / f64::from(SAMPLE_RATE)).fract();
                 }
             }
             time += stretch as u32;
