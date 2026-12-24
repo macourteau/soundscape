@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use common::{Desk, Played, SECOND, amount, level};
 use soundscape_engine::{
@@ -17,10 +17,15 @@ use soundscape_engine::{
 
 const MINUTE: u64 = 60 * SECOND;
 
-/// The keys of the drums in General MIDI: bass drum, side stick and cabasa.
+/// The keys of the drums and cymbals: in General MIDI bass drum, side stick, closed and pedal
+/// hi-hat, crash and cabasa. It has none for the reverse crash.
 const THUD: u8 = 36;
 const TAP: u8 = 37;
+const HAT: u8 = 42;
+const ECHOING_HAT: u8 = 44;
+const CRASH: u8 = 49;
 const BRUSH: u8 = 69;
+const REVERSE_CRASH: u8 = 88;
 
 fn play(seed: u32, controls: Controls, minutes: u64) -> Desk {
     let mut desk = Desk::new(seed, controls);
@@ -28,9 +33,16 @@ fn play(seed: u32, controls: Controls, minutes: u64) -> Desk {
     desk
 }
 
+/// The strokes of the drums, which follow the pattern.
 fn strokes(desk: &Desk) -> Vec<Played> {
+    percussion(desk).1
+}
+
+/// The cymbals, which are rare, and the drums.
+fn percussion(desk: &Desk) -> (Vec<Played>, Vec<Played>) {
     let played = desk.transcript();
-    played.of(Element::Percussion).copied().collect()
+    let played = played.of(Element::Percussion).copied();
+    played.partition(|stroke| [CRASH, REVERSE_CRASH].contains(&stroke.pitch.0))
 }
 
 /// The length of a pattern in samples.
@@ -89,7 +101,10 @@ fn nothing_else_enters_leaves_or_changes_near_the_ends_of_a_stretch() {
         let controls = pulse_at(Tempo::from_bpm(76), 1000);
         let desk = play(seed, controls, 4 * 60);
         let changes = desk.events.iter().filter_map(|timed| match timed.event {
-            Event::Instrument { .. } if timed.time.0 > 0 => Some(timed.time.0),
+            // A stretch may begin with another kit.
+            Event::Instrument { element, .. } if element != Element::Percussion => {
+                Some(timed.time.0).filter(|&time| time > 0)
+            }
             _ => None,
         });
         let changes: Vec<_> = changes.collect();
@@ -120,6 +135,8 @@ fn every_pattern_of_a_stretch_has_a_stroke_on_the_grid() {
     let controls = Scene::Pulse.controls();
     let desk = play(5, controls, 3 * 60);
     let strokes = strokes(&desk);
+    let bass = desk.transcript();
+    let bass: HashSet<_> = bass.of(Element::Bass).map(|note| note.start).collect();
     let mut keys = HashSet::new();
     for pair in strokes.windows(2) {
         let gap = pair[1].start - pair[0].start;
@@ -127,18 +144,79 @@ fn every_pattern_of_a_stretch_has_a_stroke_on_the_grid() {
         // Never within the range in which regular changes tremble.
         assert!(gap >= SECOND * 3 / 10, "{gap}");
     }
-    let bass = desk.transcript();
-    let bass: HashSet<_> = bass.of(Element::Bass).map(|note| note.start).collect();
     let half_beat = controls.tempo.samples_per_beat() / 2.0;
     for stroke in &strokes {
         let from_grid = (stroke.start as f64 / half_beat).fract() * half_beat;
-        assert!(from_grid < 1.0 || half_beat - from_grid < 1.0);
+        let is_even = from_grid < 1.0 || half_beat - from_grid < 1.0;
+        assert!(is_even || bass.contains(&stroke.start));
         keys.insert(stroke.pitch.0);
     }
-    assert_eq!(keys, HashSet::from([THUD, TAP, BRUSH]));
-    let first_beat = |stroke: &&Played| stroke.start % pattern(&controls) < 2;
-    assert_eq!(strokes.iter().filter(first_beat).count(), 0);
-    assert!(!bass.is_empty());
+    assert_eq!(keys, HashSet::from([THUD, TAP, HAT, ECHOING_HAT, BRUSH]));
+}
+
+/// The start in beats of every stroke or note, by the bar it is in.
+fn by_bar(notes: &[Played], controls: &Controls) -> HashMap<u64, Vec<(u8, f64)>> {
+    let mut bars: HashMap<_, Vec<_>> = HashMap::new();
+    for note in notes {
+        let beats = note.start as f64 / controls.tempo.samples_per_beat();
+        // Notes start on the first sample after their beat.
+        let beats = (beats * 1000.0).floor() / 1000.0;
+        let bar = bars.entry((beats / 4.0) as u64).or_default();
+        bar.push((note.pitch.0, beats % 4.0));
+    }
+    bars
+}
+
+#[test]
+fn low_drum_marks_the_bars_and_goes_with_the_bass() {
+    let controls = Scene::Pulse.controls();
+    let is_near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    let (mut all, mut marked, mut low, mut together, mut uneven) = (0, 0, 0, 0, 0);
+    for seed in 0..12 {
+        let desk = play(seed, controls, 90);
+        let strokes = strokes(&desk);
+        let bar = 4.0 * controls.tempo.samples_per_beat();
+        for (first, last) in stretches(&strokes) {
+            all += ((last - first) as f64 / bar) as usize;
+        }
+        let strokes = by_bar(&strokes, &controls);
+        let bass: Vec<_> = desk.transcript().of(Element::Bass).copied().collect();
+        let bass = by_bar(&bass, &controls);
+        for (bar, strokes) in strokes {
+            let notes = bass.get(&bar).map_or(&[][..], Vec::as_slice);
+            let has_note = |beat| notes.iter().any(|&(_, note)| is_near(note, beat));
+            let is_low = |&(key, beat): &(u8, f64)| (key == THUD).then_some(beat);
+            marked += usize::from(strokes.iter().filter_map(is_low).any(|beat| beat < 0.01));
+            for beat in strokes.iter().filter_map(is_low) {
+                low += 1;
+                together += usize::from(has_note(beat));
+                assert!(has_note(beat) || is_near(beat % 2.0, 0.0), "{seed}: {beat}");
+            }
+            if notes
+                .iter()
+                .any(|&(_, note)| !is_near(note * 2.0, (note * 2.0).round()))
+            {
+                uneven += 1;
+                assert!(
+                    strokes
+                        .iter()
+                        .all(|&(_, beat)| beat < 0.01 || has_note(beat))
+                );
+            }
+        }
+    }
+    let share = |part: usize, whole: usize| part as f64 / whole as f64;
+    println!(
+        "{:.2} of {all} bars begin with the low drum",
+        share(marked, all)
+    );
+    println!(
+        "{:.2} of its strokes are with the bass, {uneven} bars are uneven",
+        share(together, low)
+    );
+    assert!(share(marked, all) > 0.75);
+    assert!(share(together, low) > 0.75);
+    assert!(uneven > 20);
 }
 
 #[test]
@@ -214,6 +292,7 @@ fn percussion_switched_on_between_two_beats_still_starts_on_the_beat() {
 fn stretch_begins_and_ends_sparsely() {
     let controls = Scene::Pulse.controls();
     let pattern = pattern(&controls);
+    let mut middles = 0;
     for seed in 0..10 {
         let strokes = strokes(&play(seed, controls, 13));
         let (first, last) = stretches(&strokes)[0];
@@ -222,9 +301,11 @@ fn stretch_begins_and_ends_sparsely() {
             during.count()
         };
         let middle = within(first + 5 * pattern, first + 8 * pattern);
-        assert!(within(0, 3 * pattern) <= 3 && middle >= 6, "seed {seed}");
+        assert!(within(0, 3 * pattern) <= 3 && middle >= 3, "seed {seed}");
+        middles += middle;
         assert!(within(last - 2 * pattern, last + 1) <= 3, "seed {seed}");
     }
+    assert!(middles >= 80, "{middles}");
 }
 
 #[test]
@@ -236,6 +317,111 @@ fn busy_listener_cannot_stretch_a_stretch() {
     }
     let (first, last) = stretches(&strokes(&desk))[0];
     assert!((11 * MINUTE..=12 * MINUTE).contains(&(last - first)));
+}
+
+#[test]
+fn some_hats_echo_and_leave_room_for_it() {
+    let controls = Scene::Pulse.controls();
+    let mut patterns = [Vec::new(), Vec::new(), Vec::new()];
+    for seed in 0..8 {
+        let strokes = strokes(&play(seed, controls, 2 * 60));
+        for strokes in
+            strokes.chunk_by(|a, b| a.start / pattern(&controls) == b.start / pattern(&controls))
+        {
+            let has = |key| strokes.iter().any(|stroke| stroke.pitch.0 == key);
+            assert!(!has(HAT) || !has(ECHOING_HAT));
+            let kind = usize::from(has(HAT)) + 2 * usize::from(has(ECHOING_HAT));
+            patterns[kind].push(strokes.len());
+        }
+    }
+    let count = patterns.iter().map(Vec::len).sum::<usize>();
+    let shares = patterns
+        .each_ref()
+        .map(|kind| kind.len() as f64 / count as f64);
+    println!("patterns without hats, with hats and with echoing ones: {shares:.2?}");
+    assert!(shares.iter().all(|&share| share > 0.1));
+    let mean = |kind: &Vec<usize>| kind.iter().sum::<usize>() as f64 / kind.len() as f64;
+    let [_, with_hats, echoing] = patterns.each_ref().map(mean);
+    println!("strokes in one: {with_hats:.1} with hats, {echoing:.1} with echoing ones");
+    assert!(echoing < with_hats * 0.6);
+}
+
+#[test]
+fn cymbals_are_rare_and_lead_into_chords_and_sections() {
+    let controls = Scene::Pulse.controls();
+    let pattern = 8.0 * controls.tempo.samples_per_beat();
+    let is_at = |time: u64, length: f64| {
+        let away = time as f64 % length;
+        away.min(length - away) < 2.0
+    };
+    let mut lengths = HashSet::new();
+    let (mut crashes, mut into_chords, mut into_sections, mut minutes) = (0, 0, 0, 0);
+    for seed in 0..12 {
+        let desk = play(seed, controls, 2 * 60);
+        let (cymbals, drums) = percussion(&desk);
+        let stretches = stretches(&drums);
+        minutes += stretches.iter().map(|(a, b)| (b - a) / MINUTE).sum::<u64>();
+        let chords: HashSet<_> = desk
+            .events
+            .iter()
+            .filter(|timed| matches!(timed.event, Event::Harmony(_)))
+            .map(|timed| timed.time.0)
+            .collect();
+        for cymbal in cymbals {
+            if cymbal.pitch.0 == CRASH {
+                crashes += 1;
+                // The drums are thin then, so the first of them can come later.
+                let begins =
+                    |&(first, _): &(u64, u64)| cymbal.start.abs_diff(first) as f64 <= 2.0 * pattern;
+                assert!(is_at(cymbal.start, pattern));
+                assert!(is_at(cymbal.start, 32.0 * pattern) || stretches.iter().any(begins));
+            } else {
+                let beats = (cymbal.end - cymbal.start) as f64 / controls.tempo.samples_per_beat();
+                assert!((2.9..8.1).contains(&beats), "{beats}");
+                lengths.insert(beats.round() as u8);
+                let leads_into_chord = chords.contains(&cymbal.end);
+                into_chords += usize::from(leads_into_chord);
+                into_sections += usize::from(!leads_into_chord);
+                assert!(leads_into_chord || is_at(cymbal.end, 32.0 * pattern));
+            }
+        }
+    }
+    println!(
+        "{crashes} crashes, {into_chords} reverse crashes into chords, {into_sections} into sections in {minutes} minutes"
+    );
+    assert!(crashes.min(into_chords).min(into_sections) >= 5);
+    let all = crashes + into_chords + into_sections;
+    assert!(
+        (2..=5).contains(&(minutes as usize / all)),
+        "{all} in {minutes} minutes"
+    );
+    assert!(lengths.len() >= 5, "{lengths:?}");
+}
+
+#[test]
+fn stretches_begin_with_another_kit_unless_the_music_is_to_stay_as_it_is() {
+    let kits = |temperature: u16| {
+        let mut kits = Vec::new();
+        for seed in 0..4 {
+            let desk = play(seed, pulse_at(Tempo::from_bpm(76), temperature), 4 * 60);
+            let changes = desk.events.iter().filter_map(|timed| match timed.event {
+                Event::Instrument {
+                    element: Element::Percussion,
+                    instrument,
+                    ..
+                } => Some(instrument),
+                _ => None,
+            });
+            kits.extend(changes);
+        }
+        kits
+    };
+    // Every seed has a first one.
+    assert_eq!(kits(0).len(), 4);
+    let usual = kits(450);
+    println!("{} kits in 16 hours", usual.len());
+    assert!(usual.len() > 24);
+    assert_eq!(usual.into_iter().collect::<HashSet<_>>().len(), 4);
 }
 
 /// Renders until a time and adds the events.

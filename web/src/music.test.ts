@@ -33,5 +33,10 @@ test('the colour of a chord depends on its place in the key, not on the key', ()
 
 test('every element has its own instruments', () => {
   expect(instrumentsOf('bass')).toEqual(['round', 'rubber', 'sub']);
-  expect(instrumentsOf('percussion')).toEqual(['feltDrums', 'handDrums']);
+  expect(instrumentsOf('percussion')).toEqual([
+    'feltDrums',
+    'handDrums',
+    'paperDrums',
+    'woodDrums',
+  ]);
 });

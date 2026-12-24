@@ -148,9 +148,12 @@ impl Cast {
     ) -> Option<Turn> {
         let suitable = suitable(element, controls);
         let mut heard = controls.is_on(element) && !suitable.is_empty();
+        let mut comes_back = false;
         if element == Element::Percussion {
+            comes_back = heard && self.stretches.is_resting();
             let may_change = now - self.last_change >= SPACING;
             heard = self.stretches.follow(now, heard, may_change, chance);
+            comes_back &= heard;
         }
         if self.heard[element] != heard {
             self.heard[element] = heard;
@@ -159,7 +162,18 @@ impl Cast {
         if !heard {
             return None;
         }
+        let kits = comes_back.then(|| self.other_kits(now, controls, chance));
         let part = &mut self.parts[element];
+        if let (Some(part), Some(kits)) = (part.as_mut(), kits.flatten())
+            && let Some(instrument) = pick(kits, chance, element, part.turn + 1)
+        {
+            part.turn_to(instrument, false, now);
+            return Some(Turn {
+                element,
+                instrument,
+                gradual: false,
+            });
+        }
         let returning = part
             .as_ref()
             .and_then(|part| part.displaced(now))
@@ -224,6 +238,29 @@ impl Cast {
             instrument,
             gradual,
         })
+    }
+
+    /// The kits to choose from for a stretch that begins after a rest, if it gets another one. That
+    /// is no change of its own, because the percussion enters anyway. The temperature decides how
+    /// often it happens: mostly at the usual one, and never at zero.
+    fn other_kits(
+        &self,
+        now: SampleTime,
+        controls: MusicalControls<'_>,
+        chance: Chance,
+    ) -> Option<InstrumentSet> {
+        let others = self.others(Element::Percussion, controls)?;
+        let kits = if let Pull::Towards(moment) = controls.course().pull(now, INSTRUMENTS_LEAVE) {
+            others.common(moment.instruments)
+        } else {
+            let turn = self.part(Element::Percussion)?.turn;
+            let draw = chance.choose(Element::Percussion, turn.into(), "another kit", 1000);
+            if draw >= 2 * u32::from(controls.temperature().thousandths()) {
+                return None;
+            }
+            others
+        };
+        (!kits.is_empty()).then_some(kits)
     }
 
     /// The other instruments that an element may change to, if it is heard.
