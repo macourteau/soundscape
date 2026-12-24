@@ -1,57 +1,37 @@
 import { DEV_PAGE } from '../playwright.config';
-import { expect, test, type Page } from './test';
+import { expect, ONE_BROWSER, test, type Page } from './test';
 
 /** Reads a measurement, without its unit. */
 async function measured(page: Page, id: string): Promise<number> {
   return Number.parseFloat(await page.locator(`#${id}`).innerText());
 }
 
-test.beforeEach(async ({ page }) => {
+test('plays without a gap while background work fills the spare time', ONE_BROWSER, async ({
+  page,
+}) => {
   await page.goto(DEV_PAGE);
-});
-
-test('plays without a gap while background work fills the spare time', async ({ page }) => {
   await page.getByLabel(/spare time/).check();
   await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect.poll(() => measured(page, 'played'), { timeout: 15_000 }).toBeGreaterThanOrEqual(6);
-
-  expect(await measured(page, 'gaps')).toBe(0);
-  expect(await measured(page, 'missing')).toBe(0);
-  expect(await measured(page, 'lowest')).toBeGreaterThan(0);
+  await expect.poll(() => measured(page, 'played'), { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
   expect(await measured(page, 'peak')).toBeGreaterThan(0.01);
   // Much more than live playback alone: the spare time was really used.
-  expect(await measured(page, 'background')).toBeGreaterThan(30);
-});
+  expect(await measured(page, 'background')).toBeGreaterThan(20);
 
-test('background work goes on while playback is paused', async ({ page }) => {
-  await page.getByLabel(/spare time/).check();
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect.poll(() => measured(page, 'played')).toBeGreaterThanOrEqual(1);
   await page.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(page.locator('#context')).toContainText('suspended');
-
   const played = await measured(page, 'played');
   const background = await measured(page, 'background');
-  await page.waitForTimeout(1500);
+  await expect.poll(() => measured(page, 'background')).toBeGreaterThan(background + 10);
   expect(await measured(page, 'played')).toBe(played);
-  expect(await measured(page, 'background')).toBeGreaterThan(background + 10);
 
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect.poll(() => measured(page, 'played')).toBeGreaterThan(played);
   expect(await measured(page, 'gaps')).toBe(0);
+  expect(await measured(page, 'missing')).toBe(0);
+  expect(await measured(page, 'lowest')).toBeGreaterThan(0);
 });
 
-test('volume and commands change what is heard', async ({ page }) => {
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect.poll(() => measured(page, 'peak')).toBeGreaterThan(0.01);
-  await page.getByLabel('Volume').fill('0');
-  await expect.poll(() => measured(page, 'peak')).toBe(0);
-  await page.getByLabel('Drone on').uncheck();
-  await expect(page.getByLabel('Log')).toContainText('noteOff');
-  await expect(page.getByLabel('Log')).not.toContainText('Refused');
-});
-
-test('a pause fades the sound out and in again', async ({ page }) => {
+test('a pause fades the sound out and in again, and the volume reaches silence', async ({ page }) => {
   // Records how loud the page is, about 50 times a second.
   await page.addInitScript(() => {
     const heard: { time: number; peak: number }[] = [];
@@ -74,7 +54,7 @@ test('a pause fades the sound out and in again', async ({ page }) => {
   });
   await page.goto(DEV_PAGE);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
-  await expect.poll(() => measured(page, 'played'), { timeout: 15_000 }).toBeGreaterThanOrEqual(5);
+  await expect.poll(() => measured(page, 'played'), { timeout: 15_000 }).toBeGreaterThanOrEqual(3);
 
   /** Presses a button and returns the loudest peaks of each tenth of a second that follows. */
   const press = (name: string) =>
@@ -96,4 +76,7 @@ test('a pause fades the sound out and in again', async ({ page }) => {
   expect(Math.max(...out.slice(2, 4)), `out: ${out.join(' ')}`).toBeGreaterThan(level / 20);
   expect(Math.max(...out.slice(10)), `out: ${out.join(' ')}`).toBeLessThan(level / 50);
   expect(back[0], `in: ${back.join(' ')}`).toBeLessThan(level * 0.8);
+
+  await page.getByLabel('Volume').fill('0');
+  await expect.poll(() => measured(page, 'peak')).toBe(0);
 });

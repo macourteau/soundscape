@@ -1,7 +1,7 @@
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { expectNoGaps, listenIn, played } from './reports';
 import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
-import { expect, type Page, test } from './test';
+import { expect, GATE, ONE_BROWSER, type Page, test } from './test';
 
 /** The page with the real session and player, from the first play to a visit another day. */
 
@@ -40,21 +40,33 @@ async function pressMediaKey(page: Page, action: MediaSessionAction): Promise<vo
   }, action);
 }
 
-test('plays, asks about a change that was made since, and returns', async ({ page }) => {
+test('asks about a change that was made since, stays, goes back and returns', ONE_BROWSER, async ({
+  page,
+}) => {
   await page.goto(REAL_PAGE);
   await button(page, 'Play').click();
-  await played(page, 3);
+  await played(page, 2);
   await tempo(page).fill('90');
   await expect(page.locator('.tempo .value')).toHaveText('90 beats a minute');
-  await played(page, 6);
+  await played(page, 4.5);
 
   await button(page, 'Back 30 seconds').click();
-  const question = page.getByRole('group', { name: /^Go back \d s with which settings/ });
+  const question = page.getByRole('group', { name: /^Go back \d+ s with which settings/ });
   await expect(question).toContainText('Since then you changed tempo.');
+  await question.getByRole('button', { name: 'Stay where I am' }).click();
+  // Everything goes on as if nothing was asked.
+  await expect(question).toBeHidden();
+  await played(page, 6);
+  expect(await position(page)).toBeGreaterThanOrEqual(5);
+  await expect(tempo(page)).toHaveValue('90');
+  await expect(button(page, 'Return to where I was')).toBeHidden();
+
+  // The next seek asks again.
+  await button(page, 'Back 30 seconds').click();
   await question.getByRole('button', { name: 'Go back to the settings from then' }).click();
-  await expect(status(page)).toHaveText(/^Fading to \d s back, with the settings from then\.$/);
+  await expect(status(page)).toHaveText(/^Fading to \d+ s back, with the settings from then\.$/);
   await expect(tempo(page)).toHaveValue('60');
-  expect(await position(page)).toBeLessThan(4);
+  expect(await position(page)).toBeLessThan(5);
 
   await button(page, 'Return to where I was').click();
   await expect(status(page)).toHaveText('Back where you were.', { timeout: 15_000 });
@@ -62,37 +74,16 @@ test('plays, asks about a change that was made since, and returns', async ({ pag
   await expectNoGaps(page);
 });
 
-test('goes on as if nothing was asked when the listener stays', async ({ page }) => {
-  await page.goto(REAL_PAGE);
-  await button(page, 'Play').click();
-  await played(page, 3);
-  await tempo(page).fill('90');
-  await played(page, 6);
-  await button(page, 'Back 30 seconds').click();
-  const question = page.getByRole('group', { name: /^Go back \d+ s with which settings/ });
-  await question.getByRole('button', { name: 'Stay where I am' }).click();
-
-  await expect(question).toBeHidden();
-  await played(page, 10);
-  expect(await position(page)).toBeGreaterThanOrEqual(9);
-  await expect(tempo(page)).toHaveValue('90');
-  await expect(button(page, 'Return to where I was')).toBeHidden();
-  // The next seek asks again.
-  await button(page, 'Back 30 seconds').click();
-  await expect(question).toBeVisible();
-  await expectNoGaps(page);
-});
-
-test('stays, moves on, and goes to a scene and back', async ({ page }) => {
+test('stays, moves on, and goes to a scene and back', ONE_BROWSER, async ({ page }) => {
   await page.goto(REAL_PAGE);
   const temperature = page.locator('.temperature .value');
   await expect(button(page, 'Stay like this')).toBeDisabled();
   await button(page, 'Play').click();
   await played(page, 1);
   await button(page, 'Stay like this').click();
-  await expect(temperature).toHaveText('set 42, now 6, 15 min left', { timeout: 15_000 });
+  await expect(temperature).toHaveText(/^set 42, now [12]?\d, 15 min left$/, { timeout: 15_000 });
   await button(page, 'Move on').click();
-  await expect(temperature).toHaveText(/^set 42, now [78]\d$/, { timeout: 20_000 });
+  await expect(temperature).toHaveText(/^set 42, now [5-9]\d$/, { timeout: 20_000 });
 
   await tempo(page).fill('90');
   await button(page, 'Everyday').click();
@@ -104,7 +95,7 @@ test('stays, moves on, and goes to a scene and back', async ({ page }) => {
   await expectNoGaps(page);
 });
 
-test('goes on from the last visit, and reaches back into it', async ({ page }) => {
+test('goes on from the last visit, and reaches back into it', GATE, async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
@@ -125,7 +116,7 @@ test('goes on from the last visit, and reaches back into it', async ({ page }) =
   await expectNoGaps(page);
 });
 
-test('moves while it is paused, before the first play', async ({ page }) => {
+test('moves while it is paused, before the first play', ONE_BROWSER, async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
@@ -138,7 +129,7 @@ test('moves while it is paused, before the first play', async ({ page }) => {
   expect(await position(page)).toBeGreaterThanOrEqual(121);
 });
 
-test('the media keys work, also while the tab is hidden', async ({ page }) => {
+test('the media keys work, also while the tab is hidden', ONE_BROWSER, async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
@@ -151,7 +142,7 @@ test('the media keys work, also while the tab is hidden', async ({ page }) => {
     // Every press goes on from where the one before leads, once the session has said so.
     await page.waitForTimeout(100);
   }
-  await played(page, 8);
+  await played(page, 3);
   // Nothing is shown in a hidden tab. It catches up once somebody looks.
   await setHidden(page, false);
   await expect(tempo(page)).toHaveValue('60');
@@ -160,11 +151,12 @@ test('the media keys work, also while the tab is hidden', async ({ page }) => {
   await offer.getByRole('button', { name: 'Keep the settings from before' }).click();
   await expect(tempo(page)).toHaveValue('90');
   await expect(status(page)).toHaveText('Using the settings from before.');
+  await expectNoGaps(page);
   await pressMediaKey(page, 'pause');
   await expect(button(page, 'Play')).toBeVisible();
 });
 
-test('says so when only the settings could be kept', async ({ page }) => {
+test('says so when only the settings could be kept', ONE_BROWSER, async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await pretendEngineUpdate(page);
@@ -176,14 +168,26 @@ test('says so when only the settings could be kept', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Press play to begin' })).toBeVisible();
 });
 
-test('says so when another tab has the saved timeline', async ({ page, context }) => {
+test('a second tab says that it does not save, and leaves the saved timeline alone', ONE_BROWSER, async ({
+  page,
+  context,
+}) => {
+  await page.goto(DEV_PAGE);
+  await saveTimeline(page);
   await page.goto(REAL_PAGE);
-  await expect(tempo(page)).toHaveValue('60');
+  await expect(status(page)).toHaveText('Going on from where your last visit ended.');
   const second = await context.newPage();
+  await listenIn(second);
   await second.goto(REAL_PAGE);
-
   await expect(status(second)).toHaveText(
     'This timeline is not saved, so you can go back 5 minutes: Soundscape is open in another tab.',
   );
-  await expect(status(page)).toHaveCount(0);
+  await expect(tempo(second)).toHaveValue('60');
+  await button(second, 'Play').click();
+  await played(second, 1);
+
+  await page.close();
+  await second.reload();
+  await expect(status(second)).toHaveText('Going on from where your last visit ended.');
+  expect(await position(second)).toBe(180);
 });

@@ -1,7 +1,7 @@
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { listenIn, played } from './reports';
 import { saveTimeline } from './saved';
-import { expect, type Page, test } from './test';
+import { expect, ONE_BROWSER, type Page, test } from './test';
 
 /** Links to a scene, opened in the page with the real session. */
 
@@ -12,7 +12,9 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const status = (page: Page) => page.locator('.slot:not(.away) > span');
 const tempo = (page: Page) => page.getByRole('slider', { name: 'Tempo' });
 
-test('a link opens its scene without a sound, and a reload does not open it again', async ({ page }) => {
+test('a link opens its scene without a sound, and a reload does not open it again', ONE_BROWSER, async ({
+  page,
+}) => {
   await page.goto(REAL_PAGE + FRAGMENT);
   await expect(status(page)).toHaveText('The shared scene is loaded.');
   await expect(tempo(page)).toHaveValue('77');
@@ -25,7 +27,7 @@ test('a link opens its scene without a sound, and a reload does not open it agai
   await expect(status(page)).not.toHaveText(/shared scene/);
 });
 
-test('a link crossfades a timeline that goes on from the last visit', async ({ page }) => {
+test('a link crossfades a timeline that goes on from the last visit', ONE_BROWSER, async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE + FRAGMENT);
@@ -37,7 +39,9 @@ test('a link crossfades a timeline that goes on from the last visit', async ({ p
   await expect(tempo(page)).toHaveValue('90');
 });
 
-test('a link that is pasted into the open tab can be cancelled like any scene', async ({ page }) => {
+test('a link that is pasted into the open tab can be cancelled like any scene', ONE_BROWSER, async ({
+  page,
+}) => {
   await listenIn(page);
   await page.goto(REAL_PAGE);
   await button(page, 'Play').click();
@@ -54,7 +58,9 @@ test('a link that is pasted into the open tab can be cancelled like any scene', 
   await expect(tempo(page)).toHaveValue('60');
 });
 
-test('an address with anything else after the # opens the page as usual', async ({ page }) => {
+test('an address with anything else after the # opens the page as usual', ONE_BROWSER, async ({
+  page,
+}) => {
   const address = REAL_PAGE + FRAGMENT.slice(0, -1);
   await page.goto(address);
   await expect(button(page, 'Your scenes')).toBeEnabled();

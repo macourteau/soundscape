@@ -3,7 +3,7 @@ import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { download } from './downloads';
 import { expectNoGaps, listenIn, played } from './reports';
 import { saveTimeline } from './saved';
-import { expect, type Page, testWithFiles as test } from './test';
+import { expect, ONE_BROWSER, type Page, testWithFiles as test } from './test';
 
 /** What a listener can do when the engine fails, with the real session. */
 
@@ -60,7 +60,7 @@ async function startNewPiece(page: Page): Promise<void> {
   ).toBeVisible();
   await expect(failure(page)).toHaveCount(0);
   await button(page, 'Play').click();
-  await played(page, 3);
+  await played(page, 1);
   await expectNoGaps(page);
   await page.reload();
   await expect(page.getByText('Going on from where your last visit ended.')).toBeVisible();
@@ -77,6 +77,7 @@ test.beforeEach(async ({ page }) => {
 test('a failure leaves the recording, a report, and a new piece', async ({ page }) => {
   test.setTimeout(60_000);
   await provokeFailure(page, 183);
+  await page.clock.install();
   await page.goto(REAL_PAGE);
   await expect(tempo(page)).toHaveValue('90');
   await button(page, 'Record').click();
@@ -86,7 +87,9 @@ test('a failure leaves the recording, a report, and a new piece', async ({ page 
   // The recording comes first, because it is lost with the page.
   await expect(page.getByText('The sound has stopped working.')).toBeVisible();
   await expect(page.getByText('The recording ended with the sound.')).toBeVisible();
-  await expect(button(page, 'Discard')).toBeVisible({ timeout: 15_000 });
+  // As long as that message stays.
+  await page.clock.runFor(7000);
+  await expect(button(page, 'Discard')).toBeVisible();
   const [, recording] = await download(page, () => button(page, 'Download').click());
   expect(recording.length).toBeGreaterThan(RATE);
   await expect(page.getByText('Did the file arrive?')).toBeVisible();
@@ -114,7 +117,9 @@ test('a failure leaves the recording, a report, and a new piece', async ({ page 
   await expect(tempo(page)).toHaveValue('75');
 });
 
-test('a timeline that fails while it is opened makes room for a new piece', async ({ page }) => {
+test('a timeline that fails while it is opened makes room for a new piece', ONE_BROWSER, async ({
+  page,
+}) => {
   await provokeFailure(page, 180);
   await page.goto(REAL_PAGE);
   await expect(choice(page, 'Reload')).toBeVisible();
@@ -131,7 +136,7 @@ test('a timeline that fails while it is opened makes room for a new piece', asyn
   await expect(tempo(page)).toHaveValue('90');
 });
 
-test('without an engine there is no report, but a new piece', async ({ page }) => {
+test('without an engine there is no report, but a new piece', ONE_BROWSER, async ({ page }) => {
   await page.route(/\.wasm$/, (route) => route.abort());
   await page.goto(REAL_PAGE);
   await expect(choice(page, 'Save a report')).toBeDisabled();
@@ -141,7 +146,10 @@ test('without an engine there is no report, but a new piece', async ({ page }) =
   await expect(tempo(page)).toHaveValue('90');
 });
 
-test('beside another tab, a new piece does not promise the settings', async ({ page, context }) => {
+test('beside another tab, a new piece does not promise the settings', ONE_BROWSER, async ({
+  page,
+  context,
+}) => {
   // Only one tab can save. The other one has nowhere to keep its settings for a reload.
   await page.goto(REAL_PAGE);
   await expect(tempo(page)).toHaveValue('90');

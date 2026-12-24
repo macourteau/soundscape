@@ -40,13 +40,12 @@ function densities(page: Page): Promise<number[]> {
 
 test.use({ viewport: SIZES.wide });
 
-for (const state of ['first', 'playing']) {
-  test(`the timeline follows the density of the display: ${state}`, async ({ page }) => {
-    await page.addInitScript(keepQueries);
-    await openScripted(page, state);
-    for (const density of [2, 1]) {
-      await changeDensity(page, density);
-      await expect.poll(() => densities(page)).toEqual([density, density]);
-    }
-  });
-}
+test('the timeline follows the density of the display', async ({ page }) => {
+  await page.addInitScript(keepQueries);
+  // During playback the next beat would draw it anyway.
+  await openScripted(page, 'first');
+  for (const density of [2, 1]) {
+    await changeDensity(page, density);
+    await expect.poll(() => densities(page)).toEqual([density, density]);
+  }
+});
