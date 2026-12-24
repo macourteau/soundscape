@@ -136,8 +136,6 @@ fn place(voice: usize, wandering: &Swells) -> f32 {
 /// Adds a sound that consists of a centre and a side tone to others, after a curve has bent what is
 /// heard on the left and what is heard on the right.
 fn add_bent(curve: Curve, clean: &[[f32; BLOCK]; 2], [centre, side]: &mut [[f32; BLOCK]; 2]) {
-    // The compiler finds vector instructions for this loop. It found none in one with indices, and
-    // driving basses, pads and drones then nearly doubled the time of the whole engine.
     let clean = clean[0].iter().zip(&clean[1]);
     for ((&same, &opposite), (centre, side)) in clean.zip(centre.iter_mut().zip(side)) {
         let left = curve.at(same + opposite) * 0.5;
