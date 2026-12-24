@@ -1,0 +1,14 @@
+#!/bin/sh
+# Counts lines of code in the repository. Extra arguments go to cloc, for
+# example --by-file.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+# Counting only tracked files leaves out everything in .gitignore (target,
+# node_modules, web/dist, the WASM bindings). The pattern covers the generated
+# files that are tracked: the npm lockfile and the SVGs rendered from the .mmd
+# diagrams. cloc does not recognise Cargo.lock, so it needs no entry.
+exec cloc --vcs=git --fullpath \
+  --not-match-f='(/package-lock\.json|/docs/design/diagrams/[^/]+\.svg)$' \
+  "$@" .
