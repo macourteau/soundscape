@@ -102,12 +102,12 @@ pub(super) const BREATHING_REED: Definition = Definition {
 pub(super) const HOLLOW_PIPE: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.0862,
+        level: 0.0889,
         attack: 3.0,
         release: 5.0,
-        partials: harmonics(&[1.0, 0.0, 0.42, 0.0, 0.2, 0.0, 0.1, 0.0, 0.05]),
+        partials: harmonics(&[1.0, 0.0, 0.36, 0.0, 0.14, 0.0, 0.06]),
         detune: 0.12,
-        cutoff: 800.0,
+        cutoff: 650.0,
         motion: 0.5,
         motion_time: 36.0,
         tide: 0.4,
@@ -123,14 +123,16 @@ pub(super) const HOLLOW_PIPE: Definition = Definition {
 pub(super) const RUBBED_BOWL: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.0827,
+        level: 0.0821,
         attack: 5.0,
         release: 7.0,
-        partials: harmonics(&[1.0, 0.3, 0.1, 0.03]),
-        detune: 0.7,
-        cutoff: 1000.0,
+        partials: harmonics(&[1.0, 0.45, 0.15, 0.05]),
+        detune: 0.4,
+        // High notes are nearly pure, and the lowest keep enough harmonics for small speakers.
+        cutoff: 300.0,
         motion: 0.35,
         motion_time: 30.0,
+        tide: 0.3,
         width: 0.8,
         reverb_send: 0.45,
         ..Profile::PLAIN
@@ -140,18 +142,22 @@ pub(super) const RUBBED_BOWL: Definition = Definition {
 };
 
 /// Someone blowing softly across a bottle.
+///
+/// The lowest notes have no breath around their fundamental, where it would rumble. Theirs is heard
+/// around the third and fourth harmonic.
 pub(super) const BLOWN_BOTTLE: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.0823,
+        level: 0.0826,
         attack: 4.0,
         release: 5.0,
-        partials: harmonics(&[1.0, 0.1, 0.12, 0.04]),
+        partials: harmonics(&[1.0, 0.06, 0.3, 0.2]),
         detune: 0.1,
-        air: 0.45,
-        cutoff: 1200.0,
+        air: 0.4,
+        cutoff: 450.0,
         motion: 0.4,
         motion_time: 24.0,
+        tide: 0.3,
         width: 0.7,
         reverb_send: 0.35,
         ..Profile::PLAIN
@@ -161,19 +167,21 @@ pub(super) const BLOWN_BOTTLE: Definition = Definition {
 };
 
 /// A long string that hums while its overtones come forward one after the other.
+///
+/// The first few are stronger than the fundamental, as where the body of an instrument is small for
+/// its string. Many high ones would buzz. The fifth harmonic is left out, because it would sound as
+/// a major third over a minor chord whenever it comes forward.
 pub(super) const HUMMING_STRING: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.0802,
+        level: 0.0672,
         attack: 4.0,
         release: 6.0,
-        partials: harmonics(&[
-            0.7, 0.55, 0.5, 0.5, 0.5, 0.48, 0.5, 0.46, 0.42, 0.4, 0.34, 0.3, 0.26, 0.22, 0.2, 0.16,
-        ]),
+        partials: harmonics(&[0.6, 0.7, 0.8, 0.7, 0.0, 0.55, 0.4, 0.25, 0.1]),
         detune: 0.3,
-        cutoff: 1100.0,
-        motion: 0.88,
-        motion_time: 15.0,
+        cutoff: 1200.0,
+        motion: 0.8,
+        motion_time: 18.0,
         tide: 0.4,
         width: 0.85,
         reverb_send: 0.35,
