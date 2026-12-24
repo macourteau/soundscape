@@ -85,7 +85,7 @@ A scene sets every control and the allowed instruments. Changing scene crossfade
 | Deep | Dark, low and slow, with long bass notes |
 | Cover | Stronger noise, few events, no leads |
 
-Listeners can save their own scenes.
+Listeners can save their own scenes. They can also copy the current settings as a link to the page, and import such a link from the clipboard. Opening the link goes to the same settings, without starting the sound. It holds the value of every control and the allowed instruments, but no name, seed, volume or timeline.
 
 ## Seeking and history
 

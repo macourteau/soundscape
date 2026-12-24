@@ -14,6 +14,8 @@ The next 15 seconds show planned notes for bells, leads, bass and percussion onl
 
 After "Download", a recording stays on offer with the question "Did the file arrive?" until it is discarded, because the browser does not say whether a download was cancelled or blocked. Another recording cannot begin before that.
 
+The sheet "Your scenes" has two buttons below "Save": "Copy as a link" and "Import from clipboard". The line below them says what happened, also when the browser refuses the clipboard or it holds no scene. A scene from a link behaves like one of the listener's own, and messages call it "the shared scene". An address without a usable scene opens the page as usual and says nothing.
+
 If the engine fails, a panel over the lower controls, where the seek question also appears, offers "Reload", "Save a report" and "Start a new piece". An unsaved recording is offered first. The report is a replay file with the moment and the reason of the failure.
 
 Considered and dropped: the woven cloth, lines linking rows to controls, and an idle mode that hides the controls.
