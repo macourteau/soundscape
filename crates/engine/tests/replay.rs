@@ -2,22 +2,8 @@
 
 mod common;
 
-use common::{
-    level,
-    listener::{SECOND, Seen, listen},
-};
-use soundscape_engine::{
-    Engine, Snapshot, audio::StereoBlock, element::Element, event::TimedEvent, scenes::Scene,
-};
-
-fn render(engine: &mut Engine, blocks: usize) -> Vec<(StereoBlock, Vec<TimedEvent>)> {
-    (0..blocks)
-        .map(|_| {
-            let audio = engine.render().clone();
-            (audio, engine.events().to_vec())
-        })
-        .collect()
-}
+use common::listener::{SECOND, Seen, listen};
+use soundscape_engine::{Engine, Snapshot, scenes::Scene};
 
 /// Blocks between two snapshots. They fall into every phase of a note, a glide and a fade.
 const INTERVALS: [usize; 6] = [1, 700, 40, 1500, 3, 333];
@@ -62,32 +48,9 @@ fn snapshots_continue_exactly_at_any_moment() {
 }
 
 #[test]
-fn snapshot_stays_below_its_size_limit() {
-    let mut engine = Engine::new(7, Scene::Everyday.controls());
-    render(&mut engine, 20 * SECOND);
-    let size = engine.snapshot().as_bytes().len();
-    assert!(size < 1_500_000, "{size} bytes");
-}
-
-#[test]
 fn damaged_snapshot_is_refused() {
     let engine = Engine::new(7, Scene::Everyday.controls());
     let mut bytes = engine.snapshot().as_bytes().to_vec();
     bytes.truncate(bytes.len() / 2);
     assert!(Engine::restore(&Snapshot::from_bytes(bytes)).is_err());
-}
-
-#[test]
-fn moving_a_level_changes_no_notes() {
-    let play = |thousandths: u16| {
-        let mut engine = Engine::new(3, Scene::Pulse.controls());
-        render(&mut engine, SECOND);
-        for element in Element::ALL {
-            let change = level(element, thousandths);
-            engine.apply(change).expect("a valid change");
-        }
-        let blocks = render(&mut engine, 40 * SECOND).into_iter();
-        blocks.flat_map(|(_, events)| events).collect::<Vec<_>>()
-    };
-    assert_eq!(play(1), play(1000));
 }

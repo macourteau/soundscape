@@ -275,14 +275,20 @@ impl<S: Storage> Export<S> {
 
 #[cfg(test)]
 mod tests {
-    use soundscape_engine::scenes::Scene;
+    use soundscape_engine::{element::Element, scenes::Scene};
 
     use super::*;
     use crate::memory::Memory;
 
     #[test]
     fn piece_that_never_falls_silent_ends_after_three_minutes() {
-        let engine = Engine::new(1, Scene::Everyday.controls());
+        // Without any element this is quicker to render.
+        let mut controls = Scene::Everyday.controls();
+        let off = controls.levels[Element::Percussion];
+        for (_, level) in controls.levels.iter_mut() {
+            *level = off;
+        }
+        let engine = Engine::new(1, controls);
         let contents = Contents {
             mix: false,
             stems: false,

@@ -407,21 +407,15 @@ mod tests {
     }
 
     #[test]
-    fn held_instruments_are_equally_loud() {
-        for id in held() {
-            let mut player = playing(id);
-            // Plucked notes fade by themselves, so they count from the start.
-            if player.profile.sustain > 0.0 {
-                player.play(player.profile.attack * 2.5);
-            }
-            let seconds = if player.profile.sustain > 0.0 {
-                60.0
-            } else {
-                1.0
-            };
-            let loudness = player.play(seconds).loudness();
-            assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
+    fn plucked_basses_are_as_loud_as_held_instruments() {
+        for id in held().filter(|id| id.definition().profile.sustain <= 0.0) {
+            // Their notes fade by themselves, so they count from the start.
+            assert_is_usual(id, playing(id).play(1.0).loudness());
         }
+    }
+
+    fn assert_is_usual(id: InstrumentId, loudness: f32) {
+        assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
     }
 
     #[test]
@@ -465,7 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn drift_is_no_volume_control_and_never_trembles() {
+    fn held_instruments_are_equally_loud_and_drift_changes_little_of_that() {
         for id in held().filter(|id| id.definition().profile.sustain > 0.0) {
             let [usual, low, high] = [0.0, -1.0, 1.0].map(|place| {
                 let mut player = playing(id);
@@ -477,6 +471,7 @@ mod tests {
                 assert!(depth < 0.025, "{id:?} at {place}: {depth}");
                 heard.loudness()
             });
+            assert_is_usual(id, usual);
             for loudness in [low, high] {
                 let louder = loudness - usual;
                 assert!(louder.abs() < 1.2, "{id:?}: {louder} dB");

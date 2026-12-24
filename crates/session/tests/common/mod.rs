@@ -2,17 +2,19 @@
 
 #![allow(dead_code, reason = "each test file uses a part of it")]
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Mutex};
 
 use soundscape_engine::{
     Engine, Snapshot,
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     element::Element,
-    event::TimedEvent,
+    event::{Event, TimedEvent},
     scenes::{Amount, Change, ControlChange, Controls, LevelRange, Scene},
     time::{SampleTime, Tempo},
 };
-use soundscape_session::{Command, Save, SeekChoice, Session, SnapshotId, Update, Work};
+use soundscape_session::{
+    Command, LoggedChange, Save, SeekChoice, Session, SnapshotId, Update, Work,
+};
 
 /// Blocks in a second.
 pub(crate) const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
@@ -181,8 +183,44 @@ impl Host {
         self.updates.iter().rev().find_map(pick).expect("an update")
     }
 
+    /// The events that the page should expect now, put together from what it was told.
+    fn planned(&self) -> Vec<TimedEvent> {
+        let mut plan: Vec<TimedEvent> = Vec::new();
+        for update in &self.updates {
+            match update {
+                Update::Planned { from, events } => {
+                    plan.retain(|timed| timed.time < *from);
+                    plan.extend(events);
+                }
+                Update::Cut(time) => plan.retain(|timed| timed.time < *time),
+                Update::Timeline(_) => plan.clear(),
+                _ => {}
+            }
+        }
+        plan.retain(|timed| timed.time >= self.session.time());
+        plan
+    }
+
+    /// Checks that what was planned is what happens in the next 15 seconds.
+    pub(crate) fn assert_goes_as_planned(&mut self) {
+        self.work();
+        let plan = self.planned();
+        let is_note = |timed: &TimedEvent| matches!(timed.event, Event::NoteOn(_));
+        assert!(plan.iter().any(is_note));
+        self.updates.clear();
+        self.play(15);
+        let played = self.updates.iter().filter_map(|update| match update {
+            Update::Event(event) => Some(*event),
+            _ => None,
+        });
+        assert_eq!(played.collect::<Vec<_>>(), plan);
+    }
+
     /// Checks that playback is somewhere and goes on exactly like an engine that was given these
-    /// changes at these moments, in seconds.
+    /// changes at these moments.
+    ///
+    /// No other change may be logged either, neither one that is still to come nor one that takes
+    /// longer to be heard.
     pub(crate) fn assert_sounds_like(
         &mut self,
         controls: Controls,
@@ -195,6 +233,15 @@ impl Host {
             let expected = play_block(&mut engine, changes);
             assert_eq!(*heard, expected.0, "block {index} after {now:?}");
         }
+        let logged = self.session.replay_ahead().changes;
+        let is_logged = |&(time, change): &(SampleTime, _)| {
+            let change = Into::into(change);
+            logged.contains(&LoggedChange { time, change })
+        };
+        assert!(
+            logged.len() == changes.len() && changes.iter().all(is_logged),
+            "{logged:?}"
+        );
     }
 }
 
@@ -212,14 +259,38 @@ pub(crate) fn play_block(
 }
 
 /// An engine that was driven directly from the start to this moment.
+///
+/// Many tests compare with the same few timelines. They go on from engines that another test has
+/// driven so far.
 pub(crate) fn engine_at(
     controls: Controls,
     changes: &[(SampleTime, impl Into<Change> + Copy)],
     time: SampleTime,
 ) -> Engine {
-    let mut engine = Engine::new(SEED, controls);
+    type Driven = (Controls, Vec<(SampleTime, Change)>, Engine);
+    static DRIVEN: Mutex<Vec<Driven>> = Mutex::new(Vec::new());
+    /// Seconds between the engines that are kept.
+    const KEPT: u64 = 4;
+
+    let before = |time: SampleTime| -> Vec<(SampleTime, Change)> {
+        let before = changes.iter().filter(|(at, _)| *at < time);
+        before.map(|&(at, change)| (at, change.into())).collect()
+    };
+    let driven = |end: SampleTime| {
+        let driven = DRIVEN.lock().expect("no test fails here");
+        let same = driven.iter().filter(|(of, changes, engine)| {
+            engine.time() <= end && *of == controls && *changes == before(engine.time())
+        });
+        let latest = same.max_by_key(|(.., engine)| engine.time());
+        latest.map(|(.., engine)| engine.clone())
+    };
+    let mut engine = driven(time).unwrap_or_else(|| Engine::new(SEED, controls));
     while engine.time() < time {
         play_block(&mut engine, changes);
+        if engine.time().0.is_multiple_of(seconds(KEPT).0) {
+            let mut driven = DRIVEN.lock().expect("no test fails here");
+            driven.push((controls, before(engine.time()), engine.clone()));
+        }
     }
     engine
 }

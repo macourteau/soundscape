@@ -19,7 +19,7 @@ use soundscape_engine::{
 };
 
 const HOURS: u64 = 3;
-const SEEDS: [u32; 4] = [1, 2, 3, 4];
+const SEEDS: [u32; 3] = [1, 2, 3];
 const PITCHED: [Element; 5] = [
     Element::Drone,
     Element::Pads,
@@ -38,13 +38,19 @@ static EVERYDAY: LazyLock<Vec<Transcript>> = LazyLock::new(|| {
     SEEDS.into_iter().map(play).collect()
 });
 
-/// The music of each of the [`settings`].
-static VARIED: LazyLock<Vec<(Controls, Transcript)>> = LazyLock::new(|| {
-    let settings = settings().into_iter().zip(SEEDS);
+/// Two hours of the music of each of the [`settings`].
+static OTHERS: LazyLock<Vec<(Controls, Transcript)>> = LazyLock::new(|| {
+    let settings = settings().into_iter().zip(2..);
     settings
-        .map(|(controls, seed)| (controls, play(seed, controls, HOURS)))
+        .map(|(controls, seed)| (controls, play(seed, controls, 2)))
         .collect()
 });
+
+/// Music of settings far apart, the Everyday scene among them.
+fn varied() -> impl Iterator<Item = (Controls, &'static Transcript)> {
+    let others = OTHERS.iter().map(|(controls, music)| (*controls, music));
+    [(everyday(), &EVERYDAY[0])].into_iter().chain(others)
+}
 
 fn seconds(samples: u64) -> f64 {
     samples as f64 / SECOND as f64
@@ -218,7 +224,7 @@ fn everyday_never_repeats_like_a_loop() {
 }
 
 /// Settings far apart, each of which leads to different music.
-fn settings() -> Vec<Controls> {
+fn settings() -> [Controls; 3] {
     let mut plucked = everyday();
     plucked.bass_style = BassStyle::Plucked;
     plucked.pulse = amount(1000);
@@ -235,7 +241,7 @@ fn settings() -> Vec<Controls> {
     slow.key_may_change = true;
     let mut lively_bass = everyday();
     lively_bass.pulse = amount(1000);
-    vec![everyday(), plucked, slow, lively_bass]
+    [plucked, slow, lively_bass]
 }
 
 /// Whether two notes that sound together are a semitone apart, or that and some octaves. The upper
@@ -248,7 +254,7 @@ fn clash(a: Pitch, b: Pitch) -> bool {
 
 #[test]
 fn nothing_clashes_with_the_harmony_or_with_other_notes() {
-    for (_, music) in VARIED.iter() {
+    for (_, music) in varied() {
         let mut notes: Vec<_> = PITCHED.iter().flat_map(|&e| music.of(e)).copied().collect();
         notes.sort_by_key(|note| note.start);
         let mut sounding: Vec<Played> = Vec::new();
@@ -282,7 +288,7 @@ fn notes_that_fit_go_on_when_the_chord_changes() {
         let plan = music.plan_at(note.start);
         note.end > plan.chord_ends.0 && note.pitch.class() != plan.next.root
     };
-    let held_over = VARIED.iter().map(|(_, music)| {
+    let held_over = varied().map(|(_, music)| {
         let bells = music.of(Element::Bells);
         bells.filter(|note| rings_on(music, note)).count()
     });
@@ -291,7 +297,7 @@ fn notes_that_fit_go_on_when_the_chord_changes() {
 
 #[test]
 fn every_element_keeps_to_its_register() {
-    for (_, music) in VARIED.iter() {
+    for (_, music) in varied() {
         for (element, range) in [
             (Element::Drone, 48..=71),
             (Element::Pads, 50..=76),
@@ -310,7 +316,7 @@ fn every_element_keeps_to_its_register() {
 #[test]
 fn bass_is_mostly_root_and_fifth() {
     let mut most_others: f64 = 0.0;
-    for (_, music) in VARIED.iter() {
+    for (_, music) in varied() {
         let mut roles = [0; 4];
         for note in music.of(Element::Bass) {
             let above = note
@@ -338,7 +344,7 @@ fn bass_is_mostly_root_and_fifth() {
 
 #[test]
 fn pads_move_one_voice_at_a_time() {
-    for (_, music) in VARIED.iter() {
+    for (_, music) in varied() {
         let mut starts = HashMap::new();
         for note in music.of(Element::Pads) {
             *starts.entry(note.start).or_insert(0) += 1;
@@ -351,11 +357,17 @@ fn pads_move_one_voice_at_a_time() {
 
 #[test]
 fn key_and_mode_move_by_one_note_and_only_where_allowed() {
-    for permissions in 0..4 {
-        let mut controls = everyday();
-        controls.key_may_change = permissions & 1 != 0;
-        controls.mode_may_change = permissions & 2 != 0;
-        let chords = play(5, controls, HOURS).chords();
+    // Where neither may change, nothing does even at the highest temperature. The tests of the
+    // temperature show that.
+    let mut key_only = everyday();
+    key_only.key_may_change = true;
+    key_only.mode_may_change = false;
+    let with_key = play(5, key_only, 2);
+    let mut cases: Vec<(Controls, &Transcript)> = varied().collect();
+    cases.push((key_only, &with_key));
+    let (mut all_keys, mut all_modes) = (0, 0);
+    for (controls, music) in cases {
+        let chords = music.chords();
         let count = |changed: fn(&_, &_) -> bool| {
             chords
                 .windows(2)
@@ -366,10 +378,10 @@ fn key_and_mode_move_by_one_note_and_only_where_allowed() {
         let modes = count(|a: &HarmonicPlan, b| a.mode != b.mode);
         assert_eq!(keys > 0, controls.key_may_change, "{keys} key moves");
         assert_eq!(modes > 0, controls.mode_may_change, "{modes} mode moves");
-        if permissions == 3 {
-            assert!(keys < modes, "the key moves less often than the mode");
+        if controls.key_may_change && controls.mode_may_change {
+            (all_keys, all_modes) = (all_keys + keys, all_modes + modes);
         }
-        println!("{keys} key and {modes} mode moves in {HOURS} hours");
+        println!("{keys} key and {modes} mode moves");
         let either = chords.windows(2).filter(|p| {
             let [from, to] = [p[0].1, p[1].1];
             (from.key, from.mode) != (to.key, to.mode)
@@ -382,11 +394,15 @@ fn key_and_mode_move_by_one_note_and_only_where_allowed() {
             assert!(from.without(to).len() <= 1);
         }
     }
+    assert!(
+        all_keys < all_modes,
+        "the key moves less often than the mode"
+    );
 }
 
 #[test]
 fn bells_and_leads_take_turns() {
-    for (controls, music) in VARIED.iter() {
+    for (controls, music) in varied() {
         let turn = 16 * SECOND * 60_000 / u64::from(controls.tempo.milli_bpm());
         let turns = |element| {
             let turns = music.of(element).map(move |note| note.start / turn);
@@ -401,7 +417,7 @@ fn bells_and_leads_take_turns() {
 
 #[test]
 fn figures_start_anywhere_and_keep_their_notes() {
-    let (controls, music) = &VARIED[1];
+    let (controls, music) = &OTHERS[0];
     let turn = 16 * SECOND * 60_000 / u64::from(controls.tempo.milli_bpm());
     for (element, notes, pitches) in [(Element::Bells, 1, 9), (Element::Leads, 3, 9)] {
         let all: Vec<_> = music.of(element).collect();

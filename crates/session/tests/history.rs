@@ -2,7 +2,9 @@
 
 mod common;
 
-use common::{FADED, Host, SECOND, SEED, UNCHANGED, brightness, level, seconds, sparse, tempo};
+use std::sync::LazyLock;
+
+use common::{FADED, Host, SECOND, SEED, brightness, level, seconds, sparse, tempo};
 use soundscape_engine::{
     Snapshot,
     audio::StereoBlock,
@@ -10,10 +12,25 @@ use soundscape_engine::{
     event::{Event, TimedEvent},
     instruments::InstrumentSet,
     scenes::{Change, ControlChange},
+    time::SampleTime,
 };
 use soundscape_session::{
     Command, CommandError, Reach, SeekChoice, Session, SnapshotId, Step, Timeline, Update, Work,
 };
+
+/// Two minutes of music. The drone goes off at 30 seconds.
+static PLAYED: LazyLock<Host> = LazyLock::new(|| {
+    let mut host = Host::new(sparse());
+    host.play(30);
+    host.set(level(Element::Drone, 0));
+    host.play(90);
+    host
+});
+
+/// What changed in them.
+fn changes() -> [(SampleTime, ControlChange); 1] {
+    [(seconds(30), level(Element::Drone, 0))]
+}
 
 /// Opens what was saved last, as after the page was closed.
 fn reopen(host: &Host) -> Host {
@@ -46,41 +63,30 @@ fn reach(host: &Host) -> Reach {
 
 #[test]
 fn opened_timeline_continues_exactly_and_can_be_sought() {
-    let mut host = Host::new(sparse());
-    host.play(30);
-    host.set(level(Element::Drone, 0));
-    host.play(35);
-    let mut opened = reopen(&host);
-    assert_eq!(opened.session.time(), seconds(60));
+    let mut opened = reopen(&PLAYED);
+    assert_eq!(opened.session.time(), seconds(120));
     let recorded = timeline(&opened);
-    assert_eq!(recorded.end, seconds(60));
-    let before: Vec<_> = events(&host)
-        .into_iter()
-        .filter(|e| e.time < seconds(60))
-        .collect();
-    assert_eq!(recorded.events, before);
-    assert_eq!((recorded.changes.len(), recorded.levels.len()), (1, 60));
+    assert_eq!(recorded.end, seconds(120));
+    assert_eq!(recorded.events, events(&PLAYED));
+    assert_eq!((recorded.changes.len(), recorded.levels.len()), (1, 120));
 
-    let changes = [(seconds(30), level(Element::Drone, 0))];
     opened.play(FADED);
-    opened.assert_sounds_like(sparse(), &changes, 6);
+    opened.assert_sounds_like(sparse(), &changes(), 3);
 
     opened.seek(28);
     opened.choose(SeekChoice::ReplayChanges);
     opened.play(FADED);
-    opened.assert_sounds_like(sparse(), &changes, 6);
+    opened.assert_sounds_like(sparse(), &changes(), 3);
 }
 
 #[test]
 fn opened_timeline_fades_in() {
-    let mut host = Host::new(sparse());
-    host.play(60);
-    let mut opened = reopen(&host);
-    let mut engine = common::engine_at(sparse(), UNCHANGED, seconds(60));
+    let mut opened = reopen(&PLAYED);
+    let mut engine = common::engine_at(sparse(), &changes(), seconds(120));
     let heard = opened.play(FADED + 1);
     let whole: Vec<_> = heard
         .iter()
-        .map(|_| common::play_block(&mut engine, UNCHANGED).0)
+        .map(|_| common::play_block(&mut engine, &changes()).0)
         .collect();
     let share = |second: usize| {
         let peak = |blocks: &[StereoBlock]| {
@@ -101,11 +107,11 @@ fn seek_is_still_open_to_return_and_choice_after_opening() {
     let mut host = Host::new(sparse());
     host.play(40);
     host.set(tempo(90));
-    host.play(40);
+    host.play(25);
     host.seek_hidden(35);
     host.play(3);
     host.set(brightness(900));
-    host.play(25);
+    host.play(22);
     let mut opened = reopen(&host);
     assert_eq!(opened.session.time(), seconds(60));
     let mut chosen = reopen(&host);
@@ -127,9 +133,7 @@ fn seek_is_still_open_to_return_and_choice_after_opening() {
 
 /// Two minutes of music, opened again, so that nothing is in memory.
 fn opened_after_two_minutes() -> Host {
-    let mut host = Host::new(sparse());
-    host.play(2 * 60);
-    let mut opened = reopen(&host);
+    let mut opened = reopen(&PLAYED);
     opened.play(FADED);
     opened
 }
@@ -154,7 +158,7 @@ fn old_moments_are_read_from_storage() {
     host.session.supply(id, host.storage.snapshots.get(&id));
     host.work();
     host.play(FADED);
-    host.assert_sounds_like(sparse(), UNCHANGED, 3);
+    host.assert_sounds_like(sparse(), &changes(), 3);
 }
 
 #[test]
@@ -166,7 +170,7 @@ fn snapshot_that_cannot_be_read_is_replaced_by_an_earlier_one() {
         host.work();
         host.play(FADED);
         assert_eq!(host.session.time(), seconds(67));
-        host.assert_sounds_like(sparse(), UNCHANGED, 1);
+        host.assert_sounds_like(sparse(), &changes(), 1);
     }
 }
 
@@ -206,9 +210,9 @@ fn without_storage_five_minutes_remain_and_begin_with_what_was_in_force() {
     let mut host = Host::of(Session::new(SEED, sparse(), None, false));
     host.play(5);
     host.set(brightness(900));
-    host.play(6 * 60 - 5);
+    host.play(5 * 60 + 15);
     assert!(host.storage.last.is_none());
-    let start = seconds(60);
+    let start = seconds(20);
     let expected = Reach {
         earliest: start,
         saved: false,
@@ -217,7 +221,7 @@ fn without_storage_five_minutes_remain_and_begin_with_what_was_in_force() {
     host.seek(0);
     host.work();
     host.play(FADED);
-    assert_eq!(host.session.time(), seconds(64));
+    assert_eq!(host.session.time(), seconds(24));
 
     // After a change, going back brings the whole earlier branch to the page.
     host.set(tempo(90));
@@ -239,6 +243,9 @@ fn without_storage_five_minutes_remain_and_begin_with_what_was_in_force() {
         [],
         "the page only hears of what can be reached"
     );
+    let replay = host.session.replay();
+    let first = replay.changes.first().map(|logged| logged.time);
+    assert_eq!(first, Some(seconds(5)), "a replay file needs every change");
 }
 
 #[test]
@@ -254,58 +261,27 @@ fn damaged_save_is_refused() {
 
 #[test]
 fn settings_are_saved_as_changes_that_another_build_can_apply() {
-    let mut host = Host::new(sparse());
-    host.set(tempo(90));
-    host.play(60);
     let mut other = Host::new(sparse());
-    for change in host.storage.last.clone().expect("a save").settings {
+    let save = PLAYED.storage.last.clone().expect("a save");
+    for change in save.settings {
         other.set(change);
     }
+    let off = level(Element::Drone, 0);
     let controls = |host: &Host| {
         let changes = |update: &Update| match update {
-            Update::Controls(changes) => changes.contains(&tempo(90)),
+            Update::Controls(changes) => changes.contains(&off),
             _ => false,
         };
         host.updates.iter().any(changes)
     };
-    assert!(controls(&host) && controls(&other));
-}
-
-/// The events that the page should expect now, put together from what it was told.
-fn planned(host: &Host) -> Vec<TimedEvent> {
-    let mut plan: Vec<TimedEvent> = Vec::new();
-    for update in &host.updates {
-        match update {
-            Update::Planned { from, events } => {
-                plan.retain(|timed| timed.time < *from);
-                plan.extend(events);
-            }
-            Update::Cut(time) => plan.retain(|timed| timed.time < *time),
-            Update::Timeline(_) => plan.clear(),
-            _ => {}
-        }
-    }
-    plan.retain(|timed| timed.time >= host.session.time());
-    plan
-}
-
-/// Checks that what was planned is what happens in the next 15 seconds.
-fn assert_goes_as_planned(host: &mut Host) {
-    let plan = planned(host);
-    assert!(
-        plan.iter()
-            .any(|timed| matches!(timed.event, Event::NoteOn(_)))
-    );
-    host.updates.clear();
-    host.play(15);
-    assert_eq!(events(host), plan);
+    assert!(controls(&PLAYED) && controls(&other));
 }
 
 #[test]
 fn notes_go_as_planned_until_a_control_changes_them() {
     let mut host = Host::new(sparse());
     host.play(10);
-    assert_goes_as_planned(&mut host);
+    host.assert_goes_as_planned();
 
     // Many changes that no note depends on are no news.
     host.updates.clear();
@@ -338,7 +314,7 @@ fn plan_includes_changes_that_wait_to_be_replayed() {
     host.play(1);
     host.set(level(Element::Bells, 0));
     host.work();
-    assert_goes_as_planned(&mut host);
+    host.assert_goes_as_planned();
 }
 
 #[test]

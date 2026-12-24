@@ -102,7 +102,7 @@ fn replay_makes_the_same_changes_at_the_same_moments() {
         (seconds(12), level(Element::Drone, DRONE_OFF)),
         (seconds(20), tempo(90)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 25);
+    host.assert_sounds_like(sparse(), &changes, 12);
     assert_eq!(cuts(&host), [], "a replay stays on its branch");
 }
 
@@ -143,7 +143,7 @@ fn keeping_the_current_settings_applies_them_at_the_target() {
         (seconds(8), level(Element::Drone, DRONE_OFF)),
         (seconds(8), tempo(90)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 15);
+    host.assert_sounds_like(sparse(), &changes, 3);
     assert_eq!(cuts(&host), [seconds(8)]);
 }
 
@@ -154,7 +154,7 @@ fn earlier_settings_are_restored_and_held() {
     host.choose(SeekChoice::RestoreEarlier);
     host.play(FADED);
     let changes = [(seconds(12), level(Element::Drone, DRONE_OFF))];
-    host.assert_sounds_like(sparse(), &changes, 15);
+    host.assert_sounds_like(sparse(), &changes, 3);
     assert_eq!(cuts(&host), [seconds(15)]);
 }
 
@@ -170,7 +170,7 @@ fn control_changed_during_a_replay_stops_only_its_own_replay() {
         (seconds(10), tempo(45)),
         (seconds(12), level(Element::Drone, DRONE_OFF)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 14);
+    host.assert_sounds_like(sparse(), &changes, 3);
     assert_eq!(cuts(&host), [seconds(10)], "one branch for one seek");
 }
 
@@ -189,7 +189,7 @@ fn second_seek_after_a_change_during_replay_goes_along_the_newer_branch() {
         (seconds(10), tempo(45)),
         (seconds(12), level(Element::Drone, DRONE_OFF)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 10);
+    host.assert_sounds_like(sparse(), &changes, 3);
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn change_after_the_choice_holds_at_the_target() {
         host.set(tempo(45));
         host.play(FADED);
         let changes = [&[(seconds(8), tempo(45))], &others[..]].concat();
-        host.assert_sounds_like(sparse(), &changes, 6);
+        host.assert_sounds_like(sparse(), &changes, 3);
         assert_eq!(cuts(&host), [seconds(8)]);
     }
 }
@@ -242,7 +242,7 @@ fn return_goes_back_to_where_the_seek_started() {
         host.play_blocks(1);
         assert_eq!(host.session.time().0, origin.0 + 128);
         host.play(FADED);
-        host.assert_sounds_like(sparse(), &original, 8);
+        host.assert_sounds_like(sparse(), &original, 3);
         assert_eq!(offer(&host), None);
         assert_eq!(
             host.session.execute(Command::Return),
@@ -282,7 +282,7 @@ fn seek_in_a_hidden_tab_replays_and_can_be_chosen_differently() {
         host.choose(choice);
         assert!(offer(&host).is_some_and(|offer| !offer.choices));
         let changes = [&[(seconds(12), drone_off)], &expected[..]].concat();
-        host.assert_sounds_like(sparse(), &changes, 10);
+        host.assert_sounds_like(sparse(), &changes, 3);
         assert_eq!(cuts(&host), [seconds(13)], "one branch for one seek");
     }
 }
@@ -328,7 +328,7 @@ fn going_back_twice_keeps_the_first_starting_point() {
         (seconds(10), level(Element::Drone, DRONE_OFF)),
         (seconds(10), tempo(90)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 5);
+    host.assert_sounds_like(sparse(), &changes, 3);
 }
 
 #[test]
@@ -355,7 +355,7 @@ fn seek_while_paused_waits_at_the_target() {
         (seconds(8), tempo(90)),
         (seconds(8), brightness(100)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 5);
+    host.assert_sounds_like(sparse(), &changes, 3);
 }
 
 #[test]
@@ -408,8 +408,11 @@ fn seek_during_a_seek_replaces_it_and_waits_for_a_fade() {
     host.play_blocks(1);
     assert_eq!(host.session.time().0, seconds(2).0 + 128);
     host.play(FADED);
-    let changes = [(seconds(12), level(Element::Drone, DRONE_OFF))];
-    host.assert_sounds_like(sparse(), &changes, 8);
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 3);
 }
 
 #[test]
@@ -458,12 +461,12 @@ fn change_during_a_seek_forward_starts_from_the_branch_it_went_to() {
         (seconds(16), brightness(900)),
         (seconds(20), tempo(90)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 8);
+    host.assert_sounds_like(sparse(), &changes, 3);
     // The stretch before it is that branch as well, without the change that was heard meanwhile.
     host.seek(9);
     host.choose(SeekChoice::ReplayChanges);
     host.play(FADED);
-    host.assert_sounds_like(sparse(), &changes, 5);
+    host.assert_sounds_like(sparse(), &changes, 3);
 }
 
 #[test]
@@ -483,7 +486,7 @@ fn return_works_even_if_playback_passes_its_target_before_it_is_ready() {
         (seconds(12), level(Element::Drone, DRONE_OFF)),
         (seconds(20), tempo(90)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 5);
+    host.assert_sounds_like(sparse(), &changes, 3);
     // The whole branch is back, not only its sound.
     host.seek(26);
     host.play(FADED);

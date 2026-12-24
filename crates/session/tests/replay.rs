@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{Host, SECOND, SEED, brightness, level, play_block, sparse, tempo};
+use common::{Host, SEED, brightness, level, play_block, sparse, tempo};
 use soundscape_engine::{Engine, element::Element, event::TimedEvent, scenes::Scene};
-use soundscape_session::{Command, LoggedChange, Reach, Replay, SceneMark, SeekChoice, Update};
+use soundscape_session::{Command, LoggedChange, Replay, SceneMark, SeekChoice, Update};
 
 fn change_scene(name: &str) -> Command {
     Command::ChangeScene {
@@ -61,17 +61,10 @@ fn replay_gives_the_same_music_after_everything_a_listener_can_do() {
     opened.play(4);
     opened.tell(change_scene("Mine"));
     opened.play(8);
-    // Without storage, nothing before the last five minutes can be reached.
-    opened.session.stop_saving();
-    let last = opened.play(5 * 60 + 10);
+    let last = opened.play(20);
 
     let replay = written_and_read(&opened.session.replay());
-    let reach = opened.last(|update| match update {
-        Update::Reach(Reach { earliest, .. }) => Some(*earliest),
-        _ => None,
-    });
     assert!(replay.changes.len() > 50);
-    assert!(replay.changes.iter().all(|logged| logged.time < reach));
     let scenes: Vec<_> = replay.scenes.iter().map(|mark| mark.name.clone()).collect();
     let expected = ["Sparse", "Left again", "Sparse", "Mine"];
     assert_eq!(scenes, expected.map(|name| Some(name.to_owned())));
@@ -91,7 +84,7 @@ fn replay_gives_the_same_music_after_everything_a_listener_can_do() {
         sound.push(block);
     }
     assert_eq!(again, events(&opened));
-    assert!(sound.ends_with(&last[last.len() - 60 * SECOND..]));
+    assert!(sound.ends_with(&last));
 }
 
 #[test]

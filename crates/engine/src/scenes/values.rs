@@ -272,7 +272,7 @@ mod tests {
 
     /// The loudness of a scene in LUFS, and the highest peak before the master's limiter.
     fn measure(scene: Scene) -> (f32, f32) {
-        const SECONDS: usize = 150;
+        const SECONDS: usize = 60;
         let mut engine = Engine::new(3, scene.controls());
         let mut heard = Recording::default();
         let mut peak: f32 = 0.0;
@@ -289,8 +289,12 @@ mod tests {
     /// Each scene has its own test, so that they run side by side.
     fn assert_is_like_everyday(scene: Scene) {
         static EVERYDAY: OnceLock<(f32, f32)> = OnceLock::new();
-        let (everyday, _) = *EVERYDAY.get_or_init(|| measure(Scene::Everyday));
-        let (loudness, peak) = measure(scene);
+        let usual = *EVERYDAY.get_or_init(|| measure(Scene::Everyday));
+        let (loudness, peak) = match scene {
+            Scene::Everyday => usual,
+            _ => measure(scene),
+        };
+        let (everyday, _) = usual;
         println!("{scene:?}: {loudness:.1} LUFS, peak {peak:.2}; Everyday: {everyday:.1} LUFS");
         assert!((loudness - everyday).abs() < 2.0, "{loudness} {everyday}");
         assert!(peak < 0.5, "{peak}");

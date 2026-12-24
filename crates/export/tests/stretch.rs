@@ -43,11 +43,14 @@ const STEMS: [&str; 12] = [
 
 /// An engine at the start of the stretch.
 fn at_start() -> Engine {
-    let mut engine = Engine::new(5, Scene::Everyday.controls());
-    while engine.time().0 < START * SECOND {
-        engine.render();
-    }
-    engine
+    static AT_START: LazyLock<Engine> = LazyLock::new(|| {
+        let mut engine = Engine::new(5, Scene::Everyday.controls());
+        while engine.time().0 < START * SECOND {
+            engine.render();
+        }
+        engine
+    });
+    AT_START.clone()
 }
 
 /// Everything exported in this manner. Rendered once for all tests.

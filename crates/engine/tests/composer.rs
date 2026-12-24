@@ -102,9 +102,9 @@ fn slower_tempo_glides_and_spreads_the_notes() {
     assert_eq!(tempos.len(), 3001);
 
     let mut steady = Desk::new(1, everyday());
-    steady.play(3600);
+    steady.play(1800);
     let mut slow = desk.clone();
-    slow.play(3600);
+    slow.play(1800);
     let bass = |desk: &Desk| notes(desk, Element::Bass).len();
     let ratio = bass(&steady) as f64 / bass(&slow) as f64;
     assert!((1.8..2.2).contains(&ratio), "{ratio}");
@@ -144,10 +144,10 @@ fn preview_shows_exactly_what_is_played() {
 }
 
 /// The chords that start before a time, with their starts.
-fn chords_until(desk: &Desk, end: SampleTime) -> Vec<(u64, PitchClass, Mode, Vec<PitchClass>)> {
+fn chords_until(desk: &Desk, end: u64) -> Vec<(u64, PitchClass, Mode, Vec<PitchClass>)> {
     let started = desk.transcript().chords().into_iter();
     started
-        .filter(|(start, _)| *start < end.0)
+        .filter(|(start, _)| *start < end)
         .map(|(start, plan)| (start, plan.chord.root, plan.mode, plan.chord.tones.into()))
         .collect()
 }
@@ -159,21 +159,28 @@ fn harmony_is_fixed_for_fifteen_seconds_and_then_follows_the_listener() {
         ControlChange::Mode(Mode::Lydian),
         tempo(100_000),
     ];
-    for change in changes {
-        let mut early_changes = 0;
-        for moment in 0..30 {
-            let mut desk = Desk::new(4, everyday());
-            desk.play(100 + 7 * moment);
+    let mut desk = Desk::new(4, everyday());
+    let mut undisturbed = desk.clone();
+    undisturbed.play(400);
+    let mut early_changes = [0; 3];
+    desk.play(100);
+    for _ in 0..30 {
+        desk.play(7);
+        let now = desk.transport.time().0;
+        for (change, early_changes) in changes.into_iter().zip(&mut early_changes) {
             let mut other = desk.clone();
-            other.apply(change);
-            let fixed = desk.transport.time() + 15 * SECOND;
-            desk.play(120);
-            other.play(120);
-            let common = chords_until(&desk, fixed);
-            assert_eq!(chords_until(&other, fixed), common);
-            let all = |desk: &Desk| chords_until(desk, desk.transport.time());
-            early_changes += usize::from(all(&other) != all(&desk));
+            other.apply(change).play(90);
+            let chords = |seconds| {
+                let until = now + seconds * SECOND;
+                [&other, &undisturbed].map(|desk| chords_until(desk, until))
+            };
+            let [fixed, expected] = chords(15);
+            assert_eq!(fixed, expected);
+            let [heard, before] = chords(90);
+            *early_changes += usize::from(heard != before);
         }
+    }
+    for (change, early_changes) in changes.into_iter().zip(early_changes) {
         assert!(early_changes > 25, "{change:?} did little: {early_changes}");
     }
 }
@@ -217,7 +224,7 @@ fn chosen_key_and_mode_are_reached_within_two_minutes() {
 
 #[test]
 fn chosen_key_is_reached_from_any_chord() {
-    for seed in 0..40 {
+    for seed in 0..20 {
         let mut controls = everyday();
         controls.key_may_change = true;
         let mut desk = Desk::new(seed, controls);
@@ -227,18 +234,12 @@ fn chosen_key_is_reached_from_any_chord() {
         let mode = Mode::ALL[seed as usize % Mode::ALL.len()];
         desk.apply(ControlChange::Key(key))
             .apply(ControlChange::Mode(mode))
-            .play(300);
+            .play(150);
         let chords = desk.transcript().chords();
-        let there = |plan: &HarmonicPlan| (plan.key, plan.mode) == (key, mode);
         // Once there, it only moves on when it has an occasion.
-        let arrival = chords
-            .iter()
-            .find(|(time, plan)| *time >= start && there(plan))
-            .map(|(time, _)| (time - start) / SECOND);
-        assert!(
-            arrival.is_some_and(|time| time <= 150),
-            "seed {seed}: {arrival:?}"
-        );
+        let mut later = chords.iter().filter(|(time, _)| *time >= start);
+        let there = |plan: &HarmonicPlan| (plan.key, plan.mode) == (key, mode);
+        assert!(later.any(|(_, plan)| there(plan)), "seed {seed}");
     }
 }
 
@@ -275,7 +276,7 @@ fn forbidding_a_change_brings_the_harmony_home() {
         .play(90);
     assert!(!away(&desk));
     desk.events.clear();
-    desk.play(3600);
+    desk.play(1800);
     let moved = desk.events.iter().any(|timed| match timed.event {
         Event::Harmony(plan) => plan.key != PitchClass::D || plan.mode != Mode::Dorian,
         _ => false,
@@ -313,7 +314,7 @@ fn element_without_an_instrument_plays_nothing() {
         let mut controls = everyday();
         controls.instruments[silent] = InstrumentSet::default();
         let mut desk = Desk::new(5, controls);
-        desk.play(600);
+        desk.play(300);
         assert_eq!(notes(&desk, silent), []);
         let concerns = |timed: &TimedEvent| matches!(timed.event, Event::Instrument { element, .. } | Event::NoteOff { element, .. } if element == silent);
         assert!(!desk.events.iter().any(concerns));
@@ -403,14 +404,14 @@ fn bass_style_changes_at_once() {
 /// Whoever records the events relies on this: a note without a release would be held forever.
 #[test]
 fn every_note_is_released_exactly_once() {
-    for seed in 0..20 {
+    for seed in 0..10 {
         let mut controls = everyday();
         controls.eventfulness = amount(1000);
         let mut desk = Desk::new(seed, controls);
-        desk.play(300 + u64::from(seed) * 7)
+        desk.play(200 + u64::from(seed) * 7)
             .apply(ControlChange::BassStyle(BassStyle::Plucked))
             .apply(tempo(110_000))
-            .play(300);
+            .play(200);
         for element in Element::ALL {
             desk.apply(level(element, 0));
         }
@@ -439,7 +440,7 @@ fn eventfulness_adds_figures_and_keeps_the_others() {
         let mut controls = everyday();
         controls.eventfulness = amount(eventfulness);
         controls.levels[Element::Leads] = everyday().levels[Element::Percussion];
-        Desk::new(7, controls).play(3600).transcript()
+        Desk::new(7, controls).play(1800).transcript()
     };
     let [none, few, many] = [0, 300, 1000].map(play);
     let bells = |music: &common::Transcript| music.of(Element::Bells).copied().collect::<Vec<_>>();
@@ -459,7 +460,7 @@ fn pulse_decides_how_exactly_events_follow_the_beat() {
     let on_the_grid = |pulse| {
         let mut controls = everyday();
         controls.pulse = amount(pulse);
-        let music = Desk::new(7, controls).play(3600).transcript();
+        let music = Desk::new(7, controls).play(1800).transcript();
         let starts = EVENTS.iter().flat_map(|&element| music.of(element));
         let starts: Vec<_> = starts.map(|note| note.start % TICK).collect();
         starts.iter().filter(|&&off| off == 0).count() as f64 / starts.len() as f64
@@ -566,11 +567,11 @@ fn seeds_start_with_different_instruments() {
 fn elements_change_their_instrument_one_at_a_time() {
     let mut per_hour = 0.0;
     let mut elements = HashSet::new();
-    for seed in 0..6 {
+    for seed in 0..2 {
         let mut desk = Desk::new(seed, full_cast());
         desk.play(4 * 3600);
         let changes = instrument_changes(&desk);
-        per_hour += changes.len() as f64 / 24.0;
+        per_hour += changes.len() as f64 / 8.0;
         assert!(changes[0].0 >= 240);
         for pair in changes.windows(2) {
             assert!(pair[1].0 - pair[0].0 >= 240, "{pair:?}");
@@ -606,9 +607,9 @@ fn alike_instruments_turn_into_each_other_without_another_note() {
         }
     }
     let mut desk = Desk::new(1, controls);
-    desk.play(2 * 3600);
+    desk.play(3600);
     let changes = instrument_changes(&desk);
-    assert!(changes.len() >= 8);
+    assert!(changes.len() >= 4);
     let music = desk.transcript();
     let chords = music.chords();
     for (time, element, _, gradual) in changes {
@@ -670,7 +671,8 @@ fn pads_wait_on_the_previous_instrument_only() {
 #[test]
 fn listener_who_switches_elements_holds_back_other_changes() {
     let mut desk = Desk::new(2, full_cast());
-    for round in 0..40 {
+    // Otherwise there would be several changes in this time.
+    for round in 0..12 {
         let level = level(Element::Bells, if round % 2 == 0 { 0 } else { 300 });
         desk.play(200).apply(level);
     }

@@ -270,6 +270,8 @@ pub struct SnapshotError(#[from] postcard::Error);
 
 #[cfg(test)]
 mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
     use crate::{
         audio::{BLOCK, SAMPLE_RATE},
@@ -283,9 +285,12 @@ mod tests {
 
     /// An engine in the middle of the music.
     fn part_way() -> Engine {
-        let mut engine = Engine::new(5, Scene::Everyday.controls());
-        play(&mut engine, 25 * SECOND);
-        engine
+        static PART_WAY: LazyLock<Engine> = LazyLock::new(|| {
+            let mut engine = Engine::new(5, Scene::Everyday.controls());
+            play(&mut engine, 25 * SECOND);
+            engine
+        });
+        PART_WAY.clone()
     }
 
     fn play(engine: &mut Engine, blocks: usize) -> Vec<TimedEvent> {
@@ -341,7 +346,8 @@ mod tests {
         let (time, held) = (engine.time(), engine.playing().releases().count());
         assert!(held > 0);
         engine.ring_out();
-        let events = play(&mut engine, 60 * SECOND);
+        // Longer than any chord lasts without the listener's doing.
+        let events = play(&mut engine, 30 * SECOND);
         assert_eq!(events.len(), held);
         let release = |e: &TimedEvent| e.time == time && matches!(e.event, Event::NoteOff { .. });
         assert!(events.iter().all(release));
@@ -385,14 +391,18 @@ mod tests {
     fn moment_describes_what_is_heard() {
         assert_eq!(Engine::new(5, Scene::Everyday.controls()).moment(), None);
         let mut engine = Engine::new(5, Scene::Everyday.controls());
-        let events = play(&mut engine, 100 * SECOND);
+        let events = play(&mut engine, 50 * SECOND);
         let moment = engine.moment().expect("the music has begun");
         assert_eq!(moment.time, engine.time());
-        let mut plans = events.iter().filter_map(|timed| match timed.event {
+        let plans = events.iter().filter_map(|timed| match timed.event {
             Event::Harmony(plan) => Some(plan),
             _ => None,
         });
-        let plan = plans.next_back().expect("a plan");
+        let plans: Vec<_> = plans.collect();
+        let [first, .., plan] = plans[..] else {
+            panic!("the chord has not changed");
+        };
+        assert_ne!(first.chord, plan.chord);
         assert_eq!((moment.key, moment.mode), (plan.key, plan.mode));
         assert_eq!(moment.chord, plan.chord);
         // Nothing has changed its instrument in so short a time.

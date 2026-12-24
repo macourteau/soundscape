@@ -156,23 +156,25 @@ mod tests {
         }
     }
 
-    /// How far the level moves within five minutes of a held fifth, without the highest and lowest
-    /// twentieth, and how much stronger the upper partials are when the tide is open than when it
-    /// is closed. Both in decibels.
-    fn movement(id: InstrumentId) -> (f32, f64) {
-        let tempo = Tempo::from_bpm(60);
+    /// How far the level of a held fifth moves within two minutes, in decibels, without the highest
+    /// and lowest twentieth.
+    fn movement(id: InstrumentId) -> f32 {
         let mut player = Player::new(id);
-        player.music.transport = Transport::start(tempo);
         for pitch in [50, 57] {
             player.press(pitch);
         }
         player.play(10.0);
-        let mut levels: Vec<_> = (0..300).map(|_| player.play(1.0).loudness()).collect();
+        let mut levels: Vec<_> = (0..120).map(|_| player.play(1.0).loudness()).collect();
         levels.sort_by(f32::total_cmp);
+        levels[114] - levels[6]
+    }
 
+    /// How much stronger the upper partials are when the tide is open than when it is closed, in
+    /// decibels.
+    fn tide(id: InstrumentId) -> f64 {
         // The swells of the partials are the same with and without the tide.
         let tide = id.definition().profile.tide;
-        let [moving, still] = [tide, 0.0].map(|tide| eight_bars(id, tempo, tide));
+        let [moving, still] = [tide, 0.0].map(|tide| eight_bars(id, Tempo::from_bpm(60), tide));
         let lift = |second: f32| {
             let upper = |heard: &Recording| {
                 let around = heard.between(second - 1.0, second + 1.0);
@@ -180,17 +182,19 @@ mod tests {
             };
             upper(&moving) - upper(&still)
         };
-        (levels[285] - levels[15], lift(8.0) - lift(16.0))
+        lift(8.0) - lift(16.0)
     }
 
     #[test]
     fn breathing_drones_come_and_go_and_the_others_stay() {
         use InstrumentId::{BreathingOrgan, BreathingReed, SlowOrgan, SoftReed};
         for (steady, breathing) in [(SlowOrgan, BreathingOrgan), (SoftReed, BreathingReed)] {
-            let [steady, breathing] = [steady, breathing].map(movement);
-            println!("level and tide: {steady:.1?} dB steady, {breathing:.1?} dB breathing");
-            assert!(steady.0 < 6.0 && breathing.0 > 7.0);
-            assert!(steady.1 < 10.0 && breathing.1 > 16.0);
+            let [steady, moving] = [steady, breathing].map(movement);
+            let tide = tide(breathing);
+            println!("{steady:.1} dB steady, {moving:.1} dB breathing with a tide of {tide:.1} dB");
+            assert!(steady < 6.0 && moving > 7.0);
+            // The tide of the others is less than 11.
+            assert!(tide > 16.0);
         }
     }
 }

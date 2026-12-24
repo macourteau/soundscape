@@ -1,6 +1,6 @@
 //! Sounds for tests, and measurements of what comes out.
 
-use std::f64::consts::TAU;
+use std::{f64::consts::TAU, iter};
 
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
@@ -91,12 +91,20 @@ pub(crate) fn steepest_step(samples: &[f32]) -> f32 {
 ///
 /// The smooth window keeps loud sound elsewhere from leaking in.
 fn amplitude(samples: &[f32], hertz: f64) -> f64 {
+    let turns = |hertz: f64| {
+        let step = TAU * hertz / f64::from(SAMPLE_RATE);
+        // Turning a point a little further is much quicker than a sine for every sample.
+        let (sin, cos) = step.sin_cos();
+        iter::successors(Some([1.0, 0.0]), move |[x, y]| {
+            Some([x * cos - y * sin, x * sin + y * cos])
+        })
+    };
+    let once = f64::from(SAMPLE_RATE) / samples.len() as f64;
     let mut sum = [0.0; 2];
-    for (i, &sample) in samples.iter().enumerate() {
-        let window = 1.0 - (TAU * i as f64 / samples.len() as f64).cos();
-        let angle = (hertz * i as f64 / f64::from(SAMPLE_RATE)).fract() * TAU;
-        sum[0] += f64::from(sample) * window * angle.cos();
-        sum[1] += f64::from(sample) * window * angle.sin();
+    for ((&sample, [cos, sin]), [window, _]) in samples.iter().zip(turns(hertz)).zip(turns(once)) {
+        let sample = f64::from(sample) * (1.0 - window);
+        sum[0] += sample * cos;
+        sum[1] += sample * sin;
     }
     2.0 * sum[0].hypot(sum[1]) / samples.len() as f64
 }
