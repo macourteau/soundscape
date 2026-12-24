@@ -111,3 +111,6 @@
 | 107 | The report is a replay file, still format 1, with an optional moment and reason, and with the changes that were still to come. The page keeps the recipe outside the engine, and the command line plays 20 s past the failure | review, owner's idea | A failed engine cannot be asked for anything, and it plans 15 s ahead |
 | 108 | The tests fail below 16 times real time, or when the slowest seek takes over 3.75 s; the fastest of three runs counts | review | Finds a real regression on any runner. To be tightened once the numbers of CI are known |
 | 109 | A recording, an export and a seek at once can leave a gap in Firefox when other programs take nearly every core | review | Seen once in two runs beside a render on 18 of 24 cores, never in six runs after it |
+| 110 | A bell or a plucked lead counts as heard until it is 20 dB below its strike, the same time for every pitch | review | Counting half a second let 73 notes in 72 hours ring into a chord that they do not belong to. Waiting for silence would make bells rare |
+| 111 | A phrase that comes while the long echo still fades is not repeated | review | Simpler than a second memory of 32 seconds, and without a click |
+| 112 | The drums change their pattern as soon as the bass changes its style | review | Otherwise they follow the old bass for up to two bars, against decision 99 |

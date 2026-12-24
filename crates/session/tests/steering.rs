@@ -145,6 +145,23 @@ fn scene_change_glides_and_can_be_cancelled_on_the_way() {
 }
 
 #[test]
+fn cancelled_scene_change_stays_cancelled_when_a_control_moves() {
+    for is_paused in [false, true] {
+        let mut host = during_a_scene_change();
+        if is_paused {
+            host.tell(Command::SetPaused(true));
+        }
+        host.tell(Command::CancelSceneChange);
+        host.set(tempo(90));
+        assert_eq!(scene(&host), (SPARSE.to_owned(), false));
+        assert_eq!(
+            host.session.execute(Command::CancelSceneChange),
+            Err(CommandError::NoSceneChange)
+        );
+    }
+}
+
+#[test]
 fn seek_to_before_a_scene_change_offers_all_three_choices() {
     let replayed = sought(during_a_scene_change(), 5, SeekChoice::ReplayChanges);
     let kept = sought(during_a_scene_change(), 5, SeekChoice::KeepCurrent);
