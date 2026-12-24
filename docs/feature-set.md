@@ -126,7 +126,7 @@ The timeline is the main visual. It shows levels, events, harmony and control ch
 
 ## Delivery
 
-- The repository is private. A CI build publishes the page to GitHub Pages as a standalone static site: no server, no external requests, and paths that work under a project subfolder. The published page is public even though the source is not.
+- The repository is public. A CI build publishes the page to GitHub Pages as a standalone static site: no server, no external requests, and paths that work under a project subfolder.
 - GitHub Pages cannot send custom response headers, so the page must not need shared memory between threads (cross-origin isolation).
 - A command-line renderer that writes audio, separate tracks and MIDI files can be run from a checkout. It is not published.
 

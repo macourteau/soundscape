@@ -16,11 +16,11 @@ A web page that generates endless ambient music. A Rust engine runs as WASM in t
 - Musical decisions are hashes of seed, element, time slot and purpose, in whole-number arithmetic. No running random sequence.
 - All state that affects sound is in the snapshot. Nothing allocates while playing.
 - On the page, nothing moves because something else changed. `web/e2e/steady.spec.ts` tests it.
-- The repository is private and the published page is public. Only `web/dist` is ever published.
+- The repository and the published page are public. No personal details and no machine paths go into a commit. Only `web/dist` is published as the page.
 
 ## Checks before a push
 
-CI minutes are billed. Commit and merge locally as work is finished, push only at milestones that need it, and first run what CI runs:
+CI confirms, it does not discover. Commit and merge locally as work is finished, push at milestones, and first run what CI runs:
 
 ```sh
 cargo fmt --all -- --check
