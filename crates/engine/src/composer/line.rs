@@ -62,6 +62,8 @@ pub(super) struct Line {
     figure: Figure,
     sounding: Option<Sounding>,
     previous: Option<Pitch>,
+    /// Position at which the last note was to start.
+    last_start: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -75,6 +77,11 @@ impl Line {
     /// Plays these notes from now on. A note that is sounding goes on until the first of them.
     pub(super) const fn set(&mut self, figure: Figure) {
         self.figure = figure;
+    }
+
+    /// Position at which the last note was to start.
+    pub(super) const fn last_start(&self) -> Option<u64> {
+        self.last_start
     }
 
     /// When the first note of the figure starts, if that is in the block that starts now.
@@ -144,6 +151,7 @@ impl Line {
                 stage.release(start, element, before.note);
             }
             self.previous = Some(pitch);
+            self.last_start = Some(note.start);
             self.sounding = stage
                 .start(start, element, pitch, note.velocity)
                 .map(|held| Sounding {
