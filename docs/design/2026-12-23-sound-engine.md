@@ -63,7 +63,7 @@ The control log stores results, not button presses: "Less of that" is stored as 
 
 Everything runs at 48 kHz. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
 
-Stems have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
+The master makes the mix 6 dB louder just before its limiter. The built-in scenes then come out at about -20 LUFS and do not reach the limiter. Stems are taken before the master, so their sum is 6 dB below the mix file. They have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
 
 ### History
 

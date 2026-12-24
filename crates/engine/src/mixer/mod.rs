@@ -725,6 +725,7 @@ mod tests {
     fn effects_that_look_ahead_leave_everything_in_step() {
         // Far below its ceiling, a limiter does nothing but look ahead.
         const AHEAD: SlotSettings = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
+            boost: 1.0,
             ceiling: 1_000.0,
             release: 1.0,
         }));
@@ -1007,11 +1008,11 @@ mod tests {
     }
 
     #[test]
-    fn master_leaves_normal_levels_alone_and_catches_overload() {
+    fn master_only_doubles_normal_levels_and_catches_overload() {
         let mut master = Desk::new(1000).mixer.master;
         let normal = run_chain(&mut master, scaled(sine(300.0, 1.0), 0.25));
         let level = level_at(&normal.left[4_800..], 300.0);
-        assert!((level - 20.0 * 0.25_f64.log10()).abs() < 0.05, "{level}");
+        assert!((level - 20.0 * 0.5_f64.log10()).abs() < 0.05, "{level}");
         let overload = run_chain(&mut master, noise(5.0, 1.0));
         assert!((0.8..0.9).contains(&overload.peak()));
     }
