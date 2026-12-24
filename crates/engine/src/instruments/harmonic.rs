@@ -36,7 +36,7 @@ const CENTS_APART: f32 = 3.0;
 const HERTZ_APART: f32 = 0.35;
 const OCTAVES_APART: f32 = 0.12;
 
-/// Seconds in which a voice wanders from one end of its share of that to the other, about.
+/// Seconds that a voice takes to wander through its share of that and back, about.
 const WANDERING: f32 = 12.0;
 
 /// The instrument.
@@ -139,9 +139,9 @@ fn add_bent(curve: Curve, clean: &[[f32; BLOCK]; 2], [centre, side]: &mut [[f32;
     // The compiler finds vector instructions for this loop. It found none in one with indices, and
     // driving basses, pads and drones then nearly doubled the time of the whole engine.
     let clean = clean[0].iter().zip(&clean[1]);
-    for ((&middle, &apart), (centre, side)) in clean.zip(centre.iter_mut().zip(side)) {
-        let left = curve.at(middle + apart) * 0.5;
-        let right = curve.at(middle - apart) * 0.5;
+    for ((&same, &opposite), (centre, side)) in clean.zip(centre.iter_mut().zip(side)) {
+        let left = curve.at(same + opposite) * 0.5;
+        let right = curve.at(same - opposite) * 0.5;
         *centre += left + right;
         *side += left - right;
     }
