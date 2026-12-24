@@ -13,6 +13,10 @@ The current chord, the next chord and the times at which they change, shared by 
 ## Instrument
 A synthesis method with a profile (envelope, harmonics, motion, effect sends) that turns notes into sound.
 
+## Replay file
+The recipe of a whole timeline: seed, first settings and every change. The command line computes the music from it again.
+**Not:** a snapshot, which holds the engine's state at one moment, or a recording, which holds sound.
+
 ## Scene
 A named value for every control, plus the instruments each element may use.
 
