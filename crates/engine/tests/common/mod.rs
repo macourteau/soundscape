@@ -40,6 +40,30 @@ pub(crate) fn level(element: Element, level: u16) -> ControlChange {
     ControlChange::Level { element, range }
 }
 
+/// The changes that set every control to its value in these.
+pub(crate) fn everything(controls: &Controls) -> Vec<ControlChange> {
+    let levels = controls.levels.iter();
+    let levels = levels.map(|(element, &range)| ControlChange::Level { element, range });
+    let instruments = controls.instruments.iter();
+    let instruments =
+        instruments.map(|(element, &allowed)| ControlChange::Instruments { element, allowed });
+    let others = [
+        ControlChange::Brightness(controls.brightness),
+        ControlChange::Tempo(controls.tempo),
+        ControlChange::Eventfulness(controls.eventfulness),
+        ControlChange::Temperature(controls.temperature),
+        ControlChange::Pulse(controls.pulse),
+        ControlChange::BassStyle(controls.bass_style),
+        ControlChange::Key(controls.key),
+        ControlChange::Mode(controls.mode),
+        ControlChange::KeyMayChange(controls.key_may_change),
+        ControlChange::ModeMayChange(controls.mode_may_change),
+        ControlChange::Reverb(controls.reverb),
+        ControlChange::Echo(controls.echo),
+    ];
+    levels.chain(instruments).chain(others).collect()
+}
+
 /// A composer with its controls.
 #[derive(Clone)]
 pub(crate) struct Desk {

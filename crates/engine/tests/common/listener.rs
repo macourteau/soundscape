@@ -17,13 +17,14 @@ use super::amount;
 pub(crate) const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
 
 /// The elements that have a choice of instruments.
-const CHANGING: [Element; 6] = [
+const CHANGING: [Element; 7] = [
     Element::TunedNoise,
     Element::Drone,
     Element::Pads,
     Element::Bass,
     Element::Bells,
     Element::Leads,
+    Element::Percussion,
 ];
 
 /// Changes in one round.
@@ -87,6 +88,7 @@ pub(crate) struct Seen {
     chords: usize,
     bells: usize,
     leads: usize,
+    strokes: usize,
     instruments: usize,
 }
 
@@ -97,6 +99,7 @@ impl Seen {
             Event::Instrument { .. } => self.instruments += 1,
             Event::NoteOn(note) if note.element == Element::Bells => self.bells += 1,
             Event::NoteOn(note) if note.element == Element::Leads => self.leads += 1,
+            Event::NoteOn(note) if note.element == Element::Percussion => self.strokes += 1,
             _ => {}
         }
     }
@@ -107,10 +110,11 @@ impl Seen {
             chords,
             bells,
             leads,
+            strokes,
             instruments,
         } = *self;
         assert!(
-            chords.min(bells) >= 6 && leads >= 3 && instruments >= 20,
+            chords.min(bells) >= 6 && leads >= 3 && strokes >= 40 && instruments >= 20,
             "{self:?}"
         );
     }

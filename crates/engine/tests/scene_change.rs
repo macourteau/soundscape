@@ -2,13 +2,15 @@
 
 mod common;
 
-use common::{SECOND, Transcript, amount, listener};
+use std::thread;
+
+use common::{SECOND, Transcript, amount, everything, listener};
 use soundscape_engine::{
     Engine,
     element::Element,
     event::{Event, TimedEvent},
     instruments::{InstrumentId, InstrumentSet},
-    scenes::{Change, ControlChange, LevelRange, Scene},
+    scenes::{Change, ControlChange, Controls, LevelRange, Scene},
     time::{SampleTime, Tempo},
 };
 
@@ -198,5 +200,89 @@ fn scene_change_and_its_cancelling_are_smooth() {
         let after = steepest(&mut engine, 12, &mut last);
         println!("seed {seed}: largest step {usual:.4} before, {during:.4} and {after:.4} during");
         assert!(during.max(after) < usual * 1.5);
+    }
+}
+
+fn glide_to(engine: &mut Engine, controls: &Controls) {
+    for change in everything(controls) {
+        engine.apply(Change::Glide(change)).expect("a valid change");
+    }
+}
+
+/// Goes to a scene and cancels that, goes there again, and returns.
+fn visit(scene: Scene) {
+    let everyday = Scene::Everyday.controls();
+    let there = scene.controls();
+    let mut engine = Engine::new(3, everyday);
+    let mut last = 0.0;
+    let mut play = |engine: &mut Engine, seconds| steepest(engine, seconds, &mut last);
+    let arrived = |engine: &Engine, controls: &Controls| {
+        assert_eq!(engine.steering().current(engine.time()), *controls);
+        assert_eq!(engine.steering().before_scene_change(), None);
+        let instruments = engine.moment().expect("music").instruments;
+        for (element, &allowed) in controls.instruments.iter() {
+            let theirs = InstrumentSet::all_for(element).common(instruments);
+            // An element that is off keeps the instrument it had last.
+            assert!(theirs.is_subset_of(allowed) || !controls.levels[element].is_on());
+        }
+    };
+
+    play(&mut engine, 10);
+    let mut usual = play(&mut engine, 20);
+    glide_to(&mut engine, &there);
+    let mut during = play(&mut engine, 12);
+    let set = engine.steering().before_scene_change();
+    let back = set.expect("a scene change").controls;
+    assert_eq!(back, everyday);
+    glide_to(&mut engine, &back);
+    during = during.max(play(&mut engine, 26));
+    arrived(&engine, &everyday);
+
+    glide_to(&mut engine, &there);
+    during = during.max(play(&mut engine, 26));
+    arrived(&engine, &there);
+    usual = usual.max(play(&mut engine, 90));
+    glide_to(&mut engine, &everyday);
+    during = during.max(play(&mut engine, 26));
+    arrived(&engine, &everyday);
+    println!("{scene:?}: largest step {usual:.4} within the scenes, {during:.4} between them");
+    assert!(during < usual * 1.5, "{scene:?}: {usual} {during}");
+}
+
+#[test]
+fn every_scene_can_be_visited_cancelled_and_left() {
+    thread::scope(|scope| {
+        for scene in Scene::ALL {
+            if scene != Scene::Everyday {
+                scope.spawn(move || visit(scene));
+            }
+        }
+    });
+}
+
+#[test]
+fn levels_change_no_notes_in_any_scene() {
+    for scene in Scene::ALL {
+        let play = |thousandths: Option<u16>| {
+            let mut controls = scene.controls();
+            for (_, range) in controls.levels.iter_mut() {
+                if let Some(level) = thousandths.map(amount)
+                    && range.is_on()
+                {
+                    *range = LevelRange::new(level, level).expect("a valid range");
+                }
+            }
+            let mut events = Vec::new();
+            let mut preview = Engine::new(3, controls).preview();
+            preview.advance(SampleTime(1500 * SECOND), &mut events);
+            events
+        };
+        let usual = play(None);
+        assert!(
+            usual == play(Some(1)) && usual == play(Some(1000)),
+            "{scene:?}"
+        );
+        let plays_percussion = |timed: &TimedEvent| matches!(timed.event, Event::NoteOn(note) if note.element == Element::Percussion);
+        assert_eq!(usual.iter().any(plays_percussion), scene == Scene::Pulse);
     }
 }

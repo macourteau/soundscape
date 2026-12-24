@@ -7,7 +7,8 @@ use soundscape_engine::{Engine, scenes::Scene};
 
 #[test]
 fn nothing_allocates_after_the_first_block() {
-    let mut engine = Engine::new(4, Scene::Everyday.controls());
+    // In this scene every element plays.
+    let mut engine = Engine::new(4, Scene::Pulse.controls());
     let mut seen = Seen::default();
     for minute in 0..2 {
         // An engine that continues from a snapshot has to find its room again.

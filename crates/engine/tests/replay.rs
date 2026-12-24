@@ -24,20 +24,25 @@ const INTERVALS: [usize; 6] = [1, 700, 40, 1500, 3, 333];
 
 #[test]
 fn snapshots_continue_exactly_at_any_moment() {
-    let mut original = Engine::new(7, Scene::Everyday.controls());
+    // In this scene every element plays.
+    let mut original = Engine::new(7, Scene::Pulse.controls());
     // Carries on from one snapshot after the other. What a snapshot forgets stays lost, so it is
     // found even if it takes minutes to be heard.
     let mut copy = original.clone();
     let mut intervals = INTERVALS.into_iter().cycle();
     let mut next_snapshot = 0;
     let mut seen = Seen::default();
+    let mut largest = 0;
     for block in 0..120 * SECOND {
         if block % SECOND == 0 {
             listen(&mut original, block / SECOND);
             listen(&mut copy, block / SECOND);
         }
         if block == next_snapshot {
-            copy = Engine::restore(&copy.snapshot()).expect("a readable snapshot");
+            let snapshot = copy.snapshot();
+            // The listener keeps several outgoing instruments busy, so few get larger.
+            largest = largest.max(snapshot.as_bytes().len());
+            copy = Engine::restore(&snapshot).expect("a readable snapshot");
             assert!(
                 copy.snapshot() == original.snapshot(),
                 "state at block {block}"
@@ -52,6 +57,8 @@ fn snapshots_continue_exactly_at_any_moment() {
             .for_each(|timed| seen.add(&timed.event));
     }
     seen.assert_varied();
+    println!("largest snapshot: {largest} bytes");
+    assert!(largest < 1_000_000, "{largest} bytes");
 }
 
 #[test]
@@ -73,7 +80,7 @@ fn damaged_snapshot_is_refused() {
 #[test]
 fn moving_a_level_changes_no_notes() {
     let play = |thousandths: u16| {
-        let mut engine = Engine::new(3, Scene::Everyday.controls());
+        let mut engine = Engine::new(3, Scene::Pulse.controls());
         render(&mut engine, SECOND);
         for element in Element::ALL {
             let change = level(element, thousandths);
