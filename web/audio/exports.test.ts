@@ -171,10 +171,9 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
     changeScene: { name: 'Mine', controls: [{ tempo: 80_000 }, { reverb: 900 }] },
   };
   listen(0, { setPaused: false });
-  listen(4, slider(500));
-  for (let step = 1; step < 20; step++) listen(0.05, slider(500 + 10 * step));
-  listen(3, own);
-  listen(4, 'cancelSceneChange');
+  const first = listen(4, slider(500));
+  for (let step = 1; step < 20; step++) first.push(...listen(0.05, slider(500 + 10 * step)));
+  first.push(...listen(3, own), ...listen(4, 'cancelSceneChange'), ...listen(1));
   listen(3, 'stayLikeThis');
   listen(5, 'moveOn');
   listen(8, { seek: { to: 12 * SECOND, hidden: false } }, { choose: 'replayChanges' });
@@ -185,7 +184,7 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
   if (!saved) throw new Error('nothing was saved');
   session = LiveSession.open(saved.history, stored.get(saved.position) ?? new Uint8Array());
   listen(5, own);
-  const heard = listen(10);
+  const last = listen(10);
 
   const { files, said } = render('replay', replayText(session.replay()), []);
   // Both are built from the same engine, and know it.
@@ -195,19 +194,25 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
   expect(notes.length).toBeGreaterThan(500);
   expect([...(files.get('notes.mid') ?? [])]).toEqual([...notes]);
 
-  // What was heard last, up to the fade at the end of the file.
   const mix = samplesOf(files.get('mix.wav') ?? new Uint8Array());
   expect(mix.length).toBe(2 * length);
-  const latency = 256;
-  const first = length - heard.length * CHUNK - latency;
-  let [loudest, difference] = [0, 0];
-  for (let frame = 0; frame < (heard.length * CHUNK) - 3 * SECOND; frame++) {
-    const sample = heard[Math.floor(frame / CHUNK)]?.[frame % CHUNK] ?? NaN;
-    loudest = Math.max(loudest, Math.abs(sample));
-    difference = Math.max(difference, Math.abs(sample - (mix[2 * (first + frame)] ?? NaN)));
-  }
-  expect(loudest).toBeGreaterThan(0.02);
-  expect(difference).toBeLessThan(INAUDIBLE);
+  /** Checks that chunks which were heard from one frame on are in the file, between its fades. */
+  const expectSame = (chunks: Float32Array[], start: number, from: number, to: number) => {
+    const latency = 256;
+    let [loudest, difference] = [0, 0];
+    for (let frame = from; frame < to; frame++) {
+      const place = frame + latency - start;
+      const sample = chunks[Math.floor(place / CHUNK)]?.[place % CHUNK] ?? NaN;
+      loudest = Math.max(loudest, Math.abs(sample));
+      difference = Math.max(difference, Math.abs(sample - (mix[2 * frame] ?? NaN)));
+    }
+    expect(loudest).toBeGreaterThan(0.02);
+    expect(difference).toBeLessThan(INAUDIBLE);
+  };
+  // Before the moment that the seek went to, and since the page was opened again.
+  expectSame(first, 0, 2 * SECOND, 12 * SECOND);
+  const reopened = length - last.length * CHUNK;
+  expectSame(last, reopened, reopened, length - 2 * SECOND);
 });
 
 test('a stretch as heard holds what the listener heard', () => {

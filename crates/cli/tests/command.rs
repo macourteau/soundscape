@@ -186,10 +186,7 @@ fn replay_file_of_another_engine_is_rendered_with_a_warning() {
     replay.engine = "older".to_owned();
     save(&replay, folder.join("older.json"));
     let render = |file: &str| {
-        let output = soundscape(
-            &folder,
-            &format!("render --midi --length 20 --replay {file}"),
-        );
+        let output = soundscape(&folder, &format!("render --length 20 --replay {file}"));
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stderr).expect("a text")
     };
@@ -197,8 +194,9 @@ fn replay_file_of_another_engine_is_rendered_with_a_warning() {
     let warning = "another version of the engine";
     assert!(older.contains(warning) && !same.contains(warning));
     assert!(same.contains("The stretch ends at 0:08, where the replay file does"));
-    let notes = |name: &str| fs::read(folder.join(name).join("notes.mid")).expect("the notes");
-    assert!(notes("same") == notes("older"));
+    let mix = |name: &str| fs::read(folder.join(name).join("mix.wav")).expect("the mix");
+    assert!((seconds(&mix("same")) - 8.0).abs() < 0.003);
+    assert!(mix("same") == mix("older"), "the same music");
 }
 
 #[test]
