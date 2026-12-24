@@ -281,6 +281,72 @@ fn staying_brings_back_the_kit_when_the_percussion_enters_again() {
     }
 }
 
+/// When the first stroke of each stretch of the percussion falls.
+fn entries(music: &Music) -> Vec<u64> {
+    let music = music.transcript();
+    let strokes: Vec<_> = music
+        .of(Element::Percussion)
+        .map(|note| note.start)
+        .collect();
+    let stretches = strokes.chunk_by(|a, b| b - a < MINUTE);
+    stretches.map(|stretch| stretch[0]).collect()
+}
+
+fn kit_changes(music: &Music) -> Vec<u64> {
+    let changes = music.instrument_changes(1, u64::MAX).into_iter();
+    let changes = changes.filter(|change| change.1 == Element::Percussion);
+    changes.map(|change| change.0).collect()
+}
+
+#[test]
+fn kits_never_change_while_the_percussion_plays() {
+    let kits = InstrumentSet::all_for(Element::Percussion);
+    let mut changes = 0;
+    for seed in 0..4 {
+        let mut controls = Scene::Pulse.controls();
+        controls.temperature = amount(1000);
+        let mut music = Music::new(seed, controls);
+        // The first stretch lasts at least 7 minutes.
+        music.play(2 * MINUTE);
+        let now = music.moment(music.end);
+        let others = now.instruments.iter().filter(|&id| !kits.contains(id));
+        let other_kit = kits.iter().find(|&id| !now.instruments.contains(id));
+        let then = Moment {
+            instruments: others.chain(other_kit).collect(),
+            ..now
+        };
+        for course in [Course::Free, Course::Stay(then), Course::MoveOn(now)] {
+            let mut music = music.clone();
+            music.apply(Change::Course(course)).play(2 * HOUR);
+            let entries = entries(&music);
+            for time in kit_changes(&music) {
+                let enters = |entry: &u64| (time..time + MINUTE).contains(entry);
+                assert!(entries.iter().any(enters), "seed {seed}, {course:?}");
+                changes += 1;
+            }
+        }
+    }
+    assert!(changes > 20, "{changes}");
+}
+
+#[test]
+fn moving_on_brings_another_kit_when_the_percussion_enters_again() {
+    for seed in 0..4 {
+        let mut controls = Scene::Pulse.controls();
+        // By itself the music would keep its kit.
+        controls.temperature = amount(0);
+        let mut music = Music::new(seed, controls);
+        let mut ahead = music.clone();
+        let entry = entries(ahead.play(30 * MINUTE))[1];
+        music.play(entry - 6 * MINUTE);
+        let moment = music.moment(music.end);
+        music
+            .apply(Change::Course(Course::MoveOn(moment)))
+            .play(12 * MINUTE);
+        assert_eq!(kit_changes(&music).len(), 1, "seed {seed}");
+    }
+}
+
 #[test]
 fn staying_does_without_an_instrument_that_is_no_longer_allowed() {
     let mut music = Music::new(1, controls(420));

@@ -40,7 +40,7 @@ Effects: a dark reverb, echoes timed to the beat (one of them leans gently to th
 - **Tempo** is steady and set by the listener, around 60 BPM by default. The system never drifts it. A changed tempo glides to its value. Whole to eighth notes, dotted notes, triplets and rests are all available.
 - **Pulse** runs from free-floating to clearly pulsed. The default is loose.
 - **Eventfulness** sets how many occasional events (bells, leads, rare strikes) happen. Repeating bass and percussion parts are not counted against it.
-- **Percussion** plays in regular stretches of 6 to 12 minutes, then rests for at least as long as one section. It never plays isolated random hits.
+- **Percussion** plays in regular stretches of 6 to 12 minutes, then rests for at least as long as one section. It never plays isolated random hits. By itself it changes its kit only while it rests.
 - **Mode and key** can each be allowed to change over time, with separate checkboxes. Each move alters at most one note of the scale.
 
 ## Evolving instruments
@@ -49,6 +49,7 @@ An instrument profile holds the envelope (ADSR), harmonics or waveforms, filteri
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.
+- On the way to one that is less similar, an element may pass through up to two others that lie between. It takes one step at each change, and uses only instruments that the listener allows. "Stay like this" and "Move on" go straight to the instrument they want.
 - Different instruments **hand over**: later notes use the incoming profile while earlier notes finish in the outgoing one. Pads hand over one voice at a time.
 - A note that is held through a morph goes along with it: its harmonics get stronger or weaker, but never change their pitch. A struck note, or one that finishes in an outgoing instrument, keeps its own envelope and harmonics.
 - At most one layer changes instrument, enters or leaves in any 4 minutes. A soft noise swell may cover the change.
@@ -57,8 +58,8 @@ An instrument profile holds the envelope (ADSR), harmonics or waveforms, filteri
 
 Temperature sets how far and how often harmony and instruments change. It does not affect how many notes play, or the tempo. It works like a thermostat, showing both the set value and the current value.
 
-- **Stay like this** remembers the current harmony and instruments, lowers the temperature and pulls the sound back towards that moment. It holds for about 15 minutes, then eases back to the set value over about 30. Pressing it again renews it. Notes keep varying throughout.
-- **Move on** goes to a clearly different harmony and set of instruments, with a brief rise in temperature, then settles.
+- **Stay like this** remembers the current harmony and instruments, lowers the temperature and pulls the sound back towards that moment. It holds for about 15 minutes, then eases back to the set value over about 30. Pressing it again renews it. Notes keep varying throughout. The kit of the percussion comes back only after a rest, so it can miss the 15 minutes.
+- **Move on** goes to a clearly different harmony and set of instruments, with a brief rise in temperature, then settles. The kit changes only after a rest here too, so it may follow later or not at all.
 - The mode and key checkboxes still apply: temperature never causes a change they forbid.
 
 ## Controls
