@@ -5,7 +5,7 @@
 use super::{Definition, Drift, PARTIALS, Partial, Profile, Waves, harmonics, profile::sawtooth};
 use crate::element::Element;
 
-/// How the basses with a slow attack drift, and those with a quick one.
+/// How the held basses with a slow attack drift, and those with a quick one.
 const SLOW: Drift = Drift {
     attack: 0.8,
     release: 0.5,
@@ -67,7 +67,7 @@ pub(super) const RUBBER: Definition = Definition {
         echo_send: 0.08,
         ..Profile::PLAIN
     },
-    drift: QUICK,
+    drift: PLUCKED,
     effects: &[],
 };
 

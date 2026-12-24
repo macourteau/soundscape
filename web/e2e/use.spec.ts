@@ -297,6 +297,27 @@ test('every slider can be moved with the arrow keys', async ({ page }) => {
   }
 });
 
+test('every instrument is named in full', async ({ page }) => {
+  test.skip(process.platform !== 'darwin', 'Linux has none of the fonts that the page asks for');
+  await openScripted(page, 'more');
+  for (const [room, viewport] of Object.entries(SIZES)) {
+    await page.setViewportSize(viewport);
+    const tooNarrow = await page.evaluate(() => {
+      const lists = [...document.querySelectorAll<HTMLElement>('select.instrument')];
+      const isTooNarrow = (list: HTMLElement) => {
+        const { width } = list.getBoundingClientRect();
+        // As wide as its longest name.
+        list.style.width = 'max-content';
+        const needed = list.getBoundingClientRect().width;
+        list.style.width = '';
+        return needed > width;
+      };
+      return lists.filter(isTooNarrow).map(({ ariaLabel }) => ariaLabel);
+    });
+    expect(tooNarrow, room).toEqual([]);
+  }
+});
+
 test('every state is sound on every page', async ({ page }) => {
   const problems: string[] = [];
   page.on('pageerror', ({ message }) => problems.push(message));

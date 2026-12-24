@@ -671,7 +671,7 @@ header .volume {
 }
 
 .instrument {
-  width: 126px;
+  width: 136px;
   height: 36px;
   margin-top: -18px;
   padding: 0 4px 0 10px;
@@ -1215,10 +1215,6 @@ header .volume {
 
   .extras {
     grid-template-columns: repeat(3, 1fr);
-  }
-
-  .instrument {
-    width: 118px;
   }
 
   .panel {
