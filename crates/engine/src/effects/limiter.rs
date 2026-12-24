@@ -29,8 +29,8 @@ pub(super) const LATENCY: usize = AHEAD * BLOCK;
 /// The effect.
 ///
 /// Both channels share one gain, so the image does not move. The gain is chosen where blocks meet
-/// and runs in a straight line between them. Sound that stays
-/// below the ceiling only gets the boost.
+/// and runs in a straight line between them. Sound that stays below the ceiling only gets the
+/// boost.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Limiter {
     settings: LimiterSettings,

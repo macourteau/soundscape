@@ -242,9 +242,9 @@ function gain(volume: number): number {
 function storedVolume(): number | undefined {
   const volume = readStored(VOLUME, isVolume);
   if (volume !== undefined) return volume;
-  // 'volume' holds a plain gain, chosen for sound half as loud. It stays as loud as it was.
-  const loudness = readStored('volume', isVolume);
-  return loudness === undefined ? undefined : Math.sqrt(loudness / 2);
+  // 'volume' holds a plain gain, chosen for sound 6 dB quieter. It stays as loud as it was.
+  const plain = readStored('volume', isVolume);
+  return plain === undefined ? undefined : Math.sqrt(plain / 2);
 }
 
 function isVolume(value: unknown): value is number {

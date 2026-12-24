@@ -100,8 +100,9 @@ const LONG_ECHO: &[SlotSettings] = &[
 ];
 
 /// The finished mix. The saturation leaves normal levels almost alone and rounds what comes close
-/// to full scale, so that the limiter has even less to do. Its boost uses room that the built-in scenes leave below
-/// full scale. It comes after the saturation, so that it does not change the tone.
+/// to full scale, so that the limiter has even less to do. The boost uses the room that the
+/// built-in scenes leave below full scale. It comes after the saturation, so that it does not
+/// change the tone.
 const MASTER: &[SlotSettings] = &[
     SlotSettings::only(EffectSettings::Saturation(SaturationSettings {
         drive: 0.5,
