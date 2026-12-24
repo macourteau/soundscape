@@ -50,6 +50,8 @@ export interface SoundListener {
   onStart(opening: Opening): void;
   /** The timeline is not saved, or no longer, for this reason. */
   onNotSaving(reason: string): void;
+  /** The audio device stopped the sound, and playback is paused. */
+  onStopped(): void;
   /** The session stopped working. */
   onFailure(failure: Failure): void;
 }

@@ -6,6 +6,6 @@
     "types": ["vite/client"],
     "jsx": "react-jsx"
   },
-  "include": ["src", "audio/playback.ts", "audio/playhead.ts", "audio/companion.ts", "audio/messages.ts", "dev", "scripted"],
+  "include": ["src", "audio/playback.ts", "audio/context-keeper.ts", "audio/playhead.ts", "audio/companion.ts", "audio/messages.ts", "dev", "scripted"],
   "exclude": ["dev/worker.ts", "dev/prepare.ts"]
 }

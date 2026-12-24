@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use anyhow::{Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use soundscape_engine::scenes::Scene;
-use soundscape_export::{Contents, Manner};
+use soundscape_export::{Contents, Manner, Rate};
 
 use crate::{render::Job, time::Time};
 
@@ -78,6 +78,11 @@ struct RenderArgs {
     /// Write the notes, in notes.mid
     #[arg(long)]
     midi: bool,
+    /// Samples per second in the audio files: 44100, 48000, 88200, 96000, 176400 or 192000, or
+    /// 44.1k and so on. The music is made at 48 kHz. A higher rate adds no sound above 24 kHz; use
+    /// it when a project or a device needs it
+    #[arg(long, value_name = "HZ", default_value = "48000", value_parser = rate)]
+    rate: Rate,
     /// A file with changes, described below
     #[arg(long, value_name = "FILE")]
     changes: Option<PathBuf>,
@@ -106,6 +111,14 @@ fn scene(text: &str) -> Result<Scene, String> {
     let mut scenes = Scene::ALL.into_iter();
     let scene = scenes.find(|&scene| name(scene) == text);
     scene.ok_or_else(|| format!("the scenes are {}", Scene::ALL.map(name).join(", ")))
+}
+
+fn rate(text: &str) -> Result<Rate, String> {
+    let hertz = |rate: Rate| rate.hertz().to_string();
+    let kilohertz = |rate: Rate| format!("{}k", f64::from(rate.hertz()) / 1000.0);
+    let mut rates = Rate::ALL.into_iter();
+    let rate = rates.find(|&rate| hertz(rate) == text || kilohertz(rate) == text);
+    rate.ok_or_else(|| format!("the rates are {}", Rate::ALL.map(hertz).join(", ")))
 }
 
 fn main() -> Result<()> {
@@ -166,6 +179,7 @@ impl RenderArgs {
                 stems: self.stems,
                 midi: self.midi,
             },
+            rate: self.rate,
             changes,
             folder: self.out.unwrap_or(name),
         })
