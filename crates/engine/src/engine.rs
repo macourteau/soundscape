@@ -1,9 +1,12 @@
+use std::sync::LazyLock;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::StereoBlock,
     chance::Chance,
     composer::{Composer, Preview},
+    dsp::WAVES,
     element::Element,
     event::TimedEvent,
     mixer::{BusId, Mixer, wander},
@@ -37,6 +40,7 @@ impl Engine {
     /// An engine at the start of a timeline.
     #[must_use]
     pub fn new(seed: u32, controls: Controls) -> Self {
+        prepare();
         let chance = Chance::new(seed);
         Self {
             transport: Transport::start(controls.tempo),
@@ -239,8 +243,14 @@ impl Engine {
     ///
     /// When the snapshot is damaged.
     pub fn restore(snapshot: &Snapshot) -> Result<Self, SnapshotError> {
+        prepare();
         Ok(postcard::from_bytes(&snapshot.0)?)
     }
+}
+
+/// Computes what all engines share, which allocates memory. Nothing may do so while playing.
+fn prepare() {
+    LazyLock::force(&WAVES);
 }
 
 /// A complete copy of an engine's state at one moment, from which it continues exactly.

@@ -43,14 +43,27 @@ impl From<Levels> for PerElement<LevelRange> {
     }
 }
 
-/// Lets every element use all of its instruments, except that those with an instrument in this
-/// list use only what is listed.
+/// Instruments with so much character that only the scenes that list them have them.
+const ONLY_WHERE_LISTED: [InstrumentId; 3] = [
+    InstrumentId::Velvet,
+    InstrumentId::Reedy,
+    InstrumentId::GlidingString,
+];
+
+/// Lets every element use all of its instruments but those that are [`ONLY_WHERE_LISTED`], except
+/// that elements with an instrument in this list use only what is listed.
 fn all_but_where_listed(list: &[InstrumentId]) -> PerElement<InstrumentSet> {
     let list: InstrumentSet = list.iter().copied().collect();
     PerElement::from_fn(|element| {
         let all = InstrumentSet::all_for(element);
         let listed = all.common(list);
-        if listed.is_empty() { all } else { listed }
+        if listed.is_empty() {
+            ONLY_WHERE_LISTED
+                .into_iter()
+                .fold(all, InstrumentSet::without)
+        } else {
+            listed
+        }
     })
 }
 
@@ -132,6 +145,8 @@ pub(super) fn pulse() -> Controls {
         .into(),
         instruments: all_but_where_listed(&[
             InstrumentId::Rubber,
+            InstrumentId::Velvet,
+            InstrumentId::Reedy,
             InstrumentId::BreathingOrgan,
             InstrumentId::BreathingReed,
         ]),
@@ -171,6 +186,7 @@ pub(super) fn glass() -> Controls {
             InstrumentId::BowedMetal,
             InstrumentId::SmallGlass,
             InstrumentId::GlidingSine,
+            InstrumentId::GlidingString,
         ]),
         brightness: Amount::permille(800),
         tempo: Tempo::from_bpm(58),
@@ -207,6 +223,11 @@ pub(super) fn deep() -> Controls {
             InstrumentId::SoftReed,
             InstrumentId::WarmAnalogue,
             InstrumentId::Bronze,
+            InstrumentId::Round,
+            InstrumentId::Rubber,
+            InstrumentId::Sub,
+            InstrumentId::Velvet,
+            InstrumentId::Reedy,
         ]),
         brightness: Amount::permille(120),
         tempo: Tempo::from_bpm(46),
@@ -335,11 +356,13 @@ mod tests {
     fn listed_instruments_limit_only_their_own_element() {
         let allowed = all_but_where_listed(&[InstrumentId::Round, InstrumentId::Sub]);
         for (element, &allowed) in allowed.iter() {
-            let all = InstrumentSet::all_for(element);
             let expected = if element == Element::Bass {
-                all.without(InstrumentId::Rubber)
+                [InstrumentId::Round, InstrumentId::Sub]
+                    .into_iter()
+                    .collect()
             } else {
-                all
+                // One of the instruments that have to be listed.
+                InstrumentSet::all_for(element).without(InstrumentId::GlidingString)
             };
             assert_eq!(allowed, expected);
         }

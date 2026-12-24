@@ -14,10 +14,13 @@ use crate::{
 
 /// Below this level, 40 dB below its peak, a phrase is over, and the next note starts at its own
 /// pitch.
-const PHRASE_OVER: f32 = 0.01;
+pub(super) const PHRASE_OVER: f32 = 0.01;
 
-/// Notes above this frequency become quieter, because the ear is more sensitive there.
-const MELLOW: f32 = 500.0;
+/// The gain of a note. High ones become quieter, because the ear is more sensitive there.
+pub(super) fn mellow(hertz: f32) -> f32 {
+    const MELLOW: f32 = 500.0;
+    (MELLOW / hertz).min(1.0).sqrt()
+}
 
 /// The instrument. It plays one note at a time.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -72,7 +75,7 @@ impl Instrument for Gliding {
         let target = self.pitch.towards(self.note, profile.glide, samples);
         self.gain = self.envelope.advance(samples)
             * self.strength.towards(self.velocity, profile.glide, samples)
-            * (MELLOW / target).min(1.0).sqrt();
+            * mellow(target);
         let pitch_step = (target - pitch) / samples as f32;
         let gain_step = (self.gain - gain) / samples as f32;
 

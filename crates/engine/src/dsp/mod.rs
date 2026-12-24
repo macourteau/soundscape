@@ -23,7 +23,6 @@ mod sines;
 mod state_variable;
 mod stereo;
 mod swells;
-#[cfg(test)]
 mod waves;
 
 pub(crate) use compact::Compact;
@@ -41,6 +40,7 @@ pub(crate) use sines::{LANES, SinePairs};
 pub(crate) use state_variable::{FLAT, StateVariable, warped};
 pub(crate) use stereo::spread;
 pub(crate) use swells::Swells;
+pub(crate) use waves::{Oscillator, Tone, WAVES};
 
 /// Turns even progress from 0 to 1 into one that starts and ends gently.
 pub(crate) fn ease(progress: f32) -> f32 {

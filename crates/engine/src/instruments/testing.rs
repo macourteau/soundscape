@@ -1,8 +1,11 @@
 //! Plays instruments on their own.
 
+use std::sync::LazyLock;
+
 use super::{AnyInstrument, InstrumentId, Profile};
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    dsp::WAVES,
     element::Element,
     event::{Note, NoteId, Velocity},
     harmony::Pitch,
@@ -21,6 +24,8 @@ pub(super) struct Player {
 
 impl Player {
     pub(super) fn new(id: InstrumentId) -> Self {
+        // As an engine does before it plays.
+        LazyLock::force(&WAVES);
         let definition = id.definition();
         Self {
             instrument: id.build(),

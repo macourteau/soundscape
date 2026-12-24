@@ -100,6 +100,7 @@ test('no instrument in published links gets another number', () => {
     ...['brown', 'airy', 'glassy', 'slowOrgan', 'softReed', 'warmAnalogue', 'bowedMetal', 'round'],
     ...['rubber', 'sub', 'smallGlass', 'bronze', 'softPluck', 'glidingSine', 'feltDrums'],
     ...['handDrums', 'paperDrums', 'woodDrums', 'breathingOrgan', 'breathingReed'],
+    ...['velvet', 'reedy', 'glidingString'],
   ];
   const numbers = Object.fromEntries(published.map((instrument, number) => [instrument, number]));
   expect(INSTRUMENT_NUMBERS).toMatchObject(numbers);

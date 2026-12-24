@@ -67,6 +67,9 @@ export const INSTRUMENT_NUMBERS: Readonly<Record<InstrumentId, number>> = {
   woodDrums: 17,
   breathingOrgan: 18,
   breathingReed: 19,
+  velvet: 20,
+  reedy: 21,
+  glidingString: 22,
 };
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 

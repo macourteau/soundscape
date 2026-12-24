@@ -2,7 +2,7 @@
 //!
 //! All are in the middle, where low sound belongs, and nearly dry.
 
-use super::{Definition, Drift, Partial, Profile, harmonics};
+use super::{Definition, Drift, Partial, Profile, Waves, harmonics};
 use crate::element::Element;
 
 /// A soft body for long notes.
@@ -73,6 +73,66 @@ pub(super) const SUB: Definition = Definition {
     },
     drift: Drift {
         attack: 0.8,
+        release: 0.5,
+        cutoff: 0.2,
+        ..Drift::NONE
+    },
+    effects: &[],
+};
+
+/// A sawtooth that begins with a bite and closes to a soft hum.
+pub(super) const VELVET: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.124,
+        attack: 0.06,
+        decay: 1.8,
+        sustain: 0.8,
+        release: 1.1,
+        waves: Waves {
+            sawtooth: 1.0,
+            ..Waves::NONE
+        },
+        cutoff: 185.0,
+        resonance: 0.9,
+        sweep: 1.1,
+        sweep_time: 0.7,
+        reverb_send: 0.05,
+        ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.6,
+        release: 0.5,
+        cutoff: 0.2,
+        ..Drift::NONE
+    },
+    effects: &[],
+};
+
+/// A pulse whose width moves, so that no two notes have quite the same color.
+pub(super) const REEDY: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.118,
+        attack: 0.08,
+        decay: 2.2,
+        sustain: 0.85,
+        release: 1.3,
+        waves: Waves {
+            pulse: 1.0,
+            pulse_width: 0.32,
+            movement: 0.1,
+            ..Waves::NONE
+        },
+        cutoff: 190.0,
+        sweep: 0.7,
+        sweep_time: 1.0,
+        motion_time: 24.0,
+        reverb_send: 0.05,
+        ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.6,
         release: 0.5,
         cutoff: 0.2,
         ..Drift::NONE

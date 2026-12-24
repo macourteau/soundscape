@@ -16,6 +16,7 @@ mod noise;
 mod pads;
 mod profile;
 mod struck;
+mod subtractive;
 #[cfg(test)]
 mod testing;
 mod tuned_noise;
@@ -39,6 +40,7 @@ use harmonic::Harmonic;
 use noise::Noise;
 pub use profile::{Drift, PARTIALS, Partial, Profile, Waves, harmonics};
 use struck::Struck;
+use subtractive::Subtractive;
 use tuned_noise::TunedNoise;
 
 /// A synthesis method that is playing.
@@ -127,11 +129,17 @@ pub enum InstrumentId {
     BreathingOrgan,
     /// The soft reed, which comes and goes in the same way.
     BreathingReed,
+    /// A bass from a sawtooth behind a filter that closes softly.
+    Velvet,
+    /// A bass from a pulse that slowly gets wider and narrower.
+    Reedy,
+    /// A dark sawtooth that glides from note to note.
+    GlidingString,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -152,6 +160,9 @@ impl InstrumentId {
         Self::WoodDrums,
         Self::BreathingOrgan,
         Self::BreathingReed,
+        Self::Velvet,
+        Self::Reedy,
+        Self::GlidingString,
     ];
 
     /// What the instrument is made of.
@@ -178,6 +189,9 @@ impl InstrumentId {
             Self::WoodDrums => &drums::WOOD_DRUMS,
             Self::BreathingOrgan => &drone::BREATHING_ORGAN,
             Self::BreathingReed => &drone::BREATHING_REED,
+            Self::Velvet => &bass::VELVET,
+            Self::Reedy => &bass::REEDY,
+            Self::GlidingString => &leads::GLIDING_STRING,
         }
     }
 
@@ -231,6 +245,8 @@ impl InstrumentId {
                 AnyInstrument::Struck(Struck::default())
             }
             Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
+            Self::Velvet | Self::Reedy => AnyInstrument::Subtractive(Subtractive::polyphonic()),
+            Self::GlidingString => AnyInstrument::Subtractive(Subtractive::gliding()),
             Self::FeltDrums | Self::HandDrums | Self::PaperDrums | Self::WoodDrums => {
                 AnyInstrument::Drums(Drums::default())
             }
@@ -259,6 +275,8 @@ pub enum AnyInstrument {
     Gliding(Gliding),
     /// Struck drums and a brush.
     Drums(Drums),
+    /// Waveforms behind a filter that moves.
+    Subtractive(Subtractive),
 }
 
 impl AnyInstrument {
@@ -272,6 +290,7 @@ impl AnyInstrument {
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
             Self::Drums(drums) => drums,
+            Self::Subtractive(subtractive) => subtractive,
         }
     }
 
@@ -284,6 +303,7 @@ impl AnyInstrument {
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
             Self::Drums(drums) => drums,
+            Self::Subtractive(subtractive) => subtractive,
         }
     }
 }
@@ -420,10 +440,13 @@ mod tests {
 
     #[test]
     fn only_alike_instruments_turn_into_each_other() {
-        use InstrumentId::{BreathingOrgan, BreathingReed, Round, SlowOrgan, SoftReed, Sub};
+        use InstrumentId::{
+            BreathingOrgan, BreathingReed, Reedy, Round, SlowOrgan, SoftReed, Sub, Velvet,
+        };
         let groups = [
             &[SlowOrgan, SoftReed, BreathingOrgan, BreathingReed][..],
             &[Round, Sub],
+            &[Velvet, Reedy],
         ];
         for a in InstrumentId::ALL {
             for b in InstrumentSet::all_for(a.definition().element).iter() {
@@ -437,11 +460,14 @@ mod tests {
 
     #[test]
     fn instrument_on_the_way_to_another_is_as_loud() {
-        use InstrumentId::{BreathingOrgan, BreathingReed, Round, SlowOrgan, SoftReed, Sub};
+        use InstrumentId::{
+            BreathingOrgan, BreathingReed, Reedy, Round, SlowOrgan, SoftReed, Sub, Velvet,
+        };
         let pairs = [
             (SlowOrgan, SoftReed),
             (BreathingOrgan, BreathingReed),
             (Round, Sub),
+            (Velvet, Reedy),
         ];
         for (from, to) in pairs {
             let [from_profile, to_profile] = [from, to].map(|id| id.definition().profile);
