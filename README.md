@@ -1,1 +1,68 @@
-# soundscape
+# Soundscape
+
+A web page that generates endless ambient music to listen to while working. Everything is synthesized as it plays, by an engine written in Rust. The engine runs as WebAssembly in the browser, and natively in a command-line renderer that writes music to files.
+
+## Requirements
+
+- Rust, stable, with the target for WebAssembly: `rustup target add wasm32-unknown-unknown`
+- Node.js 26
+- ffmpeg and midicsv, which some tests compare exported files with
+
+The command-line renderer needs only Rust.
+
+## Command-line renderer
+
+Run it from a checkout. `--release` matters, since an unoptimized build is many times slower.
+
+```sh
+cargo run --release --bin soundscape -- scenes
+cargo run --release --bin soundscape -- render --scene pulse --seed 7 --length 10:00 --out out/pulse
+```
+
+The first command lists the scenes. The second writes ten minutes of Pulse to `out/pulse/mix.wav`, which git ignores. A WAV file takes about 17 MB per minute, and so does every stem. The same version of the engine always makes the same music from the same scene, seed and changes.
+
+By default a render holds the first five minutes of the Everyday scene with seed 1, and goes to a folder named after the scene and the seed, such as `everyday-1`. Earlier files in the folder are replaced.
+
+| Option | What it does |
+| --- | --- |
+| `--scene`, `--seed` | Choose the music |
+| `--start`, `--length` | Choose the stretch, as `1:02:03`, `2:03` or seconds |
+| `--as finished-piece` | Starts from silence and rings out at the end, instead of cutting out what plays |
+| `--mix`, `--stems`, `--midi` | Choose the files: the mix, one audio file per element and shared effect, the notes. They combine |
+| `--replay FILE` | Renders a replay file saved by the page |
+| `--changes FILE` | Applies changes to the controls over time, from a JSON file |
+| `--out FOLDER` | Where the files go |
+
+To render again what the page played, as separate tracks and notes:
+
+```sh
+cargo run --release --bin soundscape -- render --replay soundscape.json --stems --midi --out out/session
+```
+
+The renderer says so when another version of the engine made the replay file, because the music may then differ.
+
+`cargo run --release --bin soundscape -- render --help` describes every option and the format of the file with changes.
+
+## Web page
+
+```sh
+cd web
+npm ci
+npm run dev
+```
+
+This builds the engine and opens the development page. The page itself is at `/` on the same server. `npm run build` writes the page as it is published to `web/dist`.
+
+The browser tests need their browsers once: `npx playwright install`.
+
+## Where things are
+
+- `crates/engine`: composes and synthesizes the music
+- `crates/session`: a timeline that can be steered, and gone back in
+- `crates/export`: writes stretches to WAV and MIDI
+- `crates/cli`: the command-line renderer
+- `crates/wasm`: the engine for the browser
+- `web`: the page
+- `docs`: what the product does, how the page behaves and how the engine is designed
+
+`CLAUDE.md` lists the checks to run before a push, and which document decides what.
