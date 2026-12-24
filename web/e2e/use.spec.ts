@@ -1,6 +1,6 @@
-import { expect, type Page, test } from '@playwright/test';
 import { SCRIPTED_PAGE } from '../playwright.config';
 import { openScripted, SIZES, usableSliders } from './scripted';
+import { expect, type Page, test } from './test';
 
 const STATES = ['first', 'playing', 'more', 'ask', 'returned', 'recording'];
 
