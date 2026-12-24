@@ -537,7 +537,7 @@ fn instrument_changes(desk: &Desk) -> Vec<(u64, Element, InstrumentId, bool)> {
 fn seeds_start_with_different_instruments() {
     let first = |seed| {
         let mut desk = Desk::new(seed, full_cast());
-        desk.play(1);
+        desk.apply(level(Element::Percussion, 300)).play(1);
         let first = desk.events.iter().filter_map(|timed| match timed.event {
             Event::Instrument {
                 element,

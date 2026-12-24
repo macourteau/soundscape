@@ -63,7 +63,7 @@ pub struct Noise {
 }
 
 /// Share of the remaining distance that a low-pass stage covers per sample.
-fn step(corner: f32) -> f32 {
+pub(super) fn step(corner: f32) -> f32 {
     1.0 - (-TAU * corner / SAMPLE_RATE as f32).exp()
 }
 

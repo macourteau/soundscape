@@ -53,7 +53,8 @@ pub enum Event {
 /// A note as it starts.
 ///
 /// Elements that sound continuously, noise included, play long held notes. An instrument without
-/// pitch ignores the note's pitch.
+/// pitch ignores the note's pitch, except that percussion has one for each drum: its key in General
+/// MIDI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 pub struct Note {

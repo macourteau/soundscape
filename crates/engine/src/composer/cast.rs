@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{USUAL_TEMPERATURE, bass};
+use super::{USUAL_TEMPERATURE, bass, percussion::Stretches};
 use crate::{
     audio::BLOCK,
     chance::Chance,
@@ -24,13 +24,14 @@ const BETWEEN: (u32, u32) = (blocks(400), blocks(800));
 const COMES_BACK: u64 = seconds(60);
 
 /// The elements in the order in which they leave a moment behind.
-const LEAVING_FIRST: [Element; 6] = [
+const LEAVING_FIRST: [Element; 7] = [
     Element::Pads,
     Element::Bells,
     Element::Drone,
     Element::Leads,
     Element::Bass,
     Element::TunedNoise,
+    Element::Percussion,
 ];
 
 const fn blocks(length: u32) -> u32 {
@@ -43,6 +44,7 @@ pub(super) struct Cast {
     /// None until the element is first heard.
     parts: PerElement<Option<Part>>,
     heard: PerElement<bool>,
+    stretches: Stretches,
     /// When an element last changed its instrument, entered or left, for whatever reason.
     last_change: SampleTime,
     /// How many changes the music has made by itself, and of which element the last one was.
@@ -115,6 +117,11 @@ impl Cast {
         self.parts[element].as_ref().filter(|_| self.heard[element])
     }
 
+    /// When the percussion plays.
+    pub(super) const fn stretches(&self) -> &Stretches {
+        &self.stretches
+    }
+
     /// Decides who plays from the start of a block on. Returns what changes.
     pub(super) fn follow(
         &mut self,
@@ -140,7 +147,11 @@ impl Cast {
         chance: Chance,
     ) -> Option<Turn> {
         let suitable = suitable(element, controls);
-        let heard = controls.is_on(element) && !suitable.is_empty();
+        let mut heard = controls.is_on(element) && !suitable.is_empty();
+        if element == Element::Percussion {
+            let may_change = now - self.last_change >= SPACING;
+            heard = self.stretches.follow(now, heard, may_change, chance);
+        }
         if self.heard[element] != heard {
             self.heard[element] = heard;
             self.last_change = now;
@@ -182,14 +193,15 @@ impl Cast {
         })
     }
 
-    /// Gives one element another instrument when it is time for that.
+    /// Gives one element another instrument when it is time for that. The percussion enters and
+    /// leaves at its own times, so the others keep clear of those.
     fn evolve(
         &mut self,
         now: SampleTime,
         controls: MusicalControls<'_>,
         chance: Chance,
     ) -> Option<Turn> {
-        if now - self.last_change < SPACING {
+        if now - self.last_change < SPACING || self.stretches.turn_within(now, SPACING) {
             return None;
         }
         let (element, choices) = match controls.course().pull(now, INSTRUMENTS_LEAVE) {
