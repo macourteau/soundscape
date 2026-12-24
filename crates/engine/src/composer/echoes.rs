@@ -41,6 +41,8 @@ pub(super) struct Echoes {
     warmth: u64,
     /// None while the long echo rests.
     phrase: Option<Phrase>,
+    /// When the phrase before has faded out. Another one would cut it off until then.
+    silent: SampleTime,
 }
 
 /// The notes of a figure and the time they need to fade.
@@ -84,6 +86,7 @@ impl Echoes {
             now >= phrase.over || !notes.all(|note| fits(note, phrase.repeats, stage.harmony, now))
         };
         if self.phrase.take_if(is_done).is_some() {
+            self.silent = now + u64::from(Repeats::FADE);
             stage.emit(now, Event::LongEcho(LongEcho::Ends));
         }
     }
@@ -102,6 +105,7 @@ impl Echoes {
     /// While the tempo glides, a bar has no length to go by.
     pub(super) fn is_wanted(&self, element: Element, turn: u64, stage: &Stage<'_>) -> bool {
         self.phrase.is_none()
+            && stage.now.time() >= self.silent
             && stage.now.tempo() == stage.controls.tempo()
             && stage.chance.choose(element, turn, "long echo", ONE_IN) == 0
     }

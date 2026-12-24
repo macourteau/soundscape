@@ -57,7 +57,9 @@ fn phrases(desk: &Desk) -> Vec<Phrase> {
             Event::LongEcho(LongEcho::Opens { element, repeats }) => {
                 assert!(open.is_none());
                 if let Some(before) = phrases.last() {
-                    assert!(before.ended <= time, "one phrase at a time");
+                    // It has to fall silent before it listens again.
+                    let silent = before.ended.saturating_add(2 * SECOND);
+                    assert!(silent <= time, "one phrase at a time");
                 }
                 open = Some(phrases.len());
                 phrases.push(Phrase {

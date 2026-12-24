@@ -19,8 +19,8 @@ const FRAME: usize = (SAMPLE_RATE / LOW_RATE) as usize;
 /// Frames of memory. In one channel and at a low rate, because a snapshot holds all of it.
 const CAPACITY: usize = Repeats::REACH as usize / FRAME;
 
-/// Frames in which it falls silent when the repeats are no longer wanted: two seconds.
-const FADE: u32 = 2 * LOW_RATE;
+/// Frames in which it falls silent when the repeats are no longer wanted.
+const FADE: u32 = Repeats::FADE / FRAME as u32;
 
 /// Settings of [`EffectSettings::LongEcho`](super::EffectSettings::LongEcho).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -59,7 +59,7 @@ impl LongEcho {
         }
     }
 
-    /// Forgets the phrase before and starts to listen to another one.
+    /// Forgets the phrase before, which has faded, and starts to listen to another one.
     fn open(&mut self, phrase: (SampleTime, Repeats)) {
         self.rate = LowRate::default();
         self.memory.fill(Compact::default());
@@ -208,6 +208,19 @@ mod tests {
         assert!(first.peak() <= 0.0);
         let second = heard(&mut echo, &repeating(2, 8, 2), iter::empty(), 20);
         assert!(second.peak() <= 0.0);
+    }
+
+    #[test]
+    fn opens_without_a_click_as_soon_as_it_has_faded() {
+        let mut echo = echo();
+        let before = heard(&mut echo, &repeating(0, 4, 3), sine(700.0, 6.0), 6);
+        let before = before.between(5.0, 6.0);
+        let usual = before.sharpest_bend();
+        let fade = Repeats::FADE as usize / SECOND;
+        let fading = heard(&mut echo, &Music::default(), iter::empty(), fade);
+        let next = heard(&mut echo, &repeating(8, 4, 1), sine(700.0, 3.0), 3);
+        assert!(next.peak() <= 0.0);
+        assert!(before.then(fading).then(next).sharpest_bend() < usual * 1.02);
     }
 
     #[test]
