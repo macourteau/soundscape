@@ -67,3 +67,12 @@
 | 63 | The listener's own scenes, the volume and the day or night page are kept by the page, not by the session | implement, step 7 | They are not part of a timeline |
 | 64 | Tempo runs from 30 to 120 on the page | implement, step 7 | The range of the engine; the prototype showed 40 to 90 |
 | 65 | The pictures of "Keep current settings" and "Go back to the settings from then" are a pale guess when a musical control changed since the target | implement, step 7 | Exact pictures need the notes of a future that has not been composed; the session could compose it on request later |
+| 66 | Picking the key or mode that is already set, or a scene with the same one, does not call back a harmony that has wandered | implement, step 5 | It is never further away than decision 41 allows, and a return nobody asked for would be a surprise |
+| 67 | A scene change takes 25 seconds. Levels and amounts glide; key, mode, instruments and bass style start to change at once | implement, step 5 | The slow parts, such as the harmony, have their own pace |
+| 68 | "Stay like this" holds for 15 minutes, and the temperature then comes back over 30. A scene change ends it, and cancelling that change resumes it | implement, step 5 | A scene is a wish for something else |
+| 69 | "Move on" leaves the harmony within two minutes and replaces up to three instruments, at least four minutes apart | implement, step 5 | Clearly different after a while, without a break |
+| 70 | By itself the music changes at most one instrument in four minutes. Changes by the listener do not wait | implement, step 5 | Two changes close together stand out |
+| 71 | "Keep current settings" after a seek keeps "Stay like this" but not "Move on" | implement, step 5 | Moving on leaves one particular moment, which the seek has left already |
+| 72 | A listener's own scene takes controls that it lacks from Everyday | implement, step 5 | Scenes saved before a control existed still work |
+| 73 | The temperature does not change how much bass, bells and leads play | implement, step 5 | Those have their own controls |
+| 74 | The noise wanders in level only within the listener's range, without separate swells | implement, step 5 | The range is a promise |
