@@ -62,6 +62,27 @@ test('plays, asks about a change that was made since, and returns', async ({ pag
   await expectNoGaps(page);
 });
 
+test('goes on as if nothing was asked when the listener stays', async ({ page }) => {
+  await page.goto(REAL_PAGE);
+  await button(page, 'Play').click();
+  await played(page, 3);
+  await tempo(page).fill('90');
+  await played(page, 6);
+  await button(page, 'Back 30 seconds').click();
+  const question = page.getByRole('group', { name: /^Go back \d+ s with which settings/ });
+  await question.getByRole('button', { name: 'Stay where I am' }).click();
+
+  await expect(question).toBeHidden();
+  await played(page, 10);
+  expect(await position(page)).toBeGreaterThanOrEqual(9);
+  await expect(tempo(page)).toHaveValue('90');
+  await expect(button(page, 'Return to where I was')).toBeHidden();
+  // The next seek asks again.
+  await button(page, 'Back 30 seconds').click();
+  await expect(question).toBeVisible();
+  await expectNoGaps(page);
+});
+
 test('stays, moves on, and goes to a scene and back', async ({ page }) => {
   await page.goto(REAL_PAGE);
   const temperature = page.locator('.temperature .value');

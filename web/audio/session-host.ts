@@ -11,10 +11,10 @@ import type {
 } from './messages';
 import type { PlayedMessage, PlayerMessage } from './player-messages';
 import { Recorder } from './recorder';
-import { replayText } from './replay-file';
+import { failureReport, replayFile } from './replay-file';
 import { TimelineStorage } from './storage';
 import { StretchSaver } from './stretch-saver';
-import { LiveSession } from './wasm/soundscape_wasm';
+import { LiveSession, type Replay } from './wasm/soundscape_wasm';
 
 /** Frames per chunk of audio: 21 ms. */
 const CHUNK_FRAMES = 1024;
@@ -45,7 +45,7 @@ export function serveSession(scope: DedicatedWorkerGlobalScope): void {
       case 'start':
         host = SessionHost.start(data.seed, data.player, post);
         host.catch((error: unknown) => {
-          fail(error, post);
+          fail(error, undefined, post);
         });
         break;
       case 'command':
@@ -71,6 +71,11 @@ class SessionHost {
   /** Whether the next save starts the storage anew. */
   #replace: boolean;
   #working = false;
+  #hasFailed = false;
+  /** What leads to the present, kept here because a failed engine cannot be asked any more. */
+  #recipe: Replay;
+  /** The moment up to which the session has played, in samples. */
+  #time: number;
 
   static async start(
     seed: number,
@@ -87,7 +92,7 @@ class SessionHost {
     const [session, opening] = await openSession(seed, build, storage);
     console.debug('Session started:', opening);
     const host = new SessionHost(session, build, player, post, storage, opening !== 'continued');
-    post({ type: 'started', opening });
+    if (!host.#hasFailed) post({ type: 'started', opening });
     return host;
   }
 
@@ -105,6 +110,8 @@ class SessionHost {
     this.#post = post;
     this.#storage = storage;
     this.#replace = replace;
+    this.#recipe = session.replayAhead();
+    this.#time = session.time;
     const files = FileStorage.open();
     // Nobody needs files yet. Whoever does hears the reason.
     files.catch(() => undefined);
@@ -135,8 +142,10 @@ class SessionHost {
         this.#report();
       });
     };
-    for (let i = 0; i < CHUNKS; i++) this.#send(this.#fill(newChunk()));
-    this.#report();
+    this.#guard(() => {
+      for (let i = 0; i < CHUNKS; i++) this.#send(this.#fill(newChunk()));
+      this.#report();
+    });
   }
 
   /** Does what the page asks for. Rejects with the reason if that is refused. */
@@ -144,6 +153,8 @@ class SessionHost {
     switch (request.type) {
       case 'command':
         this.#session.execute(request.command);
+        // The next block may already fail because of it.
+        this.#recipe = this.#session.replayAhead();
         this.#report();
         return [];
       case 'save':
@@ -151,11 +162,8 @@ class SessionHost {
       case 'cancelSaving':
         this.#saver.cancel();
         return [];
-      case 'replay': {
-        const name = 'replay.json';
-        const text = replayText(this.#session.replay());
-        return [{ name, file: new File([text], name, { type: 'application/json' }) }];
-      }
+      case 'replay':
+        return [replayFile(this.#session.replay())];
       case 'record':
         if (request.action === 'stop') return this.#recorder.stop();
         await this.#recorder[request.action]();
@@ -165,6 +173,7 @@ class SessionHost {
 
   #fill(chunk: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
     this.#session.render(chunk);
+    this.#time = this.#session.time;
     return chunk;
   }
 
@@ -187,6 +196,10 @@ class SessionHost {
       });
     }
     const updates = this.#session.takeUpdates();
+    // Playback may have moved to another branch, or settled there.
+    if (updates.some((update) => update !== 'seekFailed' && 'moved' in update)) {
+      this.#recipe = this.#session.replayAhead();
+    }
     if (updates.length > 0) this.#post({ type: 'updates', updates });
     this.#keepWorking();
   }
@@ -254,8 +267,11 @@ class SessionHost {
       return run();
     } catch (error) {
       this.#player.close();
-      fail(error, this.#post);
-      this.#recorder.breakOff(error);
+      // What follows a failure comes from it.
+      if (this.#hasFailed) return undefined;
+      this.#hasFailed = true;
+      fail(error, failureReport(this.#recipe, this.#time, reasonOf(error)), this.#post);
+      this.#recorder.breakOff(new Error('the recording ended with the sound', { cause: error }));
       return undefined;
     }
   }
@@ -274,6 +290,7 @@ async function openSession(
     settings = saved?.settings ?? [];
     scene = saved?.scene;
     if (saved?.build === build) {
+      if (!saved.snapshot) throw new Error('its last snapshot is missing');
       return [LiveSession.open(saved.history, saved.snapshot), 'continued'];
     }
   } catch (error) {
@@ -292,9 +309,13 @@ function tellNotSaving(error: unknown, post: (message: SessionMessage) => void):
   post({ type: 'notSaving', reason: reasonOf(error) });
 }
 
-function fail(error: unknown, post: (message: SessionMessage) => void): void {
+function fail(
+  error: unknown,
+  report: FinishedFile | undefined,
+  post: (message: SessionMessage) => void,
+): void {
   console.error('The session failed', error);
-  post({ type: 'failed', reason: reasonOf(error) });
+  post({ type: 'failed', reason: reasonOf(error), report });
 }
 
 function reasonOf(error: unknown): string {

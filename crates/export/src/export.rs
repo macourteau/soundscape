@@ -281,6 +281,32 @@ mod tests {
     use crate::memory::Memory;
 
     #[test]
+    fn piece_that_never_falls_silent_ends_after_three_minutes() {
+        let engine = Engine::new(1, Scene::Everyday.controls());
+        let contents = Contents {
+            mix: false,
+            stems: false,
+            midi: true,
+        };
+        let export = Export::new(
+            engine,
+            Vec::new(),
+            SampleTime(SECOND),
+            Manner::FinishedPiece,
+            contents,
+            Memory::default(),
+        );
+        let mut export = export.expect("a new file");
+        while !export.is_done() {
+            assert!(export.time().0 < 200 * SECOND, "it goes on");
+            export.render().expect("a written block");
+            // Every sound of the engine ends some time. This pretends that one is still heard.
+            export.silence = 0;
+        }
+        assert_eq!(export.time(), SampleTime((1 + 180) * SECOND));
+    }
+
+    #[test]
     fn clipped_files_are_named_at_the_end() {
         let engine = Engine::new(1, Scene::Everyday.controls());
         let contents = Contents {

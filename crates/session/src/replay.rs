@@ -31,6 +31,21 @@ pub struct Replay {
     pub settings: Vec<ControlChange>,
     /// What the listener changed, in order.
     pub changes: Vec<LoggedChange>,
+    /// The failure that this recipe leads to, if it was saved because of one. The changes then
+    /// include those that were still to come.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
+}
+
+/// Why playback stopped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+pub struct Failure {
+    /// The last moment that playback is known to have reached. What went wrong may lie as far ahead
+    /// of it as the session plans notes.
+    pub time: SampleTime,
+    /// What the engine said.
+    pub reason: String,
 }
 
 impl Replay {
@@ -53,6 +68,7 @@ impl Replay {
             scenes: scenes.to_vec(),
             settings,
             changes: changes.to_vec(),
+            failure: None,
         }
     }
 }

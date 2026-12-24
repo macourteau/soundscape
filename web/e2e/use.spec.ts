@@ -2,7 +2,7 @@ import { SCRIPTED_PAGE } from '../playwright.config';
 import { openScripted, SIZES, usableSliders } from './scripted';
 import { expect, type Page, test } from './test';
 
-const STATES = ['first', 'playing', 'more', 'ask', 'returned', 'recording'];
+const STATES = ['first', 'playing', 'more', 'ask', 'returned', 'recording', 'failed', 'unreadable'];
 
 const status = (page: Page) => page.locator('.slot:not(.away) > span');
 
@@ -126,7 +126,8 @@ test('the browser asks before a recording is lost with the page', async ({ page 
 
   await record.click();
   await stop.click();
-  await expect(page.getByRole('button', { name: 'Download' })).toBeVisible();
+  await page.getByRole('button', { name: 'Download' }).click();
+  await expect(status(page)).toHaveText('Did the file arrive?');
   await page.reload();
   expect(questions).toBe(2);
 
@@ -173,6 +174,23 @@ test('recording runs until it is stopped, and can be thrown away', async ({ page
 
   await expect(status(page)).toHaveText('Recording discarded.');
   await expect(page.getByRole('button', { name: 'Record' })).toBeFocused();
+});
+
+test('after a failure the page offers ways to go on', async ({ page }) => {
+  await openScripted(page, 'failed');
+  const failure = page.getByRole('group', { name: 'The sound has stopped working' });
+  await expect(failure.getByRole('button', { name: /^Reload/ })).toBeFocused();
+  await expect(failure.getByRole('button', { name: /^Start a new piece/ })).toBeEnabled();
+  const report = failure.getByRole('button', { name: /^Save a report/ });
+  const place = await report.boundingBox();
+  await report.click();
+  await expect(report).toContainText('Look for soundscape-2026-01-05-0907.json in your downloads.');
+  expect(await report.boundingBox()).toEqual(place);
+
+  await openScripted(page, 'unreadable');
+  await expect(report).toBeDisabled();
+  await expect(report).toContainText('Not possible: the timeline could not be read.');
+  await expect(failure.getByRole('button', { name: /^Start a new piece/ })).toBeEnabled();
 });
 
 test('less of that can be undone', async ({ page }) => {

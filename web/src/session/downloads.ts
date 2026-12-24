@@ -52,7 +52,7 @@ export class Downloads implements Files {
 }
 
 /** Hands files to the browser to be saved. Resolves with the name of the first. */
-async function download(files: FinishedFile[]): Promise<string | undefined> {
+export async function download(files: FinishedFile[]): Promise<string | undefined> {
   const now = new Date();
   const names = files.map(({ name }) => downloadName(name, now));
   for (const [index, { file }] of files.entries()) {

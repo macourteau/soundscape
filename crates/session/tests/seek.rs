@@ -413,6 +413,36 @@ fn seek_during_a_seek_replaces_it_and_waits_for_a_fade() {
 }
 
 #[test]
+fn seek_forward_asks_about_changes_on_the_way() {
+    let asks = |host: &Host| {
+        host.last(|update| match update {
+            Update::Seek(seek) => Some(seek.is_some_and(|seek| seek.asking)),
+            _ => None,
+        })
+    };
+    // The drone goes off and the tempo rises between here and there.
+    let mut host = host_with_changes();
+    host.seek(4);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(FADED);
+    host.seek(25);
+    assert!(asks(&host));
+    host.choose(SeekChoice::RestoreEarlier);
+    host.play(FADED);
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 3);
+
+    let mut host = host_with_changes();
+    host.seek(21);
+    host.play(FADED);
+    host.seek(28);
+    assert!(!asks(&host), "both changes are in force already");
+}
+
+#[test]
 fn change_during_a_seek_forward_starts_from_the_branch_it_went_to() {
     let mut host = host_with_changes();
     host.seek(2);
@@ -459,6 +489,56 @@ fn return_works_even_if_playback_passes_its_target_before_it_is_ready() {
     host.play(FADED);
     assert_eq!(host.session.time(), seconds(30), "nothing changed since");
     host.assert_sounds_like(sparse(), &changes, 3);
+}
+
+#[test]
+fn return_ends_when_playback_gets_there_by_itself() {
+    let mut host = host_with_changes();
+    host.seek(27);
+    host.work();
+    host.play_blocks(2 * SECOND);
+    // There is no time to prepare it.
+    host.tell(Command::Return);
+    host.play_blocks(2 * SECOND);
+    let seek = host.last(|update| match update {
+        Update::Seek(seek) => Some(*seek),
+        _ => None,
+    });
+    assert_eq!(seek, None);
+    host.play(1);
+    assert_eq!(host.session.time(), seconds(32), "playback goes on");
+}
+
+#[test]
+fn seek_to_another_moment_outlives_the_return() {
+    let mut host = host_with_changes();
+    host.seek(27);
+    host.work();
+    host.play_blocks(2 * SECOND);
+    host.seek(22);
+    host.play_blocks(2 * SECOND);
+    assert_eq!(host.session.time(), seconds(31));
+    host.work();
+    host.play_blocks(1);
+    assert_eq!(host.session.time().0, seconds(22).0 + 128);
+}
+
+#[test]
+fn seek_while_paused_leaves_nothing_of_a_fade() {
+    let mut host = host_with_changes();
+    host.seek(21);
+    host.work();
+    host.play_blocks(1);
+    // The fade from 30 seconds has only begun.
+    host.tell(Command::SetPaused(true));
+    host.seek(25);
+    host.work();
+    host.tell(Command::SetPaused(false));
+    let changes = [
+        (seconds(12), level(Element::Drone, DRONE_OFF)),
+        (seconds(20), tempo(90)),
+    ];
+    host.assert_sounds_like(sparse(), &changes, 2);
 }
 
 #[test]

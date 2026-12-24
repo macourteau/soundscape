@@ -37,6 +37,8 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # Independent readers that the tests compare exported files with.
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg midicsv
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

@@ -5,6 +5,7 @@ mod common;
 use common::{FADED, Host, SECOND, SEED, UNCHANGED, brightness, level, seconds, sparse, tempo};
 use soundscape_engine::{
     Snapshot,
+    audio::StereoBlock,
     element::Element,
     event::{Event, TimedEvent},
     instruments::InstrumentSet,
@@ -68,6 +69,31 @@ fn opened_timeline_continues_exactly_and_can_be_sought() {
     opened.choose(SeekChoice::ReplayChanges);
     opened.play(FADED);
     opened.assert_sounds_like(sparse(), &changes, 6);
+}
+
+#[test]
+fn opened_timeline_fades_in() {
+    let mut host = Host::new(sparse());
+    host.play(60);
+    let mut opened = reopen(&host);
+    let mut engine = common::engine_at(sparse(), UNCHANGED, seconds(60));
+    let heard = opened.play(FADED + 1);
+    let whole: Vec<_> = heard
+        .iter()
+        .map(|_| common::play_block(&mut engine, UNCHANGED).0)
+        .collect();
+    let share = |second: usize| {
+        let peak = |blocks: &[StereoBlock]| {
+            let blocks = &blocks[second * SECOND / 2..][..SECOND / 4];
+            blocks.iter().map(StereoBlock::peak).fold(0.0, f32::max)
+        };
+        peak(&heard) / peak(&whole)
+    };
+    let halves = [0, 2, 4, 6, 8].map(share);
+    assert!(halves[0] < 0.02, "it begins in silence: {halves:?}");
+    assert!((0.3..0.7).contains(&halves[2]), "half way: {halves:?}");
+    assert!(halves.is_sorted(), "{halves:?}");
+    assert_eq!(heard[FADED * SECOND..], whole[FADED * SECOND..]);
 }
 
 #[test]
@@ -141,6 +167,26 @@ fn snapshot_that_cannot_be_read_is_replaced_by_an_earlier_one() {
         host.play(FADED);
         assert_eq!(host.session.time(), seconds(67));
         host.assert_sounds_like(sparse(), UNCHANGED, 1);
+    }
+}
+
+#[test]
+fn nothing_goes_on_from_a_snapshot_that_cannot_be_read() {
+    for damaged in [None, Some(Snapshot::from_bytes(vec![1]))] {
+        let mut host = opened_after_two_minutes();
+        let id = wanted_for(&mut host, 63);
+        host.session.supply(id, damaged.as_ref());
+        host.storage.snapshots.remove(&id);
+        host.storage
+            .snapshots
+            .extend(damaged.map(|damaged| (id, damaged)));
+        // Playback passes the moment of that snapshot, which is one to save at.
+        host.seek(55);
+        host.play(8);
+        assert_eq!(host.session.time(), seconds(63));
+        assert_eq!(reopen(&host).session.time(), seconds(120));
+        // Nor is it read again.
+        assert_ne!(wanted_for(&mut host, 63), id);
     }
 }
 

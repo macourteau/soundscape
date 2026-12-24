@@ -32,8 +32,8 @@ pub(crate) struct Branch {
     /// Everything since the start of the timeline, in order. Changes from `end` on are waiting to
     /// be replayed.
     pub(crate) log: Vec<LoggedChange>,
-    /// The scenes that the listener went to. Like changes, they can wait to be replayed. There are
-    /// few enough to show them all.
+    /// The scene that the timeline began in, and then those that the listener went to. Like
+    /// changes, they can wait to be replayed. There are few enough to show them all.
     pub(crate) scenes: Vec<SceneMark>,
     pub(crate) snapshots: Vec<Kept>,
     pub(crate) events: Vec<TimedEvent>,
@@ -43,12 +43,13 @@ pub(crate) struct Branch {
 }
 
 impl Branch {
-    /// Whether a control changes at this moment or later.
-    pub(crate) fn changes_from(&self, time: SampleTime) -> bool {
-        self.log.last().is_some_and(|last| last.time >= time)
+    /// Whether a control changes after this moment. What changes at the moment itself is in force
+    /// there.
+    pub(crate) fn changes_after(&self, time: SampleTime) -> bool {
+        self.log.last().is_some_and(|last| last.time > time)
     }
 
-    /// The scene at a moment.
+    /// The scene at a moment, with what is logged for it.
     pub(crate) fn scene_at(&self, time: SampleTime) -> Option<&str> {
         let next = self.scenes.partition_point(|mark| mark.time <= time);
         let mark = self.scenes[..next].last()?;
@@ -70,12 +71,13 @@ impl Branch {
         self.log.insert(index, LoggedChange { time, change });
     }
 
-    /// Drops the changes and scenes that begin at this moment or later. `keeps` picks changes of
-    /// this moment that stay.
+    /// Drops the changes and scenes that begin at this moment or later, but never the scene that
+    /// the timeline began in. `keeps` picks changes of this moment that stay.
     pub(crate) fn clear_from(&mut self, time: SampleTime, keeps: impl Fn(&Change) -> bool) {
         self.log
             .retain(|logged| logged.time < time || logged.time == time && keeps(&logged.change));
-        self.scenes.retain(|mark| mark.time < time);
+        let first = self.scenes.partition_point(|mark| mark.time < time);
+        self.scenes.truncate(first.max(1));
     }
 
     /// Forgets what was played from this moment on. Logged changes stay, and are waiting again.
