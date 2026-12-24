@@ -1,6 +1,8 @@
 //! Development tasks, run with `cargo xtask <task>`.
 
 mod licenses;
+mod packages;
+mod release;
 
 use std::{
     env, fs,
@@ -14,25 +16,49 @@ use wasm_bindgen_cli_support::Bindgen;
 const USAGE: &str = "Usage: cargo xtask <task>
 
 Tasks:
-  wasm    Build the engine for the browser into web/audio/wasm";
+  wasm                Build the engine for the browser into web/audio/wasm
+  licenses            Print the licenses of the libraries in the command-line program
+  release [--always]  Print the version that the current commit is due to be released as, if the
+                      command-line program has changed since the last release, or even if it has
+                      not. What changed goes to target/release-notes.md";
+
+/// The crate of the command-line program.
+const PROGRAM: &str = "soundscape-cli";
 
 fn main() -> Result<ExitCode> {
-    if env::args().nth(1).as_deref() != Some("wasm") {
-        eprintln!("{USAGE}");
-        return Ok(ExitCode::FAILURE);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .context("xtask is not inside the workspace")?;
+    let arguments: Vec<String> = env::args().skip(1).collect();
+    match arguments.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["wasm"] => wasm(root)?,
+        ["licenses"] => print!("{}", licenses::of_program(root)?),
+        ["release"] => release(root, false)?,
+        ["release", "--always"] => release(root, true)?,
+        _ => {
+            eprintln!("{USAGE}");
+            return Ok(ExitCode::FAILURE);
+        }
     }
-    wasm()?;
     Ok(ExitCode::SUCCESS)
+}
+
+fn release(root: &Path, always: bool) -> Result<()> {
+    if let Some(release) = release::due(root, always)? {
+        fs::write(root.join("target/release-notes.md"), &release.notes)?;
+        eprint!("{}", release.notes);
+        println!("{}", release.version);
+    } else {
+        eprintln!("The command-line program has not changed since the last release");
+    }
+    Ok(())
 }
 
 /// Builds `crates/wasm` and its JavaScript module and TypeScript declarations.
 ///
 /// The generator is a library here, not the `wasm-bindgen` command, so that its version always
 /// comes from the lockfile, like that of the bindings it reads.
-fn wasm() -> Result<()> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .context("xtask is not inside the workspace")?;
+fn wasm(root: &Path) -> Result<()> {
     let target = root.join("target/wasm");
     // Panic messages name source files. The published file must not show where it was built.
     let home = env::home_dir().context("the home directory is unknown")?;

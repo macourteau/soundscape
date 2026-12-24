@@ -128,7 +128,7 @@ The timeline is the main visual. It shows levels, events, harmony and control ch
 
 - The repository is public. A CI build publishes the page to GitHub Pages as a standalone static site: no server, no external requests, and paths that work under a project subfolder. The licenses of the libraries in it are published beside it, in `licenses.txt`.
 - GitHub Pages cannot send custom response headers, so the page must not need shared memory between threads (cross-origin isolation).
-- A command-line renderer that writes audio, separate tracks and MIDI files can be run from a checkout. It is not published.
+- A command-line renderer writes audio, separate tracks and MIDI files. Once a day, if it has changed, it is released on GitHub for macOS, Windows and Linux, on ARM and x86-64 processors. The programs for macOS and Windows are signed. The licenses of the libraries in it are in each archive.
 
 ## Left out
 

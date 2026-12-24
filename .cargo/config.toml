@@ -4,3 +4,7 @@ xtask = "run --quiet --package xtask --"
 [target.wasm32-unknown-unknown]
 # Relaxed SIMD stays off: its results differ between processors.
 rustflags = ["-Ctarget-feature=+simd128,-relaxed-simd"]
+
+[target.'cfg(all(windows, target_env = "msvc"))']
+# A program that needs no Visual C++ libraries, which a clean Windows lacks.
+rustflags = ["-Ctarget-feature=+crt-static"]

@@ -32,8 +32,12 @@ const CHANGES_HELP: &str = r#"Changes:
 /// The length of a stretch if nothing else is said.
 const USUAL_LENGTH: Time = Time::minutes(5);
 
+/// The release workflow gives a program its version. Others are between two versions.
+const VERSION: Option<&str> = option_env!("SOUNDSCAPE_VERSION");
+
 /// Renders endless ambient music to files
 #[derive(Parser)]
+#[command(name = "soundscape", version = VERSION.unwrap_or("(not a release)"))]
 struct Cli {
     #[command(subcommand)]
     task: Task,

@@ -1,0 +1,301 @@
+name: Release
+
+# The command-line program, once a day if anything in it has changed since the last release.
+# `docs/releasing.md` describes it, and what to do when it fails.
+#
+# The tag is the last thing made, so a run that fails leaves nothing behind and the next one tries
+# again. Nothing runs until the repository variable RELEASE_ENABLED is set to true.
+on:
+  schedule:
+    - cron: "40 11 * * *"
+  workflow_dispatch:
+    inputs:
+      trial:
+        description: Build, sign and check without publishing, even if nothing has changed
+        type: boolean
+        default: false
+
+# Each job asks for what it needs beyond this.
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "3"
+
+# Every action is pinned by commit, and nothing comes from a cache: what is built here gets signed.
+# The jobs that name an environment hold credentials. They compile nothing and never run the program.
+jobs:
+  plan:
+    name: Is a release due?
+    if: vars.RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # the result of CI
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tags, and the commits since the last one
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAL: ${{ inputs.trial }}
+        run: |
+          if [ "$TRIAL" = true ]; then
+            version="$(cargo xtask release --always)"
+          else
+            version="$(cargo xtask release)"
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+            ci="$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
+              --jq '.workflow_runs[0].conclusion // "not finished"')"
+            if [ -z "$version" ]; then
+              echo "::notice::The program has not changed since the last release."
+            elif [ "$ci" != success ]; then
+              echo "::warning::$version is due, but CI of $GITHUB_SHA is: $ci. The next run looks again."
+              version=
+            fi
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.version
+        with:
+          name: notes
+          path: target/release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build (${{ matrix.target }})
+    needs: plan
+    if: needs.plan.outputs.version
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      SOUNDSCAPE_VERSION: ${{ needs.plan.outputs.version }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked --package soundscape-cli --target "$TARGET"
+      - name: Keep the program under the name of its target
+        run: |
+          mkdir -p "programs/$TARGET"
+          cp "target/$TARGET/release/soundscape${{ runner.os == 'Windows' && '.exe' || '' }}" "programs/$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-${{ matrix.target }}
+          path: programs
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-macos:
+    name: Sign and notarize (macOS)
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 60
+    environment: release-macos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*-apple-darwin
+          merge-multiple: true
+          path: programs
+      - name: Sign, notarize and verify
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_P12_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_P12_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: script/release/sign-macos.sh programs/{aarch64,x86_64}-apple-darwin/soundscape
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-macos
+          path: programs
+          if-no-files-found: error
+          retention-days: 7
+
+  sign-windows:
+    name: Sign (Windows)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release # the identity in Azure trusts this name
+    permissions:
+      contents: read
+      id-token: write # what Azure takes for a token that can sign
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*-windows-msvc
+          merge-multiple: true
+          path: programs
+      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends osslsigncode
+      # These three name an identity and open nothing.
+      - uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign and verify
+        env:
+          SIGN_ENDPOINT: eus.codesigning.azure.net
+          SIGN_ALIAS: MarcAntoineCourteau/MyProfile
+        run: script/release/sign-windows.sh programs/{aarch64,x86_64}-pc-windows-msvc/soundscape.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: programs
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Package
+    needs: [plan, sign-macos, sign-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100
+      # The programs for macOS and Windows come from the jobs that signed them, and only from there.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-*-linux-musl
+          merge-multiple: true
+          path: programs
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signed-*
+          merge-multiple: true
+          path: programs
+      - run: script/release/package.sh "$VERSION"
+      - name: Render what every platform has to play
+        run: |
+          script/release/render.sh \
+            "target/package/soundscape-$VERSION-x86_64-unknown-linux-musl/soundscape" reference
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference
+          path: reference/notes.mid
+          if-no-files-found: error
+          retention-days: 7
+
+  check:
+    name: Check (${{ matrix.target }})
+    needs: [plan, package]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reference
+          path: reference
+      - name: Unpack and run
+        shell: bash
+        run: script/release/check.sh "$VERSION" "$TARGET" reference/notes.mid
+      # Of the program that came out of the archive.
+      - name: Verify the signature (macOS)
+        if: runner.os == 'macOS'
+        run: script/release/verify-macos.sh "unpacked/soundscape-$VERSION-$TARGET/soundscape"
+      - name: Verify the signature (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: script/release/verify-windows.ps1 "unpacked/soundscape-$env:VERSION-$env:TARGET/soundscape.exe"
+
+  publish:
+    name: Publish
+    needs: [plan, check]
+    if: ${{ !inputs.trial }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # the release and its tag
+      id-token: write # sign the attestation
+      attestations: write # store it
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: notes
+      # `gh attestation verify` then tells a file built here from any other.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/*
+      # The files go into a draft first, so the release becomes public with all of them.
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" \
+            --title "Soundscape $VERSION" --notes-file notes/release-notes.md
