@@ -120,6 +120,7 @@ export class TimelineView {
       model.onHeard((news) => {
         if (news !== 'seekFailed' && 'moved' in news) this.#depart();
       }),
+      this.#followDensity(),
     ];
   }
 
@@ -130,13 +131,6 @@ export class TimelineView {
 
   setLayout(layout: Layout): void {
     this.#layout = layout;
-    const { sounds, guess } = this.#parts;
-    const density = Math.min(devicePixelRatio, 2);
-    for (const canvas of [sounds, guess]) {
-      canvas.width = Math.round(layout.width * density);
-      canvas.height = Math.round(layout.height * density);
-    }
-    this.#guessed = [];
     this.#place();
     this.draw();
   }
@@ -312,8 +306,7 @@ export class TimelineView {
     const layout = this.#layout;
     const palette = this.#palette;
     const scale = this.#scale();
-    const density = Math.min(devicePixelRatio, 2);
-    context.setTransform(density, 0, 0, density, 0, 0);
+    this.#fit();
     context.clearRect(0, 0, layout.width, layout.height);
 
     const { offer, seek } = session.value;
@@ -355,6 +348,43 @@ export class TimelineView {
     this.#moveTip(scale);
   }
 
+  /**
+   * Gives the canvases the pixels that the layout and the display ask for. The display can change
+   * while the size of the page stays the same.
+   */
+  #fit(): void {
+    const density = Math.min(devicePixelRatio, 2);
+    const width = Math.round(this.#layout.width * density);
+    const height = Math.round(this.#layout.height * density);
+    const { sounds, guess } = this.#parts;
+    if (sounds.width !== width || sounds.height !== height) {
+      for (const canvas of [sounds, guess]) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      this.#guessed = [];
+    }
+    this.#context.setTransform(density, 0, 0, density, 0, 0);
+    guess.getContext('2d')?.setTransform(density, 0, 0, density, 0, 0);
+  }
+
+  /** Draws again whenever the display has another density, also while playback is paused. */
+  #followDensity(): () => void {
+    let query: MediaQueryList;
+    const follow = () => {
+      query = matchMedia(`(resolution: ${devicePixelRatio}dppx)`);
+      query.addEventListener('change', onChange, { once: true });
+    };
+    const onChange = () => {
+      follow();
+      this.draw();
+    };
+    follow();
+    return () => {
+      query.removeEventListener('change', onChange);
+    };
+  }
+
   /** Tells a screen reader which moment is chosen, and what was heard then. */
   announce(seconds: number): void {
     const { model, seeking } = this.#sources;
@@ -387,8 +417,6 @@ export class TimelineView {
     this.#guessed = inputs;
     const context = guess.getContext('2d');
     if (!context) return;
-    const density = Math.min(devicePixelRatio, 2);
-    context.setTransform(density, 0, 0, density, 0, 0);
     context.clearRect(0, 0, layout.width, layout.height);
 
     const { events, levels } = guessMusic(controls, 0, GUESS);
