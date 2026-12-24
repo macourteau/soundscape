@@ -14,7 +14,20 @@ The command-line renderer needs only Rust.
 
 ## Command-line renderer
 
-Run it from a checkout:
+The [latest release](https://github.com/macourteau/soundscape/releases/latest) has the program for each system. Unpack the archive and run `soundscape`, or `soundscape.exe` on Windows. It needs nothing else.
+
+| System | File name ends with |
+| --- | --- |
+| macOS, Apple silicon | `aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `x86_64-apple-darwin.tar.gz` |
+| Windows, Intel or AMD | `x86_64-pc-windows-msvc.zip` |
+| Windows, ARM | `aarch64-pc-windows-msvc.zip` |
+| Linux, Intel or AMD | `x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM | `aarch64-unknown-linux-musl.tar.gz` |
+
+The programs for macOS and Windows are signed by Marc-Antoine Courteau. `SHA256SUMS` has the checksums, and `gh attestation verify FILE --repo macourteau/soundscape` tells whether a file was built from this repository.
+
+The commands below run it from a checkout. With a downloaded program, type `soundscape` in place of `cargo run --bin soundscape --`.
 
 ```sh
 cargo run --bin soundscape -- scenes
@@ -65,9 +78,9 @@ The browser tests need their browsers once: `npx playwright install`.
 - `crates/cli`: the command-line renderer
 - `crates/wasm`: the engine for the browser
 - `web`: the page
-- `docs`: what the product does, how the page behaves and how the engine is designed
+- `docs`: what the product does, how the page behaves, how the engine is designed and how the program is released
 
-`CLAUDE.md` lists the checks to run before a push, and which document decides what.
+`CLAUDE.md` lists the checks to run before a push, and which document decides what. [`CONTRIBUTING.md`](CONTRIBUTING.md) is for anyone who wants to report or change something, and [`SECURITY.md`](SECURITY.md) says how to report a vulnerability.
 
 ## License
 

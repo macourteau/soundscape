@@ -32,4 +32,4 @@ actionlint
 
 ## Commits
 
-Conventional prefixes (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`). There are no releases: every push to `main` that passes CI is published. No AI attribution in commits, code or docs.
+Conventional prefixes (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`). Every push to `main` that passes CI publishes the page. The command-line program is released once a day if it has changed, in a version that the prefixes decide, with the subjects as release notes: see `docs/releasing.md`. No AI attribution in commits, code or docs.
