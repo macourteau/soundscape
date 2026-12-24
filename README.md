@@ -1,22 +1,24 @@
 # Soundscape
 
-A web page that generates endless ambient music to listen to while working. Everything is synthesized as it plays, by an engine written in Rust. The engine runs as WebAssembly in the browser, and natively in a command-line renderer that writes music to files.
+A web page that generates endless ambient music to listen to while working: https://macourteau.github.io/soundscape/
+
+An engine written in Rust synthesizes everything as it plays. It runs as WebAssembly in the browser, and natively in a command-line renderer that writes music to files.
 
 ## Requirements
 
 - Rust, stable, with the target for WebAssembly: `rustup target add wasm32-unknown-unknown`
 - Node.js 26
-- ffmpeg and midicsv, which some tests compare exported files with
+- ffmpeg and midicsv, which some tests use to check exported files
 
 The command-line renderer needs only Rust.
 
 ## Command-line renderer
 
-Run it from a checkout. `--release` matters, since an unoptimized build is many times slower.
+Run it from a checkout:
 
 ```sh
-cargo run --release --bin soundscape -- scenes
-cargo run --release --bin soundscape -- render --scene pulse --seed 7 --length 10:00 --out out/pulse
+cargo run --bin soundscape -- scenes
+cargo run --bin soundscape -- render --scene pulse --seed 7 --length 10:00 --out out/pulse
 ```
 
 The first command lists the scenes. The second writes ten minutes of Pulse to `out/pulse/mix.wav`, which git ignores. A WAV file takes about 17 MB per minute, and so does every stem. The same version of the engine always makes the same music from the same scene, seed and changes.
@@ -27,8 +29,8 @@ By default a render holds the first five minutes of the Everyday scene with seed
 | --- | --- |
 | `--scene`, `--seed` | Choose the music |
 | `--start`, `--length` | Choose the stretch, as `1:02:03`, `2:03` or seconds |
-| `--as finished-piece` | Starts from silence and rings out at the end, instead of cutting out what plays |
-| `--mix`, `--stems`, `--midi` | Choose the files: the mix, one audio file per element and shared effect, the notes. They combine |
+| `--as finished-piece` | Starts from silence and rings out at the end. Without it, the file holds exactly what plays, with a short fade at each end |
+| `--mix`, `--stems`, `--midi` | Choose what to write: the mix (the default), one audio file per element and shared effect, or the notes. You can combine them |
 | `--replay FILE` | Renders a replay file saved by the page |
 | `--changes FILE` | Applies changes to the controls over time, from a JSON file |
 | `--out FOLDER` | Where the files go |
@@ -36,12 +38,12 @@ By default a render holds the first five minutes of the Everyday scene with seed
 To render again what the page played, as separate tracks and notes:
 
 ```sh
-cargo run --release --bin soundscape -- render --replay soundscape.json --stems --midi --out out/session
+cargo run --bin soundscape -- render --replay soundscape.json --stems --midi --out out/session
 ```
 
-The renderer says so when another version of the engine made the replay file, because the music may then differ.
+If another version of the engine made the replay file, the renderer warns that the music may differ.
 
-`cargo run --release --bin soundscape -- render --help` describes every option and the format of the file with changes.
+`cargo run --bin soundscape -- render --help` describes every option and the format of the file with changes.
 
 ## Web page
 
@@ -58,7 +60,7 @@ The browser tests need their browsers once: `npx playwright install`.
 ## Where things are
 
 - `crates/engine`: composes and synthesizes the music
-- `crates/session`: a timeline that can be steered, and gone back in
+- `crates/session`: plays the engine, keeps the timeline and goes back in it
 - `crates/export`: writes stretches to WAV and MIDI
 - `crates/cli`: the command-line renderer
 - `crates/wasm`: the engine for the browser
@@ -69,6 +71,6 @@ The browser tests need their browsers once: `npx playwright install`.
 
 ## License
 
-Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option. The published page has the licenses of the libraries in it beside it, in `licenses.txt`, which the build writes.
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option. The build collects the licenses of the libraries that the page uses in `licenses.txt`, which is published with it.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

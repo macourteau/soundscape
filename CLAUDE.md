@@ -20,7 +20,7 @@ A web page that generates endless ambient music. A Rust engine runs as WASM in t
 
 ## Checks before a push
 
-CI confirms, it does not discover. Commit and merge locally as work is finished, push at milestones, and first run what CI runs:
+Commit and merge locally as work is finished, and push at milestones. Before a push, run what CI runs, so that CI only has to confirm it:
 
 ```sh
 cargo fmt --all -- --check
