@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
+    USUAL_TEMPERATURE,
     tonality::{Tonality, Whim},
     voicing::{Aim, Voicing},
 };
@@ -10,7 +11,7 @@ use crate::{
     chance::Chance,
     element::Element,
     harmony::{HarmonicPlan, PitchClassSet},
-    scenes::MusicalControls,
+    scenes::{HARMONY_LEAVES, MusicalControls, Pull},
     time::{SampleTime, Tempo, seconds},
     transport::Transport,
 };
@@ -18,13 +19,18 @@ use crate::{
 /// Chords that start within this time stay as they are, whatever the listener changes.
 const FIXED: u64 = seconds(15);
 
-/// How long a chord lasts.
+/// How long a chord lasts at the usual temperature.
 const CHORD: Span = Span::between(20, 60);
 
-/// How long a chord lasts while the harmony is on its way to a key or mode the listener chose.
+/// How long a chord lasts at the lowest and at the highest temperature.
+const COLD_CHORD: Span = Span::between(40, 60);
+const HOT_CHORD: Span = Span::between(10, 30);
+
+/// How long a chord lasts while the harmony is on its way to somewhere else.
 const PASSING_CHORD: Span = Span::between(10, 20);
 
-/// Time between two moments at which the key or mode may move by itself.
+/// Time between two moments at which the key or mode may move by itself, at the usual temperature.
+/// Twice the temperature halves it.
 const TONALITY: Span = Span::between(6 * 60, 12 * 60);
 
 /// A range of durations, in samples.
@@ -38,6 +44,28 @@ impl Span {
         Self {
             shortest: seconds(shortest),
             longest: seconds(longest),
+        }
+    }
+
+    /// The way from this span to another one, after `part` of `whole` steps.
+    const fn towards(&self, other: &Self, part: u16, whole: u16) -> Self {
+        const fn between(from: u64, to: u64, part: u16, whole: u16) -> u64 {
+            (from * (whole - part) as u64 + to * part as u64) / whole as u64
+        }
+        Self {
+            shortest: between(self.shortest, other.shortest, part, whole),
+            longest: between(self.longest, other.longest, part, whole),
+        }
+    }
+
+    /// How long a chord lasts at a temperature.
+    const fn of_chord(temperature: u16) -> Self {
+        const HOTTEST: u16 = 1000;
+        if temperature <= USUAL_TEMPERATURE {
+            COLD_CHORD.towards(&CHORD, temperature, USUAL_TEMPERATURE)
+        } else {
+            let hotter = temperature - USUAL_TEMPERATURE;
+            CHORD.towards(&HOT_CHORD, hotter, HOTTEST - USUAL_TEMPERATURE)
         }
     }
 
@@ -55,10 +83,20 @@ pub(super) struct Wishes {
     pub(super) mode_may_change: bool,
     /// Chords change on a bar line, so their times depend on the tempo.
     pub(super) tempo: Tempo,
+    /// In thousandths, but only in steps of [`TEMPERATURE_STEP`].
+    pub(super) temperature: u16,
+    /// The moment to be near to or far from.
+    pub(super) pull: Pull,
 }
 
+/// The plan is made again when the temperature has moved by this much, not with every thousandth
+/// of a slow glide.
+const TEMPERATURE_STEP: u16 = 60;
+
 impl Wishes {
-    pub(super) fn of(controls: MusicalControls<'_>) -> Self {
+    pub(super) fn of(controls: MusicalControls<'_>, now: SampleTime) -> Self {
+        let steps =
+            (controls.temperature().thousandths() + TEMPERATURE_STEP / 2) / TEMPERATURE_STEP;
         Self {
             home: Tonality {
                 key: controls.key(),
@@ -67,6 +105,8 @@ impl Wishes {
             key_may_change: controls.key_may_change(),
             mode_may_change: controls.mode_may_change(),
             tempo: controls.tempo(),
+            temperature: (steps * TEMPERATURE_STEP).min(1000),
+            pull: controls.course().pull(now, HARMONY_LEAVES),
         }
     }
 }
@@ -83,12 +123,13 @@ pub(super) struct Step {
     returning: bool,
     /// How often the tonality had an occasion to move by itself.
     occasions: u64,
-    /// When the next occasion comes.
-    next_occasion: SampleTime,
+    /// Temperature of every sample since the last occasion, added up. The next one comes when it
+    /// is high enough.
+    warmth: u64,
 }
 
 impl Step {
-    fn first(start: SampleTime, wishes: Wishes, chance: Chance) -> Self {
+    fn first(start: SampleTime, wishes: Wishes) -> Self {
         Self {
             index: 0,
             start,
@@ -96,7 +137,7 @@ impl Step {
             tonality: wishes.home,
             returning: false,
             occasions: 0,
-            next_occasion: start + TONALITY.pick(chance, 0, "occasion"),
+            warmth: 0,
         }
     }
 
@@ -104,18 +145,25 @@ impl Step {
     fn next(&self, now: Transport, wishes: Wishes, chance: Chance) -> Self {
         let index = self.index + 1;
         let returning = self.is_returning(wishes);
-        let start = self.end(returning, now, wishes, chance);
+        let destination = if returning {
+            Some(wishes.home)
+        } else {
+            self.remembered(wishes)
+        };
+        let leaving = matches!(wishes.pull, Pull::Away(_));
+        let start = self.end(destination.is_some() || leaving, now, wishes, chance);
         let mut next = Self {
             index,
             start,
+            warmth: self.warmth + (start - self.start) * u64::from(wishes.temperature),
             ..*self
         };
-        let move_to = if returning {
-            Some(self.tonality.towards(wishes.home))
-        } else if start >= self.next_occasion {
+        let move_to = if let Some(destination) = destination {
+            Some(self.tonality.towards(destination))
+        } else if next.has_occasion(wishes, chance) {
             let to = self.tonality.wander(self.whim(chance), wishes);
             if to.is_none() {
-                next.finish_occasion(chance);
+                next.finish_occasion();
             }
             to
         } else {
@@ -128,22 +176,33 @@ impl Step {
             key: self.tonality.key,
             scale,
             leaving: PitchClassSet::default(),
+            close: false,
+            pull: match wishes.pull {
+                // The chord waits until its scale is there. If the listener has chosen another key
+                // since, it never is.
+                Pull::Towards(moment) if !moment.chord.tones.without(scale).is_empty() => {
+                    Pull::None
+                }
+                Pull::Towards(_) if destination.is_some() => Pull::None,
+                pull => pull,
+            },
         };
         if let Some(to) = move_to {
             // The note that changes must be gone from the chord first. Until it is, the harmony
             // stays where it is and gives the note up.
-            aim.leaving = scale.without(to.scale());
             let after = Aim {
                 key: to.key,
                 scale: scale.common(to.scale()),
-                leaving: PitchClassSet::default(),
+                close: destination.is_some(),
+                ..aim
             };
+            aim.leaving = scale.without(to.scale());
             if let Some(voicing) = self.voicing.next(after, draw) {
                 next.voicing = voicing;
                 next.tonality = to;
                 next.returning = returning && to != wishes.home;
-                if !returning {
-                    next.finish_occasion(chance);
+                if destination.is_none() {
+                    next.finish_occasion();
                 }
                 return next;
             }
@@ -169,14 +228,40 @@ impl Step {
         self.returning || !self.tonality.is_allowed(wishes)
     }
 
-    fn finish_occasion(&mut self, chance: Chance) {
+    /// The tonality of the moment that the listener wants to stay near, if the harmony has left it
+    /// and may go back.
+    fn remembered(&self, wishes: Wishes) -> Option<Tonality> {
+        let Pull::Towards(moment) = wishes.pull else {
+            return None;
+        };
+        let then = Tonality::of(moment);
+        (then != self.tonality && then.is_allowed(wishes)).then_some(then)
+    }
+
+    /// Whether the tonality may move by itself with this chord.
+    fn has_occasion(&self, wishes: Wishes, chance: Chance) -> bool {
+        match wishes.pull {
+            Pull::Towards(_) => false,
+            Pull::Away(moment) if self.tonality == Tonality::of(moment) => true,
+            _ => {
+                let time = TONALITY.pick(chance, self.occasions, "occasion");
+                self.warmth >= time * u64::from(USUAL_TEMPERATURE)
+            }
+        }
+    }
+
+    const fn finish_occasion(&mut self) {
         self.occasions += 1;
-        self.next_occasion = self.start + TONALITY.pick(chance, self.occasions, "occasion");
+        self.warmth = 0;
     }
 
     /// When this chord ends: on a bar line, and not in the part of the plan that is fixed.
     fn end(&self, passing: bool, now: Transport, wishes: Wishes, chance: Chance) -> SampleTime {
-        let span = if passing { PASSING_CHORD } else { CHORD };
+        let span = if passing {
+            PASSING_CHORD
+        } else {
+            Span::of_chord(wishes.temperature)
+        };
         // The bar line comes up to one bar later, and a bar lasts at most 8 seconds.
         let bar = Transport::BAR.div_ceil(u64::from(wishes.tempo.milli_bpm()));
         let span = Span {
@@ -203,7 +288,7 @@ pub(super) struct Harmony {
 impl Harmony {
     pub(super) fn new(now: Transport, wishes: Wishes, chance: Chance) -> Self {
         let mut harmony = Self {
-            steps: [Step::first(now.time(), wishes, chance); 4],
+            steps: [Step::first(now.time(), wishes); 4],
             wishes,
         };
         harmony.plan_after(0, now, chance);

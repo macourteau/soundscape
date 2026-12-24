@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{Instrument, PARTIALS, Partial, Profile};
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
-    dsp::DecayingSines,
+    dsp::{DecayingSines, ease},
     event::{Note, NoteId},
     harmony::{Pitch, PitchClass},
     music::Music,
@@ -177,7 +177,7 @@ impl Voice {
             companions.advance();
             if rise < 1.0 || slope < 0.0 {
                 rise = (rise + slope).clamp(0.0, 1.0);
-                level = rise * rise * (3.0 - 2.0 * rise);
+                level = ease(rise);
             }
             // The companions are a quarter turn apart in the two ears, so that each ear hears the
             // beating at another moment.

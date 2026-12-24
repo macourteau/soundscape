@@ -33,6 +33,11 @@ pub(crate) use state_variable::{FLAT, StateVariable};
 pub(crate) use stereo::spread;
 pub(crate) use swells::Swells;
 
+/// Turns even progress from 0 to 1 into one that starts and ends gently.
+pub(crate) fn ease(progress: f32) -> f32 {
+    progress * progress * (3.0 - 2.0 * progress)
+}
+
 /// Adds four lanes, in an order that suits vector instructions.
 fn sum(lanes: [f32; 4]) -> f32 {
     (lanes[0] + lanes[2]) + (lanes[1] + lanes[3])

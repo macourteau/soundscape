@@ -4,7 +4,7 @@ use crate::{
     element::{Element, PerElement},
     event::{Event, Note},
     harmony::HarmonicPlan,
-    instruments::InstrumentId,
+    instruments::{InstrumentId, InstrumentSet},
     time::Tempo,
 };
 
@@ -36,6 +36,16 @@ impl Playing {
             .reserve(Self::ROOM.saturating_sub(self.held.len()));
     }
 
+    /// The harmony, once there is one.
+    pub(crate) const fn harmony(&self) -> Option<HarmonicPlan> {
+        self.harmony
+    }
+
+    /// The instrument of every element that has been heard.
+    pub(crate) fn instruments(&self) -> InstrumentSet {
+        self.instruments.iter().filter_map(|(_, &id)| id).collect()
+    }
+
     /// The events that lead from silence to this moment.
     #[must_use]
     pub fn events(&self) -> Vec<Event> {
@@ -51,6 +61,7 @@ impl Playing {
                     events.extend(instrument.map(|instrument| Event::Instrument {
                         element,
                         instrument,
+                        gradual: false,
                     }));
                 }
                 events.extend(note.map(Event::NoteOn));
@@ -90,7 +101,18 @@ impl Playing {
             Event::Instrument {
                 element,
                 instrument,
-            } => self.instruments[element] = Some(instrument),
+                gradual,
+            } => {
+                let before = self.instruments[element].replace(instrument);
+                if gradual {
+                    let along = |held: &&mut HeldNote| {
+                        held.note.element == element && held.instrument == before
+                    };
+                    for held in self.held.iter_mut().filter(along) {
+                        held.instrument = Some(instrument);
+                    }
+                }
+            }
             Event::NoteOn(note) => self.held.push(HeldNote {
                 note,
                 instrument: self.instruments[note.element],
@@ -111,7 +133,6 @@ mod tests {
     use crate::{
         event::{NoteId, Velocity},
         harmony::Pitch,
-        instruments::InstrumentSet,
     };
 
     fn note_on(id: u32, element: Element) -> Event {
@@ -143,6 +164,7 @@ mod tests {
         let organ = Event::Instrument {
             element: Element::Drone,
             instrument: InstrumentId::SlowOrgan,
+            gradual: false,
         };
         let playing = after(&[
             Event::Tempo(Tempo::MIN),
@@ -167,11 +189,33 @@ mod tests {
             let change = Event::Instrument {
                 element,
                 instrument,
+                gradual: false,
             };
             [change, note_on(id, element)]
         });
         let changes: Vec<_> = changes.collect();
         assert_eq!(after(&changes).events(), changes);
+    }
+
+    #[test]
+    fn held_note_goes_along_with_a_gradual_change() {
+        let element = Element::Drone;
+        let change = |instrument, gradual| Event::Instrument {
+            element,
+            instrument,
+            gradual,
+        };
+        let reed = change(InstrumentId::SoftReed, false);
+        let playing = after(&[
+            reed,
+            note_on(1, element),
+            change(InstrumentId::BowedMetal, false),
+            note_on(2, element),
+            change(InstrumentId::WarmAnalogue, true),
+        ]);
+        let analogue = change(InstrumentId::WarmAnalogue, false);
+        let expected = [reed, note_on(1, element), analogue, note_on(2, element)];
+        assert_eq!(playing.events(), expected);
     }
 
     #[test]

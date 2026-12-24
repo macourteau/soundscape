@@ -3,15 +3,16 @@
 mod common;
 
 use common::{
-    FADED, Host, SECOND, brightness, engine_at, level, play_block, seconds, sparse, tempo,
+    FADED, Host, SECOND, UNCHANGED, brightness, engine_at, level, play_block, seconds, sparse,
+    tempo,
 };
 use soundscape_engine::{
     audio::{Gain, StereoBlock},
     element::Element,
-    scenes::ControlChange,
+    scenes::{Change, ControlChange},
     time::SampleTime,
 };
-use soundscape_session::{Command, CommandError, Offer, SeekChoice, Update, Work};
+use soundscape_session::{Command, CommandError, Offer, SeekChoice, Step, Update, Work};
 
 const DRONE_OFF: u16 = 0;
 
@@ -51,7 +52,7 @@ fn seek_without_changes_starts_at_once_and_repeats_what_was_heard() {
     host.play_blocks(1);
     assert_eq!(host.session.time().0, seconds(7).0 + 128, "there at once");
     host.play(1);
-    host.assert_sounds_like(sparse(), &[], 20);
+    host.assert_sounds_like(sparse(), UNCHANGED, 20);
     assert_eq!(cuts(&host), []);
     // Everything up to the point the seek started from was known to the page.
     let events = |update: &Update| match update {
@@ -103,6 +104,33 @@ fn replay_makes_the_same_changes_at_the_same_moments() {
     ];
     host.assert_sounds_like(sparse(), &changes, 25);
     assert_eq!(cuts(&host), [], "a replay stays on its branch");
+}
+
+#[test]
+fn control_that_changed_twice_is_replayed_twice() {
+    let mut host = Host::new(sparse());
+    let changes = [(seconds(4), tempo(90)), (seconds(6), tempo(50))];
+    host.play(4);
+    host.tell(Command::SetPaused(true));
+    host.set(tempo(100));
+    host.set(tempo(90));
+    host.tell(Command::SetPaused(false));
+    host.play(2);
+    host.set(tempo(50));
+    host.play(4);
+    host.seek(3);
+    host.choose(SeekChoice::ReplayChanges);
+    host.play(FADED);
+    host.assert_sounds_like(sparse(), &changes, 2);
+    let mut approach = host.session.approach(seconds(0));
+    while host.session.step_towards(&mut approach) != Step::Arrived {}
+    let (_, logged) = approach.finish().expect("it has arrived");
+    let logged: Vec<_> = logged.iter().map(|c| (c.time, c.change)).collect();
+    let once_each = changes.map(|(time, change)| (time, Change::Set(change)));
+    assert_eq!(
+        logged, once_each,
+        "what was replaced before it was heard is gone"
+    );
 }
 
 #[test]

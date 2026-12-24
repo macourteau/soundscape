@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::Course;
 use crate::{
     element::{Element, PerElement},
     harmony::{Mode, PitchClass},
@@ -16,7 +17,7 @@ use crate::{
 pub struct Amount(u16);
 
 impl Amount {
-    const MAX: u16 = 1000;
+    pub(super) const MAX: u16 = 1000;
 
     pub(super) const fn permille(value: u16) -> Self {
         assert!(value <= Self::MAX);
@@ -27,6 +28,13 @@ impl Amount {
     #[must_use]
     pub const fn thousandths(self) -> u16 {
         self.0
+    }
+
+    /// The amount on the way from this one to another, after some thousandths of it.
+    fn towards(self, to: Self, progress: u32) -> Self {
+        let max = u32::from(Self::MAX);
+        let sum = u32::from(self.0) * (max - progress) + u32::from(to.0) * progress;
+        Self((sum / max) as u16)
     }
 
     /// The amount from 0 to 1, for sound.
@@ -246,10 +254,50 @@ impl Controls {
         Ok(())
     }
 
+    /// The controls on the way from these to others, after some thousandths of it.
+    pub(super) fn blend(&self, to: &Self, progress: u32) -> Self {
+        let amount = |from: Amount, to: Amount| from.towards(to, progress);
+        let leaves = |element: Element| self.levels[element].is_on() && !to.levels[element].is_on();
+        let levels = PerElement::from_fn(|element| {
+            let (from, to) = (self.levels[element], to.levels[element]);
+            let high = amount(from.high, to.high);
+            LevelRange {
+                low: amount(from.low, to.low),
+                // An element that enters or leaves plays all the while, so that its level alone
+                // decides nothing about the notes.
+                high: high.max(Amount(u16::from(from.is_on() || to.is_on()))),
+            }
+        });
+        Self {
+            levels,
+            instruments: PerElement::from_fn(|element| {
+                if leaves(element) {
+                    self.instruments[element]
+                } else {
+                    to.instruments[element]
+                }
+            }),
+            brightness: amount(self.brightness, to.brightness),
+            eventfulness: amount(self.eventfulness, to.eventfulness),
+            pulse: amount(self.pulse, to.pulse),
+            bass_style: if leaves(Element::Bass) {
+                self.bass_style
+            } else {
+                to.bass_style
+            },
+            reverb: amount(self.reverb, to.reverb),
+            echo: amount(self.echo, to.echo),
+            ..*to
+        }
+    }
+
     /// What the composer may see of these controls.
     #[must_use]
-    pub const fn musical(&self) -> MusicalControls<'_> {
-        MusicalControls(self)
+    pub const fn musical(&self, course: Course) -> MusicalControls<'_> {
+        MusicalControls {
+            controls: self,
+            course,
+        }
     }
 }
 
@@ -269,73 +317,82 @@ pub enum ControlError {
 /// The composer gets this view instead of [`Controls`], so that moving a level or an effect cannot
 /// change a note. Of the levels it shows only whether an element is on.
 #[derive(Debug, Clone, Copy)]
-pub struct MusicalControls<'a>(&'a Controls);
+pub struct MusicalControls<'a> {
+    controls: &'a Controls,
+    course: Course,
+}
 
 impl MusicalControls<'_> {
+    /// Where harmony and instruments are heading.
+    #[must_use]
+    pub const fn course(self) -> Course {
+        self.course
+    }
+
     /// Whether the element plays at all.
     #[must_use]
     pub fn is_on(self, element: Element) -> bool {
-        self.0.levels[element].is_on()
+        self.controls.levels[element].is_on()
     }
 
     /// Instruments the element may use. Empty when the engine has none for it.
     #[must_use]
     pub fn instruments(self, element: Element) -> InstrumentSet {
-        self.0.instruments[element]
+        self.controls.instruments[element]
     }
 
     /// Speed of the beat.
     #[must_use]
     pub const fn tempo(self) -> Tempo {
-        self.0.tempo
+        self.controls.tempo
     }
 
     /// How many occasional events happen.
     #[must_use]
     pub const fn eventfulness(self) -> Amount {
-        self.0.eventfulness
+        self.controls.eventfulness
     }
 
     /// How far and how often harmony and instruments change.
     #[must_use]
     pub const fn temperature(self) -> Amount {
-        self.0.temperature
+        self.controls.temperature
     }
 
     /// From free-floating to clearly pulsed.
     #[must_use]
     pub const fn pulse(self) -> Amount {
-        self.0.pulse
+        self.controls.pulse
     }
 
     /// How the bass plays.
     #[must_use]
     pub const fn bass_style(self) -> BassStyle {
-        self.0.bass_style
+        self.controls.bass_style
     }
 
     /// The home note.
     #[must_use]
     pub const fn key(self) -> PitchClass {
-        self.0.key
+        self.controls.key
     }
 
     /// The scale on the home note.
     #[must_use]
     pub const fn mode(self) -> Mode {
-        self.0.mode
+        self.controls.mode
     }
 
     /// Whether the key may move over time.
     #[must_use]
     pub const fn key_may_change(self) -> bool {
-        self.0.key_may_change
+        self.controls.key_may_change
     }
 
     /// Whether the mode may move over time.
     #[must_use]
     pub const fn mode_may_change(self) -> bool {
-        self.0.mode_may_change
+        self.controls.mode_may_change
     }
 }
 

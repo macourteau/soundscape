@@ -1,6 +1,6 @@
 //! Leads: quiet and dark, for short phrases.
 
-use super::{Definition, Profile, harmonics, struck::ringing};
+use super::{Definition, Drift, Profile, harmonics, struck::ringing};
 use crate::element::Element;
 
 /// A string plucked with a soft finger.
@@ -24,6 +24,11 @@ pub(super) const SOFT_PLUCK: Definition = Definition {
         echo_send: 0.5,
         ..Profile::PLAIN
     },
+    drift: Drift {
+        attack: 0.4,
+        cutoff: 0.4,
+        ..Drift::NONE
+    },
     effects: &[],
 };
 
@@ -43,6 +48,11 @@ pub(super) const GLIDING_SINE: Definition = Definition {
         reverb_send: 0.5,
         echo_send: 0.35,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        cutoff: 0.3,
+        ..Drift::NONE
     },
     effects: &[],
 };

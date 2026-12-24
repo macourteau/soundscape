@@ -15,7 +15,7 @@ use soundscape_engine::{
     event::{Event, NoteId, TimedEvent},
     harmony::{HarmonicPlan, Pitch},
     instruments::InstrumentId,
-    scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
+    scenes::{Amount, ControlChange, Controls, Course, LevelRange, Scene},
     time::SampleTime,
 };
 
@@ -63,7 +63,7 @@ impl Desk {
     pub(crate) fn play(&mut self, seconds: u64) -> &mut Self {
         for _ in 0..seconds * SECOND / BLOCK as u64 {
             let now = self.transport.steer(self.controls.tempo);
-            let controls = self.controls.musical();
+            let controls = self.controls.musical(Course::Free);
             self.composer.compose(now, controls, &mut self.events);
             self.transport = now.after_block();
         }

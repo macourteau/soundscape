@@ -1,6 +1,6 @@
 //! Instruments that hold the ground note.
 
-use super::{Definition, Profile, harmonics};
+use super::{Definition, Drift, Profile, harmonics};
 use crate::element::Element;
 
 /// Few harmonics, like the stops of a small organ, swelling one after the other.
@@ -21,6 +21,14 @@ pub(super) const SLOW_ORGAN: Definition = Definition {
         width: 0.6,
         reverb_send: 0.3,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        release: 0.3,
+        motion: 0.15,
+        motion_time: 0.6,
+        tide: 0.3,
+        ..Drift::NONE
     },
     effects: &[],
 };
@@ -44,6 +52,14 @@ pub(super) const SOFT_REED: Definition = Definition {
         width: 0.7,
         reverb_send: 0.3,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        release: 0.3,
+        motion: 0.15,
+        motion_time: 0.6,
+        tide: 0.3,
+        ..Drift::NONE
     },
     effects: &[],
 };

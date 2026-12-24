@@ -4,13 +4,13 @@ use serde::{Deserialize, Serialize};
 use soundscape_engine::{
     Engine,
     event::{Event, TimedEvent},
-    scenes::ControlChange,
+    scenes::Change,
     time::SampleTime,
 };
 
 use crate::{
-    message::{Levels, LoggedChange, Timeline},
-    settings::same_control,
+    message::{Levels, LoggedChange, SceneMark, Timeline},
+    settings::same_target,
 };
 
 /// Names a snapshot. Never used twice in one session.
@@ -31,6 +31,9 @@ pub(crate) struct Kept {
 pub(crate) struct Branch {
     /// In order of time. Changes from `end` on are waiting to be replayed.
     pub(crate) log: Vec<LoggedChange>,
+    /// The scenes that the listener went to. Like changes, they can wait to be replayed. There are
+    /// few enough to keep them all.
+    pub(crate) scenes: Vec<SceneMark>,
     pub(crate) snapshots: Vec<Kept>,
     pub(crate) events: Vec<TimedEvent>,
     pub(crate) levels: Vec<Levels>,
@@ -44,20 +47,34 @@ impl Branch {
         self.log.last().is_some_and(|last| last.time >= time)
     }
 
-    /// Changes a control. Later changes of the same control are not replayed.
-    pub(crate) fn set(&mut self, time: SampleTime, change: ControlChange) {
+    /// The scene at a moment.
+    pub(crate) fn scene_at(&self, time: SampleTime) -> Option<&str> {
+        let next = self.scenes.partition_point(|mark| mark.time <= time);
+        let mark = self.scenes[..next].last()?;
+        mark.name.as_deref()
+    }
+
+    /// The scene before the one at a moment.
+    pub(crate) fn scene_before(&self, time: SampleTime) -> Option<&str> {
+        let next = self.scenes.partition_point(|mark| mark.time <= time);
+        let mark = self.scenes[..next].iter().nth_back(1)?;
+        mark.name.as_deref()
+    }
+
+    /// Makes one change. Later changes of the same thing are not replayed.
+    pub(crate) fn set(&mut self, time: SampleTime, change: Change) {
         self.log
-            .retain(|logged| logged.time < time || !same_control(&logged.change, &change));
+            .retain(|logged| logged.time < time || !same_target(&logged.change, &change));
         let index = self.log.partition_point(|logged| logged.time <= time);
         self.log.insert(index, LoggedChange { time, change });
     }
 
-    /// Replaces every change from this moment on.
-    pub(crate) fn settle(&mut self, time: SampleTime, changes: Vec<ControlChange>) {
-        self.log.retain(|logged| logged.time < time);
-        let changes = changes.into_iter();
+    /// Drops the changes and scenes that begin at this moment or later. `keeps` picks changes of
+    /// this moment that stay.
+    pub(crate) fn clear_from(&mut self, time: SampleTime, keeps: impl Fn(&Change) -> bool) {
         self.log
-            .extend(changes.map(|change| LoggedChange { time, change }));
+            .retain(|logged| logged.time < time || logged.time == time && keeps(&logged.change));
+        self.scenes.retain(|mark| mark.time < time);
     }
 
     /// Forgets what was played from this moment on. Logged changes stay, and are waiting again.
@@ -93,10 +110,12 @@ impl Branch {
     /// The recorded part, for the page.
     pub(crate) fn timeline(&self) -> Timeline {
         let recorded = self.log.partition_point(|logged| logged.time < self.end);
+        let scenes = self.scenes.partition_point(|mark| mark.time < self.end);
         Timeline {
             end: self.end,
             events: self.events.clone(),
             changes: self.log[..recorded].to_vec(),
+            scenes: self.scenes[..scenes].to_vec(),
             levels: self.levels.clone(),
         }
     }

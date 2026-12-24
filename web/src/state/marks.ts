@@ -1,6 +1,7 @@
-import type { ControlChange, LoggedChange } from '../../audio/messages';
+import type { ControlChange } from '../../audio/messages';
 import { type Press, SAMPLE_RATE } from '../session/sound';
 import { controlName } from './controls';
+import type { TimedChange } from './timeline';
 
 /** What the listener did at one moment, for the row of changes. */
 export interface ChangeMark {
@@ -17,7 +18,7 @@ const MOVEMENT = 4;
 const TOGETHER = 0.5;
 
 /** Groups changes into marks. Buttons have marks of their own, with the changes they caused. */
-export function changeMarks(changes: LoggedChange[], pressed: Press[]): ChangeMark[] {
+export function changeMarks(changes: TimedChange[], pressed: Press[]): ChangeMark[] {
   const marks: (ChangeMark & { end: number })[] = pressed.map((press) => {
     const start = press.time / SAMPLE_RATE;
     return { start, end: start, changes: [], pressed: press };

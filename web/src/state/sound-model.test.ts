@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { at, change, CONTROLS, FakeSound, harmony, LEAD, stubBrowser } from '../testing/fakes';
+import { at, CONTROLS, FakeSound, harmony, LEAD, logged, stubBrowser } from '../testing/fakes';
 import { SoundModel } from './sound-model';
 
 let sound: FakeSound;
@@ -28,7 +28,7 @@ async function answers(): Promise<void> {
 test('what the session tells shows when it is heard', () => {
   sound.begin();
   model.toggle();
-  sound.tell({ change: change(0.2, { echo: 1 }) });
+  sound.tell({ change: logged(0.2, { echo: 1 }) });
   expect(model.session.value.timeline.changes).toEqual([]);
 
   sound.playedFrames = LEAD;

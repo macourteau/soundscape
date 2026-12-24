@@ -25,7 +25,7 @@ impl Swells {
         let pace = 0.7 + 0.7 * scattered;
         let phase = (self.position * pace + scattered * 7.0).fract() as f32;
         let height = (2.0 * phase - 1.0).abs();
-        let eased = height * height * (3.0 - 2.0 * height);
+        let eased = super::ease(height);
         1.0 - depth * eased
     }
 }

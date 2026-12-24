@@ -2,13 +2,13 @@
 
 mod common;
 
-use common::{FADED, Host, SECOND, SEED, brightness, level, seconds, sparse, tempo};
+use common::{FADED, Host, SECOND, SEED, UNCHANGED, brightness, level, seconds, sparse, tempo};
 use soundscape_engine::{
     Snapshot,
     element::Element,
     event::{Event, TimedEvent},
     instruments::InstrumentSet,
-    scenes::ControlChange,
+    scenes::{Change, ControlChange},
 };
 use soundscape_session::{
     Command, CommandError, Reach, SeekChoice, Session, SnapshotId, Step, Timeline, Update, Work,
@@ -128,7 +128,7 @@ fn old_moments_are_read_from_storage() {
     host.session.supply(id, host.storage.snapshots.get(&id));
     host.work();
     host.play(FADED);
-    host.assert_sounds_like(sparse(), &[], 3);
+    host.assert_sounds_like(sparse(), UNCHANGED, 3);
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn snapshot_that_cannot_be_read_is_replaced_by_an_earlier_one() {
         host.work();
         host.play(FADED);
         assert_eq!(host.session.time(), seconds(67));
-        host.assert_sounds_like(sparse(), &[], 1);
+        host.assert_sounds_like(sparse(), UNCHANGED, 1);
     }
 }
 
@@ -157,7 +157,7 @@ fn seek_fails_without_any_snapshot() {
 
 #[test]
 fn without_storage_five_minutes_remain_and_begin_with_what_was_in_force() {
-    let mut host = Host::of(Session::new(SEED, sparse(), false));
+    let mut host = Host::of(Session::new(SEED, sparse(), None, false));
     host.play(6 * 60);
     assert!(host.storage.last.is_none());
     let start = seconds(60);
@@ -341,8 +341,8 @@ fn engine_for_an_export_follows_the_timeline_as_shown() {
     while host.session.step_towards(&mut approach) != Step::Arrived {}
     let (mut engine, changes) = approach.finish().expect("it has arrived");
     let changes: Vec<_> = changes.iter().map(|c| (c.time, c.change)).collect();
-    let mut expected = common::engine_at(sparse(), &[], seconds(5));
-    let shown = [(seconds(12), level(Element::Drone, 0))];
+    let shown = [(seconds(12), Change::Set(level(Element::Drone, 0)))];
+    let mut expected = common::engine_at(sparse(), &shown, seconds(5));
     assert_eq!(changes, shown);
     for _ in 0..20 * SECOND {
         assert_eq!(

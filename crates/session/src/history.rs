@@ -1,16 +1,12 @@
 use std::{collections::BTreeSet, iter};
 
 use serde::{Deserialize, Serialize};
-use soundscape_engine::{
-    Snapshot,
-    audio::SAMPLE_RATE,
-    scenes::{ControlChange, Controls},
-    time::SampleTime,
-};
+use soundscape_engine::{Snapshot, audio::SAMPLE_RATE, scenes::ControlChange, time::SampleTime};
 
 use crate::{
     approach::Memory,
     branch::{Branch, Kept, SnapshotId},
+    settings::{Action, Settings},
 };
 
 const MINUTE: u64 = 60 * SAMPLE_RATE as u64;
@@ -45,8 +41,8 @@ pub(crate) struct History {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Origin {
     pub(crate) time: SampleTime,
-    /// The controls at that moment.
-    pub(crate) settings: Controls,
+    /// The settings at that moment.
+    pub(crate) settings: Settings,
     /// The branch it is on, if playback has left that branch.
     pub(crate) branch: Option<Branch>,
     /// Set while the listener can still choose differently.
@@ -56,10 +52,10 @@ pub(crate) struct Origin {
 /// A replay that nobody was asked about.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Late {
-    /// The controls at the moment the seek went to.
-    pub(crate) earlier: Controls,
-    /// What the listener has changed since.
-    pub(crate) touched: Vec<ControlChange>,
+    /// The settings at the moment the seek went to.
+    pub(crate) earlier: Settings,
+    /// What the listener has done since.
+    pub(crate) touched: Vec<Action>,
 }
 
 /// One of the branches in the history.
@@ -84,6 +80,8 @@ pub struct Save {
     pub removed: Vec<SnapshotId>,
     /// Every control, for a build that cannot read the rest.
     pub settings: Vec<ControlChange>,
+    /// The scene, for the same purpose.
+    pub scene: Option<String>,
 }
 
 impl History {
@@ -130,7 +128,7 @@ impl History {
     }
 
     /// Moves playback from one moment to a moment on one of the branches.
-    pub(crate) fn go_to(&mut self, place: Place, from: SampleTime, settings: Controls) {
+    pub(crate) fn go_to(&mut self, place: Place, from: SampleTime, settings: Settings) {
         let earlier = self.origin.take();
         let branch = match (place, earlier) {
             (
@@ -202,6 +200,7 @@ impl History {
         };
         self.stored.insert(position);
 
+        let scene = self.current.scene_at(time).map(str::to_owned);
         let kept = self.branches().flat_map(|branch| &branch.snapshots);
         let needed: BTreeSet<_> = kept.map(|kept| kept.id).collect();
         let removed = self.stored.difference(&needed).copied().collect();
@@ -212,6 +211,7 @@ impl History {
             snapshot,
             removed,
             settings,
+            scene,
         })
     }
 
@@ -230,7 +230,7 @@ impl History {
 
 #[cfg(test)]
 mod tests {
-    use soundscape_engine::scenes::Scene;
+    use soundscape_engine::scenes::{Course, Scene, Setting};
 
     use super::*;
 
@@ -253,7 +253,14 @@ mod tests {
 
     fn seek(history: &mut History, to: SampleTime) {
         let from = history.current.end;
-        history.go_to(Place::Current, from, Scene::Everyday.controls());
+        let settings = Settings {
+            set: Setting {
+                controls: Scene::Everyday.controls(),
+                course: Course::Free,
+            },
+            scene: None,
+        };
+        history.go_to(Place::Current, from, settings);
         assert!(history.depart(to));
     }
 
