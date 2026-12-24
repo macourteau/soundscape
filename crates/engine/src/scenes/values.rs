@@ -453,10 +453,9 @@ mod tests {
     fn one_slider_at_its_maximum_hardly_wakes_the_limiter() {
         // The highest peaks of the first minute, out of 40 seeds and every slider of every scene.
         for (scene, element, seed) in [
-            (Scene::Deep, Element::Bells, 22),
-            (Scene::Glass, Element::Drone, 15),
-            (Scene::Pulse, Element::Bells, 35),
-            (Scene::Still, Element::Drone, 15),
+            (Scene::Glass, Element::Drone, 32),
+            (Scene::Pulse, Element::Bells, 17),
+            (Scene::Pulse, Element::Drone, 12),
         ] {
             let mut controls = scene.controls();
             controls.levels[element] = LevelRange::between(1000, 1000);
@@ -473,6 +472,8 @@ mod tests {
             let share = limited as f32 / gains.len() as f32;
             let deepest = gains[0] - usual;
             println!("{scene:?}, {element:?}: {share:.4} of the time, by up to {deepest:.1} dB");
+            // Other instruments bring the peaks to other seeds, and then this would test nothing.
+            assert!(share > 0.0, "{scene:?}, {element:?}: find a louder seed");
             assert!(share < 0.02, "{scene:?}, {element:?}: {share}");
             assert!(deepest > -2.0, "{scene:?}, {element:?}: {deepest}");
         }
