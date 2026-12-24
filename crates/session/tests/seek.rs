@@ -386,7 +386,9 @@ fn fade_passes_evenly_from_the_old_sound_to_the_new() {
             both.add(&old, Gain::constant(0.5));
             both.add(&new, Gain::constant(0.5));
             assert!(both.peak() > 0.001);
-            assert!(distance(heard, &both) < 1e-4, "both are heard half way");
+            // Within a block the fade moves on by a thousandth.
+            let step = distance(&old, &new) / 500.0;
+            assert!(distance(heard, &both) < step, "both are heard half way");
         }
     }
 }
