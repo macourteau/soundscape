@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { usePage } from '../page';
 import { allChanges } from '../state/controls';
+import { linkTo, sceneFrom } from '../state/scene-link';
 import { useStore } from '../state/store';
 import { clamp } from '../timeline/layout';
 
@@ -59,6 +60,29 @@ export function OwnScenesSheet({ id, anchor }: { id: string; anchor: RefObject<H
     adjusting.changeScene(scene);
     setName(ownScenes.suggestion());
     setNote(isKept ? `Saved as ${wanted}.` : `${wanted} lasts until you close the page.`);
+  };
+
+  const copyLink = async () => {
+    const { controls } = model.session.value;
+    if (!controls) return;
+    try {
+      await navigator.clipboard.writeText(linkTo(controls));
+      setNote('Link copied.');
+    } catch (error) {
+      console.warn('Cannot copy the link', error);
+      setNote('The browser did not allow copying.');
+    }
+  };
+
+  const importLink = async () => {
+    try {
+      const scene = sceneFrom(await navigator.clipboard.readText());
+      if (scene) adjusting.changeScene(scene);
+      setNote(scene ? 'Scene imported.' : 'There is no scene in the clipboard.');
+    } catch (error) {
+      console.warn('Cannot read the clipboard', error);
+      setNote('The browser did not allow reading the clipboard.');
+    }
   };
 
   const prepare = (event: ToggleEvent<HTMLDivElement>) => {
@@ -116,6 +140,14 @@ export function OwnScenesSheet({ id, anchor }: { id: string; anchor: RefObject<H
         />
         <button className="solid">Save</button>
       </form>
+      <div className="share">
+        <button className="tint" onClick={() => void copyLink()}>
+          Copy as a link
+        </button>
+        <button className="tint" onClick={() => void importLink()}>
+          Import from clipboard
+        </button>
+      </div>
       <p className="note" role="status">
         {note}
       </p>
