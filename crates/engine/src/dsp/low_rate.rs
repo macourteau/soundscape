@@ -85,8 +85,7 @@ const PARTS: [[f32; FRAMES]; RATIO] = {
 
 /// The filters of both directions, for one channel.
 ///
-/// Sound up to 2.4 kHz stays as it is, and arrives 71 samples late after going down and up. That
-/// costs about 0.4 ms per second of sound in WebAssembly.
+/// Sound up to 2.4 kHz stays as it is, and arrives 71 samples late after going down and up.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct LowRate {
     /// The last samples that came in, oldest first. In parts, because longer arrays cannot be

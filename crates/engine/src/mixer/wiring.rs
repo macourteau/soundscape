@@ -85,7 +85,8 @@ const PING_PONG_ECHO: &[SlotSettings] = &[
     })),
 ];
 
-/// The long echo, as dark as the others. Bells and leads have no deep bass.
+/// The long echo, as dark as the others. Bells and leads have no deep bass. Its first repeat peaks
+/// as high as the short echo, which has a second one to add to it before the first has faded.
 const LONG_ECHO: &[SlotSettings] = &[
     SlotSettings::only(EffectSettings::Filter(FilterSettings {
         shape: FilterShape::LowPass,
@@ -94,7 +95,7 @@ const LONG_ECHO: &[SlotSettings] = &[
         steep: false,
     })),
     SlotSettings::only(EffectSettings::LongEcho(LongEchoSettings {
-        levels: [1.0, 0.5, 0.25],
+        levels: [2.0, 1.0, 0.5],
     })),
 ];
 
