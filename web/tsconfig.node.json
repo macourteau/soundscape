@@ -5,5 +5,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"]
   },
-  "include": ["*.config.ts", "e2e", "audio/*.test.ts"]
+  "include": ["*.config.ts", "e2e", "audio/*.test.ts", "audio/memory-folder.ts"]
 }

@@ -1,5 +1,4 @@
-import type { SoundElement } from '../../audio/messages';
-import type { Extras, SceneChoice } from '../session/sound';
+import type { Command, SoundElement } from '../../audio/messages';
 import { capital, ELEMENT_NAMES, elementIs } from '../words';
 import type { NoticePlace } from './notices';
 import { mostNoticeable } from './noticeable';
@@ -8,15 +7,13 @@ import type { SoundModel } from './sound-model';
 /** What "Less of that" leaves of a level. */
 const LESS = 0.55;
 
-/** Milliseconds for which a scene change counts as going on. */
-const SCENE_CHANGE = 25_000;
+/** A scene of the engine by its name, or one of the listener's own with its controls. */
+export type SceneChoice = Extract<Command, { changeScene: unknown }>['changeScene'];
 
 /** The buttons that change several things at once, or choose what to change. */
 export class Adjusting {
   readonly #model: SoundModel;
   readonly #said: NoticePlace;
-  /** Until when the last scene change can be cancelled, in milliseconds of the page's clock. */
-  #changingUntil = 0;
   #sceneBefore: string | undefined;
 
   constructor(model: SoundModel, said: NoticePlace) {
@@ -30,12 +27,11 @@ export class Adjusting {
     this.#lessOf(mostNoticeable(score, levels, this.#model.position));
   }
 
-  /** Glides to another scene. For a while it can be cancelled. */
+  /** Glides to another scene. Until it is there, that can be cancelled. */
   changeScene(scene: SceneChoice): void {
-    this.#sceneBefore = this.#model.session.value.scene;
-    this.#ask((extras) => extras.changeScene(scene));
+    this.#sceneBefore = this.#model.session.value.scene?.name ?? undefined;
+    this.#ask({ changeScene: scene });
     if (!this.#model.hasBegun.value) return;
-    this.#changingUntil = performance.now() + SCENE_CHANGE;
     const cancel = () => {
       this.cancelSceneChange();
     };
@@ -43,23 +39,22 @@ export class Adjusting {
   }
 
   get isChangingScene(): boolean {
-    return performance.now() < this.#changingUntil;
+    return this.#model.session.value.scene?.changing ?? false;
   }
 
   cancelSceneChange(): void {
-    this.#changingUntil = 0;
-    this.#ask((extras) => extras.cancelSceneChange());
+    this.#ask('cancelSceneChange');
     const before = this.#sceneBefore ?? 'the sound as it was';
     this.#said.say(`Staying with ${before}.`);
   }
 
   stayLikeThis(): void {
-    this.#ask((extras) => extras.stayLikeThis());
+    this.#ask('stayLikeThis');
     this.#said.say('Holding near this harmony for 15 minutes, then easing back.');
   }
 
   moveOn(): void {
-    this.#ask((extras) => extras.moveOn());
+    this.#ask('moveOn');
     this.#said.say('Moving to a different harmony and instruments.');
   }
 
@@ -97,10 +92,8 @@ export class Adjusting {
     ]);
   }
 
-  #ask(request: (extras: Extras) => Promise<void>): void {
-    const { extras } = this.#model;
-    if (!extras) return;
-    request(extras).catch((error: unknown) => {
+  #ask(command: Command): void {
+    this.#model.send(command).catch((error: unknown) => {
       this.#said.say(`${capital((error as Error).message)}.`);
     });
   }

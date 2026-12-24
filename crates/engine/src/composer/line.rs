@@ -77,13 +77,42 @@ impl Line {
         self.figure = figure;
     }
 
+    /// When the first note of the figure starts, if that is in the block that starts now.
+    pub(super) fn begins(&self, now: Transport) -> Option<SampleTime> {
+        let first = self.figure[0].filter(|note| note.end > now.position())?;
+        now.due(first.start)
+    }
+
+    /// Every note that is still to come, as it would be if nothing changed until then. `pitch`
+    /// chooses the pitches, as in [`play`](Self::play).
+    pub(super) fn foresee<'a>(
+        &self,
+        stage: &'a Stage<'_>,
+        pitch: impl Fn(&Stage<'_>, Moment) -> Option<Pitch> + 'a,
+    ) -> impl Iterator<Item = Option<(Moment, Pitch)>> + 'a {
+        let mut previous = self.previous;
+        self.figure.into_iter().map(move |planned| {
+            let note = planned?;
+            let time_of = |position| stage.now.time_of(position, stage.controls.tempo());
+            let moment = Moment {
+                start: time_of(note.start),
+                end: time_of(note.end),
+                tone: note.tone,
+                previous,
+            };
+            let pitch = pitch(stage, moment)?;
+            previous = Some(pitch);
+            Some((moment, pitch))
+        })
+    }
+
     /// Plays the notes of one block. `pitch` chooses their pitches; where it finds none, the line
     /// rests.
     pub(super) fn play(
         &mut self,
         stage: &mut Stage<'_>,
         element: Element,
-        pitch: impl Fn(&Stage<'_>, Moment) -> Option<Pitch>,
+        mut pitch: impl FnMut(&Stage<'_>, Moment) -> Option<Pitch>,
     ) {
         self.finish(stage, element);
         let now = stage.now;

@@ -69,7 +69,7 @@ Stems have the same start and length as the mix. MIDI files follow a gliding tem
 
 Snapshots are taken every 10 seconds and kept in memory for 5 minutes. One a minute is also saved in browser storage with the log up to that point, and kept for an hour. Both cover the current branch and the one before it. If storage is unavailable, seeking reaches back 5 minutes and the page says so.
 
-A snapshot is about 0.7 MB and never more than 1 MB, so history takes up to 60 MB of memory and 120 MB of storage. The largest combination of instruments and effects must fit that limit, which tests check; it is what bounds long delays in effect slots. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 16, in mono at a low sample rate. At the target speed the slowest seek takes about 9 seconds, and most take under 2.
+A snapshot is about 1 MB and never more than 1.5 MB, so history takes up to 90 MB of memory and 180 MB of storage. The largest combination of instruments and effects must fit that limit, which tests check; it is what bounds long delays in effect slots. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 32, four bars, in mono at a low sample rate. At the target speed the slowest seek takes about 9 seconds, and most take under 2.
 
 A reopened page continues from its saved timeline. If the engine has been updated since, exact replay is impossible: the page keeps the scene and settings and starts a new timeline.
 
@@ -92,7 +92,7 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 Each seek starts at most one new branch, so "Return to where I was" keeps working. It starts at the first departure from the log: the second or third choice, or a control changed during replay. A control change keeps the remaining logged changes, except those for that control.
 
-An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice. A live recording captures what was heard, jumps included.
+An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice. A live recording captures what was heard, jumps included. A replay file holds the seed, the first settings, the whole control log of the timeline shown and the engine's version; the command line renders it again from the beginning.
 
 **Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
 
@@ -105,7 +105,6 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Reverb and echo shared by default | One per track | A second of stereo delay adds 375 KB to every snapshot |
 | Snapshots plus control log | Keeping the audio | An hour of audio needs 1.4 GB and cannot be continued differently |
 | "Keep current settings" takes effect at the target | Applying it 30 seconds earlier | Every branch then replays exactly, and one procedure serves all three choices. Echoes of the old settings fade within seconds. |
-| Tuning is a replaceable table | Fixing equal or pure tuning now | Best judged by ear |
 
 ## Test plan
 
@@ -134,7 +133,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 ## Build order
 
-As in the [feature set](../feature-set.md#first-version-and-later), with two additions: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in Chrome; and the tuning is chosen by ear in the first listening session, once noise, drone, pads and bass exist.
+As in the [feature set](../feature-set.md#first-version-and-later), with one addition: a plain tone through session, Worker and player comes first, to check hidden tabs and media keys in Chrome.
 
 ## Out of scope
 

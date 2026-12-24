@@ -58,7 +58,7 @@ fn snapshots_continue_exactly_at_any_moment() {
     }
     seen.assert_varied();
     println!("largest snapshot: {largest} bytes");
-    assert!(largest < 1_000_000, "{largest} bytes");
+    assert!(largest < 1_500_000, "{largest} bytes");
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn snapshot_stays_below_its_size_limit() {
     let mut engine = Engine::new(7, Scene::Everyday.controls());
     render(&mut engine, 20 * SECOND);
     let size = engine.snapshot().as_bytes().len();
-    assert!(size < 1_000_000, "{size} bytes");
+    assert!(size < 1_500_000, "{size} bytes");
 }
 
 #[test]

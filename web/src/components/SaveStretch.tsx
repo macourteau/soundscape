@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { usePage } from '../page';
-import type { SaveManner } from '../session/sound';
+import type { SaveManner } from '../../audio/messages';
 import { useStore } from '../state/store';
 import type { Palette } from '../timeline/palette';
 import type { Preview } from '../timeline/preview';

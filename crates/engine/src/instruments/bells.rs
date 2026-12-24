@@ -26,6 +26,7 @@ pub(super) const SMALL_GLASS: Definition = Definition {
     drift: Drift {
         attack: 0.4,
         cutoff: 0.4,
+        echo_send: 0.7,
         ..Drift::NONE
     },
     effects: &[],
@@ -59,6 +60,7 @@ pub(super) const BRONZE: Definition = Definition {
     drift: Drift {
         attack: 0.4,
         cutoff: 0.4,
+        echo_send: 0.7,
         ..Drift::NONE
     },
     effects: &[],

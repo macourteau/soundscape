@@ -1,0 +1,90 @@
+import type { FinishedFile } from './messages';
+import { type Folder, LiveRecording } from './wasm/soundscape_wasm';
+
+/** What a recorder needs of `FileStorage`. */
+interface Files {
+  createFolder: () => Promise<Place>;
+}
+
+/** Where one recording is written. */
+interface Place extends Folder {
+  finish: () => Promise<FinishedFile[]>;
+  remove: () => Promise<void>;
+}
+
+/** Records what the player has played. Playback goes on whatever happens here. */
+export class Recorder {
+  readonly #files: Promise<Files>;
+  readonly #onBroken: (reason: unknown, files: FinishedFile[]) => void;
+  /** The place of the current recording, or of the last one until it is discarded. */
+  #folder: Place | undefined;
+  #recording: LiveRecording | undefined;
+
+  /** `onBroken` receives what there is of a recording that had to end by itself. */
+  constructor(
+    files: Promise<Files>,
+    onBroken: (reason: unknown, files: FinishedFile[]) => void,
+  ) {
+    this.#files = files;
+    this.#onBroken = onBroken;
+  }
+
+  /** Starts a recording, and discards the last one. */
+  async start(): Promise<void> {
+    if (this.#recording) throw new Error('a recording is running already');
+    await this.discard();
+    this.#folder = await (await this.#files).createFolder();
+    this.#recording = new LiveRecording(this.#folder);
+  }
+
+  /** Takes in a chunk that was played. */
+  hear(chunk: Float32Array): void {
+    try {
+      this.#recording?.add(chunk);
+    } catch (error) {
+      this.breakOff(error);
+    }
+  }
+
+  /** Playback has moved while it was paused. */
+  cut(): void {
+    this.#recording?.cut();
+  }
+
+  /** Ends the recording. Its files exist until it is discarded. */
+  async stop(): Promise<FinishedFile[]> {
+    const recording = this.#recording;
+    if (!recording || !this.#folder) throw new Error('no recording is running');
+    this.#recording = undefined;
+    try {
+      recording.finish();
+    } catch (error) {
+      console.warn('The end of the recording is missing', error);
+    }
+    return this.#folder.finish();
+  }
+
+  /** Ends a recording that cannot go on. What was written until then can still be used. */
+  breakOff(reason: unknown): void {
+    if (!this.#recording) return;
+    console.error('The recording has ended', reason);
+    this.#recording.free();
+    this.#recording = undefined;
+    this.#folder?.finish().then(
+      (files) => {
+        this.#onBroken(reason, files);
+      },
+      (error: unknown) => {
+        console.error('The recording is lost', error);
+        this.#onBroken(reason, []);
+      },
+    );
+  }
+
+  async discard(): Promise<void> {
+    if (this.#recording) throw new Error('the recording is still running');
+    const folder = this.#folder;
+    this.#folder = undefined;
+    await folder?.remove();
+  }
+}

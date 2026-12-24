@@ -1,18 +1,18 @@
-//! Dark repeats in time with the beat.
+//! Dark repeats in time with the beat, which can alternate between left and right.
 
 use serde::{Deserialize, Serialize};
 
 use super::Effect;
 use crate::{
     audio::{StereoBlock, flush},
-    dsp::{HALF_BLOCK, HALF_RATE, HalfRate},
+    dsp::{Compact, HALF_BLOCK, HALF_RATE, HalfRate},
     music::Music,
     time::Tempo,
 };
 
-/// Frames of memory: one beat at the slowest tempo, which is 2 seconds. It runs at half rate,
-/// because it is the largest part of a snapshot and the echo is dark anyway.
-const CAPACITY: usize = 60_000 * HALF_RATE as usize / Tempo::MIN.milli_bpm() as usize;
+/// The most frames between two repeats: one beat at the slowest tempo, which is 2 seconds. The
+/// memory runs at half rate, because it takes much of a snapshot and the echo is dark anyway.
+const LONGEST: usize = 60_000 * HALF_RATE as usize / Tempo::MIN.milli_bpm() as usize;
 
 /// Step of the low-pass stages: each repeat loses what lies above about 2.5 kHz.
 const DARKENING: f32 = 0.48;
@@ -29,6 +29,10 @@ pub struct EchoSettings {
     pub interval: NoteValue,
     /// Share of each repeat that feeds the next, below 1.
     pub feedback: f32,
+    /// How far repeats lean to the left and to the right in turn: one side is louder by this share
+    /// and the other quieter. At 0 every repeat stays where the sound was. Much more than 0.3 tires
+    /// on headphones.
+    pub lean: f32,
 }
 
 /// The length of a note, longest first.
@@ -75,7 +79,7 @@ impl NoteValue {
         Self::ALL[self as usize..]
             .iter()
             .map(|value| (beat * value.beats()).round() as usize)
-            .find(|&frames| frames <= CAPACITY)
+            .find(|&frames| frames <= LONGEST)
             .expect("one beat fits at every tempo")
     }
 }
@@ -86,7 +90,7 @@ pub struct Echo {
     settings: EchoSettings,
     rate: HalfRate,
     /// Stereo frames, written in a circle.
-    memory: Vec<[f32; 2]>,
+    memory: Vec<[Compact; 2]>,
     position: usize,
     /// Frames between a sound and its repeat.
     distance: usize,
@@ -98,12 +102,13 @@ pub struct Echo {
 
 impl Echo {
     pub(super) fn new(settings: EchoSettings) -> Self {
+        let capacity = settings.interval.frames(Tempo::MIN);
         Self {
             settings,
             rate: HalfRate::default(),
-            memory: vec![[0.0; 2]; CAPACITY],
+            memory: vec![Default::default(); capacity],
             position: 0,
-            distance: CAPACITY,
+            distance: capacity,
             incoming: None,
             low_pass: [[0.0; 2]; 2],
         }
@@ -123,20 +128,26 @@ impl Echo {
                 self.incoming = None;
             }
         }
+        let EchoSettings { feedback, lean, .. } = self.settings;
+        let leaning = f32::midpoint(dry[0], dry[1]) * lean;
+        let dry = [dry[0] + leaning, dry[1] - leaning];
         for c in 0..2 {
             let [first, second] = &mut self.low_pass[c];
-            let input = dry[c] + wet[c] * self.settings.feedback;
+            // Repeats that alternate come back on the other side.
+            let back = if lean > 0.0 { wet[1 - c] } else { wet[c] };
+            let input = dry[c] + back * feedback;
             *first = flush(*first + (input - *first) * DARKENING);
             *second = flush(*second + (*first - *second) * DARKENING);
-            self.memory[self.position][c] = *second;
+            self.memory[self.position][c] = (*second).into();
         }
-        self.position = (self.position + 1) % CAPACITY;
+        self.position = (self.position + 1) % self.memory.len();
         wet
     }
 
     /// The frame written `distance` frames ago.
     fn read(&self, distance: usize) -> [f32; 2] {
-        self.memory[(self.position + CAPACITY - distance) % CAPACITY]
+        let capacity = self.memory.len();
+        self.memory[(self.position + capacity - distance) % capacity].map(f32::from)
     }
 }
 
@@ -159,7 +170,7 @@ mod tests {
     use super::*;
     use crate::{
         audio::BLOCK,
-        test_sound::{level_at, noise, sine},
+        test_sound::{Recording, level_at, noise, peak, scaled, sine},
         transport::Transport,
     };
 
@@ -174,9 +185,14 @@ mod tests {
 
     /// An echo that has moved to the distance for this tempo.
     fn echo(interval: NoteValue, music: &Music) -> Echo {
+        leaning_echo(interval, 0.0, music)
+    }
+
+    fn leaning_echo(interval: NoteValue, lean: f32, music: &Music) -> Echo {
         let mut echo = Echo::new(EchoSettings {
             interval,
             feedback: FEEDBACK,
+            lean,
         });
         for mut silence in sine(0.0, 1.1) {
             echo.process(music, &mut silence);
@@ -226,6 +242,69 @@ mod tests {
             let frames = interval.frames(Tempo::from_bpm(bpm));
             let expected = (seconds * f64::from(HALF_RATE)).round() as usize;
             assert_eq!(frames, expected, "{interval:?} at {bpm}");
+        }
+    }
+
+    /// Runs a sound through an echo.
+    fn heard(
+        echo: &mut Echo,
+        music: &Music,
+        sound: impl Iterator<Item = StereoBlock>,
+    ) -> Recording {
+        let mut heard = Recording::default();
+        for mut block in sound {
+            echo.process(music, &mut block);
+            heard.left.extend(block.left);
+            heard.right.extend(block.right);
+        }
+        heard
+    }
+
+    #[test]
+    fn repeats_lean_to_both_sides_in_turn_or_stay_in_place() {
+        // How much louder the left side is, in decibels, for the first three repeats.
+        let leans = |lean, left_only: bool| {
+            let music = at(Tempo::from_bpm(60));
+            let click = sine(500.0, 0.3).map(move |mut block| {
+                if left_only {
+                    block.right.fill(0.0);
+                }
+                block
+            });
+            let mut echo = leaning_echo(NoteValue::Quarter, lean, &music);
+            let heard = heard(&mut echo, &music, click.chain(sine(0.0, 4.0)));
+            [1.0, 2.0, 3.0].map(|second| {
+                let repeat = heard.between(second, second + 0.4);
+                20.0 * (peak(&repeat.left).max(1e-9) / peak(&repeat.right).max(1e-9)).log10()
+            })
+        };
+        assert!(leans(0.0, false).iter().all(|lean| lean.abs() < 0.01));
+        assert!(leans(0.0, true).iter().all(|&lean| lean > 60.0));
+        let centre = leans(0.3, false);
+        for (lean, expected) in centre.iter().zip([5.38, -5.38, 5.38]) {
+            assert!((lean - expected).abs() < 0.1, "{centre:?}");
+        }
+        let [first, second, third] = leans(0.3, true);
+        assert!(first > 10.0 && second < -10.0 && third > 10.0);
+    }
+
+    /// The memory has coarser steps than the sound itself. They must not be heard, however quiet
+    /// the sound is.
+    #[test]
+    fn memory_adds_no_noise() {
+        let music = at(Tempo::from_bpm(60));
+        for level in [1.0, 0.1, 0.001] {
+            let sound = scaled(sine(700.0, 10.0), level);
+            let heard = heard(&mut echo(NoteValue::Quarter, &music), &music, sound);
+            let end = &heard.left[8 * 48_000..];
+            let tone = level_at(end, 700.0);
+            for hertz in [350.0, 1_400.0, 2_100.0, 3_500.0, 5_000.0] {
+                let noise = level_at(end, hertz);
+                assert!(
+                    noise < tone - 60.0 && noise < -85.0,
+                    "{hertz} Hz: {noise} dB at {tone} dB"
+                );
+            }
         }
     }
 

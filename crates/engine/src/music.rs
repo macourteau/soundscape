@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    echo::Repeats,
     harmony::{Chord, HarmonicPlan, Mode, PitchClass, Tuning},
     time::{SampleTime, Tempo},
     transport::Transport,
@@ -17,6 +18,8 @@ pub struct Music {
     pub harmony: HarmonicPlan,
     /// Turns pitches into frequencies.
     pub tuning: Tuning,
+    /// How the long echo repeats a phrase, and when it opened for it. None once it has ended.
+    pub long_echo: Option<(SampleTime, Repeats)>,
 }
 
 impl Music {
@@ -44,6 +47,7 @@ impl Default for Music {
                 next_ends: SampleTime(0),
             },
             tuning: Tuning::EQUAL,
+            long_echo: None,
         }
     }
 }

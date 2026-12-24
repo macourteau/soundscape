@@ -355,6 +355,11 @@ impl Harmony {
             })
     }
 
+    /// Until when it is known which chords sound. How long the last one lasts is still open.
+    pub(super) const fn known_until(&self) -> SampleTime {
+        self.steps[self.steps.len() - 1].start
+    }
+
     /// The plan as the other parts of the engine see it, before or after the next change.
     pub(super) fn plan(&self, changed: bool) -> HarmonicPlan {
         let [current, next, after] =

@@ -1,6 +1,6 @@
 import { instrumentName, KEYS } from './music';
 import type { ControlChange, SoundElement } from '../audio/messages';
-import type { Press } from './session/sound';
+import type { Press } from './state/timeline';
 import { type Controls, middle } from './state/controls';
 import type { ChangeMark } from './state/marks';
 
@@ -57,7 +57,11 @@ export function duration(seconds: number): string {
   const whole = Math.round(Math.abs(seconds));
   if (whole < 60) return `${whole} s`;
   const [minutes, rest] = [Math.floor(whole / 60), whole % 60];
-  if (minutes >= 60) return '1 hour';
+  if (minutes >= 60) {
+    const hours = Math.floor(minutes / 60);
+    if (minutes % 60 > 0) return `${hours} h ${minutes % 60} min`;
+    return hours === 1 ? '1 hour' : `${hours} hours`;
+  }
   return rest > 0 && minutes < 10 ? `${minutes} min ${rest} s` : `${minutes} min`;
 }
 
