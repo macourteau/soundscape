@@ -19,7 +19,6 @@ interface Props {
 export function MessageSlot({ place, className, fallback, isCovered }: Props) {
   const notice = useStore(place.current, (notice) => notice);
   const root = useRef<HTMLDivElement>(null);
-  const buttons = [useRef<HTMLButtonElement>(null), useRef<HTMLButtonElement>(null)] as const;
   const isShown = notice !== undefined && !notice.isOver;
 
   useEffect(() => {
@@ -37,12 +36,12 @@ export function MessageSlot({ place, className, fallback, isCovered }: Props) {
   }, [notice, place]);
 
   const keepFocus = useEffectEvent(() => {
-    const active = document.activeElement;
-    const index = buttons.findIndex((button) => button.current === active);
+    const buttons = [...(root.current?.querySelectorAll('button') ?? [])];
+    const index = buttons.findIndex((button) => button === document.activeElement);
     const actions = isShown ? notice.actions : [];
     if (index < 0 || actions[index]) return;
     const other = actions.findIndex(Boolean);
-    const target = other < 0 ? fallback.current : buttons[other]?.current;
+    const target = other < 0 ? fallback.current : buttons[other];
     target?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => {
@@ -61,12 +60,11 @@ export function MessageSlot({ place, className, fallback, isCovered }: Props) {
   return (
     <div ref={root} className={classes.filter(Boolean).join(' ')} role="status">
       <span key={notice?.id}>{notice?.text}</span>
-      {buttons.map((ref, index) => {
+      {[0, 1].map((index) => {
         const action = actions[index];
         return (
           <button
             key={index}
-            ref={ref}
             className={`tint fades ${action ? '' : 'away'}`}
             tabIndex={isShown && action ? 0 : -1}
             onClick={action?.run}

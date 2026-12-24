@@ -1,5 +1,5 @@
-import type { PlayerReport } from '../audio/chunk-queue';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
+import { expectNoGaps, listenIn, played } from './reports';
 import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
 import { expect, type Page, test } from './test';
 
@@ -7,23 +7,14 @@ import { expect, type Page, test } from './test';
 
 declare global {
   interface Window {
-    reports?: PlayerReport[];
     mediaActions?: Partial<Record<MediaSessionAction, MediaSessionActionHandler | null>>;
   }
 }
 
 test.beforeEach(async ({ page }) => {
-  // Listens in on what the player reports, and on what the media keys would do.
+  await listenIn(page);
+  // Shows what the media keys would do.
   await page.addInitScript(() => {
-    const reports: PlayerReport[] = (window.reports = []);
-    window.AudioWorkletNode = class extends AudioWorkletNode {
-      constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
-        super(...args);
-        this.port.addEventListener('message', ({ data }: MessageEvent<PlayerReport>) => {
-          reports.push(data);
-        });
-      }
-    };
     const actions: NonNullable<Window['mediaActions']> = (window.mediaActions = {});
     navigator.mediaSession.setActionHandler = (action, handler) => {
       actions[action] = handler;
@@ -35,26 +26,12 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const status = (page: Page) => page.locator('.slot:not(.away) > span');
 const tempo = (page: Page) => page.getByRole('slider', { name: 'Tempo' });
 
-/** Waits until this much was played since the page was opened. */
-async function played(page: Page, seconds: number): Promise<void> {
-  await page.waitForFunction(
-    (frames) => (window.reports?.at(-1)?.playedFrames ?? 0) >= frames,
-    seconds * 48_000,
-  );
-}
-
 /** The moment that is heard, in seconds, as a screen reader is told. */
 async function position(page: Page): Promise<number> {
   const timeline = page.getByRole('slider', { name: /^Timeline/ });
   await timeline.blur();
   await timeline.focus();
   return Number(await timeline.getAttribute('aria-valuenow'));
-}
-
-async function expectNoGaps(page: Page): Promise<void> {
-  const reports = await page.evaluate(() => window.reports ?? []);
-  expect(reports.at(-1)?.gaps).toBe(0);
-  expect(Math.min(...reports.map((report) => report.lowestReserveFrames))).toBeGreaterThan(0);
 }
 
 async function pressMediaKey(page: Page, action: MediaSessionAction): Promise<void> {
@@ -82,6 +59,27 @@ test('plays, asks about a change that was made since, and returns', async ({ pag
   await button(page, 'Return to where I was').click();
   await expect(status(page)).toHaveText('Back where you were.', { timeout: 15_000 });
   await expect(tempo(page)).toHaveValue('90');
+  await expectNoGaps(page);
+});
+
+test('stays, moves on, and goes to a scene and back', async ({ page }) => {
+  await page.goto(REAL_PAGE);
+  const temperature = page.locator('.temperature .value');
+  await expect(button(page, 'Stay like this')).toBeDisabled();
+  await button(page, 'Play').click();
+  await played(page, 1);
+  await button(page, 'Stay like this').click();
+  await expect(temperature).toHaveText('set 42, now 6, 15 min left', { timeout: 15_000 });
+  await button(page, 'Move on').click();
+  await expect(temperature).toHaveText(/^set 42, now [78]\d$/, { timeout: 20_000 });
+
+  await tempo(page).fill('90');
+  await button(page, 'Everyday').click();
+  await expect(tempo(page)).toHaveValue('60');
+  await expect(status(page)).toHaveText('Crossfading to Everyday.');
+  await button(page, 'Cancel').click();
+  await expect(tempo(page)).toHaveValue('90');
+  await expect(status(page)).toHaveText('Staying with Everyday.');
   await expectNoGaps(page);
 });
 
@@ -153,6 +151,7 @@ test('says so when only the settings could be kept', async ({ page }) => {
 
   await expect(status(page)).toHaveText(/could not go on, so a new one begins with your settings/);
   await expect(tempo(page)).toHaveValue('90');
+  await expect(button(page, 'Everyday')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: 'Press play to begin' })).toBeVisible();
 });
 

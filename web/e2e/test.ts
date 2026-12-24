@@ -11,7 +11,7 @@ export const test = base.extend({
 });
 
 /** Runs in the page: what goes to the speakers passes through a gain of 0. */
-function muteSpeakers(): void {
+export function muteSpeakers(): void {
   const mutes = new WeakMap<BaseAudioContext, GainNode>();
   // eslint-disable-next-line @typescript-eslint/unbound-method -- the proxy passes `this` on
   AudioNode.prototype.connect = new Proxy(AudioNode.prototype.connect, {

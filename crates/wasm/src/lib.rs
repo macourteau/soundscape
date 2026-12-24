@@ -2,6 +2,8 @@
 //!
 //! `cargo xtask wasm` turns them into a JavaScript module with TypeScript declarations.
 
+mod files;
+
 use js_sys::{Float32Array, Uint8Array};
 use serde::Serialize;
 use serde_wasm_bindgen::Serializer;

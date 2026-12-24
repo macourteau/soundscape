@@ -93,6 +93,26 @@ for (const [room, viewport] of Object.entries(SIZES)) {
       }
     });
 
+    test('saving a stretch and ending a recording move nothing', async ({ page }) => {
+      await openScripted(page, 'recording');
+      const before = await places(page);
+      const expectStill = async (when: string) => {
+        expect(moved(before, await places(page)), when).toEqual([]);
+      };
+      await page.getByRole('button', { name: 'Save a stretch' }).click();
+      await page.getByRole('button', { name: 'Audio' }).click();
+      const cancel = page.getByRole('button', { name: /^Cancel, \d+%$/ });
+      await expect(cancel).toBeVisible();
+      await page.getByRole('button', { name: /^Stop/ }).click();
+      const saved = page.getByText(/^Saved soundscape/);
+      while (!(await saved.isVisible())) await expectStill('while it is saved');
+      await expectStill('once it is saved');
+      await expect(page.getByText(/^Recorded/)).toBeVisible({ timeout: 15_000 });
+      await expectStill('when the recording is offered again');
+      await page.getByRole('button', { name: 'Discard' }).click();
+      await expectStill('after that');
+    });
+
     test('no question moves anything', async ({ page }) => {
       await openScripted(page, 'playing');
       const before = await places(page);

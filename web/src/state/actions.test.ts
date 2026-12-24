@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { Extras } from '../session/sound';
 import { at, FakeSound, noteOff, noteOn, stubBrowser } from '../testing/fakes';
 import { Adjusting } from './adjusting';
 import { Keeping } from './keeping';
@@ -10,19 +9,11 @@ import { SoundModel } from './sound-model';
 let sound: FakeSound;
 let model: SoundModel;
 let said: NoticePlace;
-let extras: { [Name in keyof Extras]: ReturnType<typeof vi.fn<Extras[Name]>> };
 
 beforeEach(() => {
   vi.useFakeTimers();
   stubBrowser();
-  const done = () => vi.fn(() => Promise.resolve());
-  extras = {
-    ...{ changeScene: done(), cancelSceneChange: done(), stayLikeThis: done(), moveOn: done() },
-    ...{ startRecording: done(), stopRecording: done(), downloadRecording: done() },
-    ...{ discardRecording: done(), saveStretch: vi.fn(() => Promise.resolve('a.wav')) },
-  };
   sound = new FakeSound();
-  sound.extras = extras;
   model = new SoundModel(sound.start);
   said = new NoticePlace();
   sound.begin(1000);
@@ -183,28 +174,50 @@ describe('less of that', () => {
 });
 
 describe('a scene change', () => {
-  test('can be cancelled for a while', () => {
+  test('can be cancelled until it has arrived', () => {
     sound.tell({ scene: { name: 'Everyday', changing: false } });
     play(1);
     const adjusting = new Adjusting(model, said);
     adjusting.changeScene({ name: 'Still' });
-    expect(extras.changeScene).toHaveBeenCalledWith({ name: 'Still' });
+    sound.tell({ scene: { name: 'Still', changing: true } });
+    play(1);
     expect(adjusting.isChangingScene).toBe(true);
 
     press('Cancel');
-    expect(extras.cancelSceneChange).toHaveBeenCalledOnce();
-    expect(adjusting.isChangingScene).toBe(false);
+    expect(sound.sent).toEqual([{ changeScene: { name: 'Still' } }, 'cancelSceneChange']);
     expect(text()).toBe('Staying with Everyday.');
 
-    adjusting.changeScene({ name: 'Still' });
-    vi.advanceTimersByTime(60_000);
+    sound.tell({ scene: { name: 'Everyday', changing: false } });
+    play(1);
     expect(adjusting.isChangingScene).toBe(false);
+  });
+
+  test('that is refused says why', async () => {
+    const adjusting = new Adjusting(model, said);
+    sound.refusal = 'there is no scene of this name';
+    adjusting.changeScene({ name: 'Still' });
+    await settle();
+    expect(text()).toBe('There is no scene of this name.');
   });
 });
 
 describe('recording', () => {
+  let keeping: Keeping;
+
+  beforeEach(() => {
+    keeping = new Keeping(model, said);
+  });
+
+  /** Records for some seconds. */
+  async function record(seconds: number): Promise<void> {
+    keeping.toggleRecording();
+    await settle();
+    play(seconds);
+    keeping.toggleRecording();
+    await settle();
+  }
+
   test('goes on over a seek and holds both parts', async () => {
-    const keeping = new Keeping(model, said);
     keeping.toggleRecording();
     await settle();
     play(10);
@@ -219,54 +232,129 @@ describe('recording', () => {
   });
 
   test('stops growing, and waits to be downloaded or discarded', async () => {
-    const keeping = new Keeping(model, said);
-    keeping.toggleRecording();
-    await settle();
-    play(10);
-    keeping.toggleRecording();
-    await settle();
+    await record(10);
     play(10);
 
     expect(keeping.parts).toEqual([{ from: 1000, to: 1010 }]);
     expect(said.current.value).toMatchObject({ text: 'Recorded 10 s.', stays: true });
     press('Discard');
-    expect(extras.discardRecording).toHaveBeenCalledOnce();
+    expect(sound.files.discardRecording).toHaveBeenCalledOnce();
     expect(keeping.parts).toEqual([]);
   });
 
   test('starts playback', () => {
     model.toggle();
-    new Keeping(model, said).toggleRecording();
+    keeping.toggleRecording();
     expect(model.playing.value).toBe(true);
+  });
+
+  test('the offer comes back after another message, until it is answered', async () => {
+    await record(10);
+    said.say('Saved a.wav, 5 min.');
+    said.clear();
+    expect(said.current.value).toMatchObject({ text: 'Recorded 10 s.', isOver: false });
+
+    press('Download');
+    await settle();
+    expect(sound.files.downloadRecording).toHaveBeenCalledOnce();
+    expect(text()).toBe('Saved the recording.');
+    said.clear();
+    expect(said.current.value).toMatchObject({ text: 'Saved the recording.', isOver: true });
+  });
+
+  test('a new one does not replace one that nobody has decided about', async () => {
+    await record(10);
+    keeping.toggleRecording();
+    await settle();
+    expect(sound.files.startRecording).toHaveBeenCalledOnce();
+    expect(text()).toBe('Keep the last one?');
+
+    press('Download');
+    await settle();
+    keeping.toggleRecording();
+    expect(sound.files.startRecording).toHaveBeenCalledTimes(2);
+  });
+
+  test('pressing the button twice starts it once', async () => {
+    keeping.toggleRecording();
+    keeping.toggleRecording();
+    await settle();
+    expect(sound.files.startRecording).toHaveBeenCalledOnce();
+    expect(keeping.recording.value?.isRunning).toBe(true);
+  });
+
+  test('one that had to end says why, and what there is can be downloaded', async () => {
+    keeping.toggleRecording();
+    await settle();
+    play(10);
+    sound.files.startRecording.mock.lastCall?.[0]('the browser has no more room for files');
+    play(10);
+
+    expect(text()).toBe('The browser has no more room for files.');
+    expect(keeping.recording.value?.isRunning).toBe(false);
+    said.clear();
+    expect(text()).toBe('Ended at 10 s.');
+    press('Download');
+    expect(sound.files.downloadRecording).toHaveBeenCalledOnce();
+  });
+
+  test('one that cannot start says why', async () => {
+    sound.files.startRecording.mockRejectedValue(new Error('there is no room'));
+    keeping.toggleRecording();
+    await settle();
+    expect(text()).toBe('There is no room.');
+    expect(keeping.recording.value).toBeUndefined();
   });
 });
 
 describe('saving a stretch', () => {
-  test('offers the last five minutes and says when the file is there', async () => {
-    const keeping = new Keeping(model, said);
+  let keeping: Keeping;
+
+  beforeEach(() => {
+    keeping = new Keeping(model, said);
     keeping.selectRecent();
+  });
+
+  test('offers the last five minutes and says when the file is there', async () => {
     keeping.manner.set('finishedPiece');
     keeping.save('midi');
     expect(said.current.value).toMatchObject({ text: 'Exporting 5 min as MIDI.', stays: true });
     expect(keeping.stretch.value).toBeUndefined();
 
     await settle();
-    const stretch = { from: at(700), to: at(1000) };
-    expect(extras.saveStretch).toHaveBeenCalledWith(stretch, 'midi', 'finishedPiece');
+    const stretch = { from: at(700), to: at(1000), format: 'midi', manner: 'finishedPiece' };
+    expect(sound.files.saveStretch.mock.lastCall?.[0]).toEqual(stretch);
     expect(text()).toBe('Saved a.wav, 5 min.');
   });
 
   test('as heard, unless the listener says otherwise', () => {
-    expect(new Keeping(model, said).manner.value).toBe('asHeard');
+    expect(keeping.manner.value).toBe('asHeard');
+  });
+
+  test('shows how far it is, and offers no other stretch meanwhile', async () => {
+    let finish: (name: string | undefined) => void = () => undefined;
+    sound.files.saveStretch.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    keeping.save('audio');
+    expect(keeping.saving.value).toBe(0);
+    sound.files.saveStretch.mock.lastCall?.[1](34);
+    expect(keeping.saving.value).toBe(34);
+    keeping.selectRecent();
+    expect(keeping.stretch.value).toBeUndefined();
+
+    keeping.cancelSaving();
+    expect(sound.files.cancelSaving).toHaveBeenCalledOnce();
+    finish(undefined);
+    await settle();
+    expect(text()).toBe('Nothing was saved.');
+    expect(keeping.saving.value).toBeUndefined();
   });
 
   test('says why it failed', async () => {
-    extras.saveStretch.mockRejectedValue(new Error('the disk is full'));
-    const keeping = new Keeping(model, said);
-    keeping.selectRecent();
+    sound.files.saveStretch.mockRejectedValue(new Error('the disk is full'));
     keeping.save('audio');
     await settle();
 
     expect(text()).toBe('The disk is full.');
+    expect(keeping.saving.value).toBeUndefined();
   });
 });

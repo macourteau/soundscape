@@ -18,7 +18,7 @@ mod session;
 mod settings;
 
 pub use approach::{Approach, Step};
-pub use branch::SnapshotId;
+pub use branch::{SnapshotId, play};
 pub use history::Save;
 pub use message::{
     Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState, SeekChoice,

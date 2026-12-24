@@ -1,7 +1,7 @@
 import type { ControlChange } from '../../audio/messages';
-import { type Press, SAMPLE_RATE } from '../session/sound';
+import { SAMPLE_RATE } from '../session/sound';
 import { controlName } from './controls';
-import type { TimedChange } from './timeline';
+import type { Press, TimedChange } from './timeline';
 
 /** What the listener did at one moment, for the row of changes. */
 export interface ChangeMark {

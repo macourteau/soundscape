@@ -12,10 +12,15 @@ export function mount(start: StartSound): Page {
   if (!root) throw new Error('there is no place for the page');
   const page = createPage(start);
   followMediaKeys(page);
-  createRoot(root).render(
-    <StrictMode>
-      <App page={page} />
-    </StrictMode>,
-  );
+  const show = () => {
+    createRoot(root).render(
+      <StrictMode>
+        <App page={page} />
+      </StrictMode>,
+    );
+  };
+  // Safari can run scripts before the style sheet is there, and the timeline needs its colours.
+  if (document.readyState === 'complete') show();
+  else window.addEventListener('load', show, { once: true });
   return page;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { type Page, PageContext } from '../page';
 import { useStore } from '../state/store';
@@ -106,23 +106,17 @@ type Theme = 'day' | 'night';
 
 /** The page by day or by night: as the system has it, until the listener chooses. */
 function useTheme(): [Palette, React.ReactNode] {
-  const [theme, setTheme] = useState<Theme>(() => readStored('page', isTheme) ?? systemTheme());
-  const [palette, setPalette] = useState<Palette>(() => {
-    document.documentElement.dataset.page = theme;
-    return readPalette();
+  const [{ theme, palette }, setShown] = useState(() => {
+    return show(readStored('page', isTheme) ?? systemTheme());
   });
-  useLayoutEffect(() => {
-    document.documentElement.dataset.page = theme;
-    setPalette(readPalette());
-  }, [theme]);
 
   const change = (next: Theme) => {
     const isCalm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (isCalm || !('startViewTransition' in document)) setTheme(next);
+    if (isCalm || !('startViewTransition' in document)) setShown(show(next));
     else {
       document.startViewTransition(() => {
         flushSync(() => {
-          setTheme(next);
+          setShown(show(next));
         });
       });
     }
@@ -140,6 +134,12 @@ function useTheme(): [Palette, React.ReactNode] {
     </button>
   );
   return [palette, button];
+}
+
+/** Puts the document into its colours by day or by night, and reads them for the timeline. */
+function show(theme: Theme): { theme: Theme; palette: Palette } {
+  document.documentElement.dataset.page = theme;
+  return { theme, palette: readPalette() };
 }
 
 function systemTheme(): Theme {

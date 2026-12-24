@@ -1,5 +1,14 @@
 import type { PlayerReport } from './chunk-queue';
-import type { Command, Opening, PageMessage, SessionMessage, Update } from './messages';
+import type {
+  Command,
+  FinishedFile,
+  Opening,
+  PageMessage,
+  PageRequest,
+  SessionMessage,
+  StretchRequest,
+  Update,
+} from './messages';
 import playerUrl from './player.ts?worker&url';
 import { Playhead } from './playhead';
 
@@ -25,6 +34,11 @@ export interface PlaybackListener {
   onFailure(reason: string): void;
 }
 
+interface Answer {
+  resolve: (files: FinishedFile[]) => void;
+  reject: (error: Error) => void;
+}
+
 /**
  * The page's side of playback: the session in its Worker, the player, volume and pause.
  *
@@ -37,8 +51,10 @@ export class Playback {
   readonly #fade = new GainNode(this.#context, { gain: 0 });
   readonly #worker: Worker;
   readonly #ready: Promise<void>;
-  readonly #answers = new Map<number, { resolve: () => void; reject: (error: Error) => void }>();
+  readonly #answers = new Map<number, Answer>();
   readonly #head = new Playhead();
+  #onSaving: ((percent: number) => void) | undefined;
+  #onRecordingBroken: ((reason: string, files: FinishedFile[]) => void) | undefined;
   #lastId = 0;
   #playing = false;
   #failed = false;
@@ -118,11 +134,46 @@ export class Playback {
   }
 
   /** Sends a command to the session. Rejects with the reason if it is refused. */
-  send(command: Command): Promise<void> {
+  async send(command: Command): Promise<void> {
+    await this.#ask({ type: 'command', command });
+  }
+
+  /**
+   * Saves a part of the timeline. Resolves with the file, which exists until the next one is saved,
+   * or with none if it is cancelled. `onSaving` hears how much is done, in percent.
+   */
+  save(stretch: StretchRequest, onSaving: (percent: number) => void): Promise<FinishedFile[]> {
+    this.#onSaving = onSaving;
+    return this.#ask({ type: 'save', stretch });
+  }
+
+  async cancelSaving(): Promise<void> {
+    await this.#ask({ type: 'cancelSaving' });
+  }
+
+  /**
+   * Records what is heard from now on, and discards the last recording. If the recording has to end
+   * by itself, `onBroken` receives the reason and what there is of it.
+   */
+  async startRecording(onBroken: (reason: string, files: FinishedFile[]) => void): Promise<void> {
+    this.#onRecordingBroken = onBroken;
+    await this.#ask({ type: 'record', action: 'start' });
+  }
+
+  /** Ends the recording. Its files can be used until it is discarded. */
+  stopRecording(): Promise<FinishedFile[]> {
+    return this.#ask({ type: 'record', action: 'stop' });
+  }
+
+  async discardRecording(): Promise<void> {
+    await this.#ask({ type: 'record', action: 'discard' });
+  }
+
+  #ask(request: PageRequest): Promise<FinishedFile[]> {
     const id = ++this.#lastId;
     return new Promise((resolve, reject) => {
       this.#answers.set(id, { resolve, reject });
-      this.#post({ type: 'command', id, command });
+      this.#post({ ...request, id });
     });
   }
 
@@ -167,7 +218,7 @@ export class Playback {
             listener.onNotSaving?.(data.reason);
             break;
           case 'done':
-            this.#answers.get(data.id)?.resolve();
+            this.#answers.get(data.id)?.resolve(data.files);
             this.#answers.delete(data.id);
             break;
           case 'refused':
@@ -177,6 +228,12 @@ export class Playback {
           case 'updates':
             for (const update of data.updates) this.#head.follow(update);
             listener.onUpdates?.(data.updates);
+            break;
+          case 'saving':
+            this.#onSaving?.(data.percent);
+            break;
+          case 'recordingBroken':
+            this.#onRecordingBroken?.(data.reason, data.files);
             break;
           case 'failed':
             this.#fail(data.reason, listener);

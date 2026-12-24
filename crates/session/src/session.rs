@@ -424,6 +424,12 @@ impl Session {
         approach.step(&self.history.memory)
     }
 
+    /// Where the recorded part of the timeline as shown ends.
+    #[must_use]
+    pub const fn recorded_end(&self) -> SampleTime {
+        self.history.current.end
+    }
+
     /// The closest moment that playback can move to: the start of a block of the timeline.
     fn reachable(&self, time: SampleTime) -> SampleTime {
         let branch = &self.history.current;

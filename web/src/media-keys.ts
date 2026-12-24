@@ -25,8 +25,8 @@ export function followMediaKeys({ model, seeking, adjusting }: Page): void {
     else seeking.back(BACK);
   });
   mediaSession.setActionHandler('nexttrack', () => {
-    const current = SCENES.findIndex((scene) => scene === model.session.value.scene);
+    const current = SCENES.findIndex((scene) => scene === model.session.value.scene?.name);
     const name = SCENES[(current + 1) % SCENES.length] ?? SCENES[0];
-    if (model.extras) adjusting.changeScene({ name });
+    adjusting.changeScene({ name });
   });
 }

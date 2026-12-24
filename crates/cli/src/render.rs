@@ -6,8 +6,9 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use soundscape_engine::{Engine, scenes::Scene, time::SampleTime};
+use soundscape_engine::{Engine, audio::BLOCK, scenes::Scene, time::SampleTime};
 use soundscape_export::{Contents, Export, Manner, Storage};
+use soundscape_session::{LoggedChange, play};
 
 use crate::{changes::TimedChange, speed::Speed, time::Time};
 
@@ -62,29 +63,24 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
             late.at
         );
     }
-    let mut changes = job.changes.into_iter().peekable();
-    let mut due = |time: SampleTime| changes.next_if(|change| change.at.0 <= time.0);
+    // A change takes effect with the first block that starts at its time or later.
+    let changes = job.changes.into_iter().map(|change| LoggedChange {
+        time: SampleTime(change.at.0.next_multiple_of(BLOCK as u64)),
+        change: change.set.into(),
+    });
+    let changes: Vec<_> = changes.collect();
 
     let mut watch = Watch::new(end);
     let mut engine = Engine::new(job.seed, job.scene.controls());
-    loop {
-        while let Some(change) = due(engine.time()) {
-            engine.apply(change.set)?;
-        }
-        if engine.time().0 >= job.start.0 {
-            break;
-        }
-        watch.time(|| {
-            engine.render();
-        });
+    // The stretch starts with the block that holds its start, as it does on the page.
+    while engine.time() + BLOCK as u64 <= SampleTime(job.start.0) {
+        watch.time(|| play(&mut engine, &changes));
         watch.report(engine.time());
     }
 
-    let mut export = Export::new(engine, job.length.0, job.manner, job.contents, folder)?;
+    let end = SampleTime(end.0);
+    let mut export = Export::new(engine, changes, end, job.manner, job.contents, folder)?;
     while !export.is_done() {
-        while let Some(change) = due(export.time()) {
-            export.apply(change.set)?;
-        }
         watch.time(|| export.render())?;
         watch.report(export.time());
     }

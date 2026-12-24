@@ -15,8 +15,10 @@ use soundscape_engine::{
     element::Element,
     event::Event,
     scenes::{ControlChange, Scene},
+    time::{SampleTime, Tempo},
 };
 use soundscape_export::{Contents, Export, Manner};
+use soundscape_session::LoggedChange;
 
 const SECOND: u64 = SAMPLE_RATE as u64;
 
@@ -64,9 +66,15 @@ fn render(manner: Manner) -> Memory {
         stems: true,
         midi: true,
     };
-    let length = LENGTH * SECOND;
-    let mut export =
-        Export::new(at_start(), length, manner, contents, Memory::default()).expect("new files");
+    export_with(Vec::new(), manner, contents)
+}
+
+/// Exports the stretch while these changes happen.
+fn export_with(changes: Vec<LoggedChange>, manner: Manner, contents: Contents) -> Memory {
+    let end = SampleTime((START + LENGTH) * SECOND);
+    let storage = Memory::default();
+    let export = Export::new(at_start(), changes, end, manner, contents, storage);
+    let mut export = export.expect("new files");
     while !export.is_done() {
         export.render().expect("a written block");
     }
@@ -204,21 +212,41 @@ fn control_changes_belong_to_the_stretch_only() {
     let contents = Contents {
         mix: false,
         stems: false,
+        midi: true,
+    };
+    let notes = |at: Option<u64>| {
+        let change = at.map(|at| LoggedChange {
+            time: SampleTime(at),
+            change: ControlChange::Tempo(Tempo::MAX).into(),
+        });
+        let changes = change.into_iter().collect();
+        export_with(changes, Manner::FinishedPiece, contents).file("notes.mid")
+    };
+    let (block, end) = (BLOCK as u64, (START + LENGTH) * SECOND);
+    let unchanged = notes(None);
+    // A change that has begun by the last block is in the file, and a later one is not.
+    assert_ne!(notes(Some(START * SECOND)), unchanged);
+    assert_ne!(notes(Some(end - block)), unchanged);
+    assert_eq!(notes(Some(end)), unchanged);
+}
+
+#[test]
+fn end_is_rounded_up_to_a_whole_block() {
+    let contents = Contents {
+        mix: true,
+        stems: false,
         midi: false,
     };
-    let manner = Manner::FinishedPiece;
-    let mut export = Export::new(at_start(), 1, manner, contents, Memory::default()).expect("none");
-    let invalid = ControlChange::Instruments {
-        element: Element::Drone,
-        allowed: Vec::new().into(),
-    };
-    assert!(export.apply(invalid).is_err());
-    // The length is rounded up to one block.
-    export.render().expect("a block");
-    assert!(!export.is_done());
-    assert!(export.apply(invalid).is_ok());
-    let finished = export.finish().expect("no files");
-    assert_eq!(finished.storage.names(), [""; 0]);
+    let (engine, end) = (at_start(), SampleTime(START * SECOND + 1));
+    let storage = Memory::default();
+    let export = Export::new(engine, Vec::new(), end, Manner::AsHeard, contents, storage);
+    let mut export = export.expect("a new file");
+    while !export.is_done() {
+        export.render().expect("a written block");
+    }
+    let storage = export.finish().expect("a finished file").storage;
+    assert_eq!(storage.names(), ["mix.wav"]);
+    assert_eq!(samples(&storage, "mix.wav").len(), 2 * BLOCK);
 }
 
 /// A note as (track, key, start, end), in seconds from the start of the stretch.

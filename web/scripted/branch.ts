@@ -1,7 +1,7 @@
 import type { Levels, TimedEvent } from '../audio/messages';
-import { type Press, SAMPLE_RATE } from '../src/session/sound';
+import { SAMPLE_RATE } from '../src/session/sound';
 import { type Controls, withChange } from '../src/state/controls';
-import type { TimedChange } from '../src/state/timeline';
+import type { Press, TimedChange } from '../src/state/timeline';
 import { guessMusic } from '../src/timeline/guess';
 import type { History } from './states';
 
