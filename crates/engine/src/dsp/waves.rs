@@ -289,6 +289,18 @@ mod tests {
     }
 
     #[test]
+    fn treble_does_not_jump_between_neighbouring_pitches() {
+        // A hundredth of an octave apart, over the whole range.
+        let shares: Vec<_> = (0..900)
+            .map(|step| shares(40.0 * (step as f32 / 100.0).exp2()))
+            .collect();
+        for pair in shares.windows(2) {
+            let change = pair[0].iter().zip(pair[1]).map(|(a, b)| (a - b).abs());
+            assert!(change.sum::<f32>() < 0.15, "{pair:?}");
+        }
+    }
+
+    #[test]
     fn moving_tone_follows_the_exact_one() {
         // It begins without a sound.
         let mut from = Tone {
@@ -301,15 +313,16 @@ mod tests {
         let mut cycles = 0.0;
         let mut time = 0;
         for samples in [128, 1, 37, 90].into_iter().cycle().take(500) {
-            // An octave up in half a second, while a sawtooth becomes a pulse that gets narrower.
+            // An octave up in half a second, while a sawtooth becomes a triangle and a pulse
+            // that gets narrower.
             time += samples;
             let way = (time as f32 / 24_000.0).min(1.0);
             let to = Tone {
                 hertz: 200.0 * way.exp2(),
                 sawtooth: 1.0 - way,
+                triangle: way,
                 pulse: way,
                 pulse_width: 0.5 - 0.25 * way,
-                ..SAWTOOTH
             };
             let mut difference = vec![0.0; samples];
             oscillator.render(to, &mut difference);
@@ -319,11 +332,14 @@ mod tests {
                 };
                 // Strengths arrive at their value with the last sample.
                 let sawtooth = line(from.sawtooth, to.sawtooth, sample + 1);
+                let triangle = line(from.triangle, to.triangle, sample + 1);
                 let pulse = line(from.pulse, to.pulse, sample + 1);
                 let half_turn = line(from.pulse_width, to.pulse_width, sample) * TAU / 2.0;
                 for n in (1..=60).map(f64::from) {
                     let width = (n * half_turn).sin() / half_turn.sin();
-                    let exact = sawtooth * (TAU * n * cycles).sin()
+                    // Every other odd harmonic of a triangle is upside down.
+                    let corner = (n * TAU / 4.0).sin() / n;
+                    let exact = (sawtooth + triangle * corner) * (TAU * n * cycles).sin()
                         - pulse * width * (TAU * n * (cycles + 0.25)).cos();
                     *difference -= (exact / n) as f32;
                 }
