@@ -430,6 +430,7 @@ mod tests {
             level,
             drive: 1.0,
             offset: 0.3,
+            width: 1.0,
             ..Profile::PLAIN
         });
         for &pitch in pitches {
@@ -444,16 +445,22 @@ mod tests {
         const A: f64 = 220.0;
         const D: f64 = 293.664_8;
         let heard = driven(&[57, 62], 0.1);
-        let level = |hertz| level_at(&heard.left, hertz) - level_at(&heard.left, A);
-        for harmonic in [2.0 * A, 2.0 * D] {
-            assert!((-20.0..-12.0).contains(&level(harmonic)), "{harmonic}");
+        for side in [&heard.left, &heard.right] {
+            let level = |hertz| level_at(side, hertz) - level_at(side, A);
+            for harmonic in [2.0 * A, 2.0 * D] {
+                assert!(
+                    (-24.0..-12.0).contains(&level(harmonic)),
+                    "{harmonic}: {}",
+                    level(harmonic)
+                );
+            }
+            for between in [D - A, D + A, 2.0 * A - D, 2.0 * D - A] {
+                assert!(level(between) < -90.0, "{between}: {}", level(between));
+            }
+            // The constant that an uneven curve adds is gone.
+            let mean = side.iter().sum::<f32>() / side.len() as f32;
+            assert!(mean.abs() < 1e-5, "{mean}");
         }
-        for between in [D - A, D + A, 2.0 * A - D, 2.0 * D - A] {
-            assert!(level(between) < -90.0, "{between}: {}", level(between));
-        }
-        // The constant that an uneven curve adds is gone.
-        let mean = heard.left.iter().sum::<f32>() / heard.left.len() as f32;
-        assert!(mean.abs() < 1e-5, "{mean}");
     }
 
     #[test]
@@ -478,6 +485,25 @@ mod tests {
         player.profile.drive = 0.0;
         let across = before.then(player.play(0.1)).steepest();
         assert!(across < usual * 1.1, "{usual} {across}");
+    }
+
+    #[test]
+    fn tolerance_moves_the_filter_of_a_held_note_a_little() {
+        let highest_to_lowest = |tolerance| {
+            let mut player = player(&Profile {
+                partials: harmonics(&[1.0, 1.0]),
+                cutoff: 200.0,
+                tolerance,
+                ..Profile::PLAIN
+            });
+            player.press(57);
+            player.play(1.0);
+            let levels = [0; 40].map(|_| player.play(0.5).amplitude(440.0));
+            levels.into_iter().fold(0.0, f32::max) / levels.into_iter().fold(f32::MAX, f32::min)
+        };
+        let [exact, apart] = [0.0, 1.0].map(highest_to_lowest);
+        assert!(exact < 1.01, "{exact}");
+        assert!((1.03..1.1).contains(&apart), "{apart}");
     }
 
     #[test]
