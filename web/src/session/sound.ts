@@ -60,4 +60,9 @@ export interface Files {
     onProgress: (percent: number) => void,
   ): Promise<string | undefined>;
   cancelSaving(): Promise<void>;
+  /**
+   * Saves the recipe of the whole timeline, which the command line can render. Resolves with the
+   * name of the file.
+   */
+  saveReplay(): Promise<string>;
 }

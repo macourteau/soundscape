@@ -158,7 +158,9 @@ fn seek_fails_without_any_snapshot() {
 #[test]
 fn without_storage_five_minutes_remain_and_begin_with_what_was_in_force() {
     let mut host = Host::of(Session::new(SEED, sparse(), None, false));
-    host.play(6 * 60);
+    host.play(5);
+    host.set(brightness(900));
+    host.play(6 * 60 - 5);
     assert!(host.storage.last.is_none());
     let start = seconds(60);
     let expected = Reach {
@@ -186,6 +188,11 @@ fn without_storage_five_minutes_remain_and_begin_with_what_was_in_force() {
         "the drone is held"
     );
     assert_eq!(count(|e| matches!(e, Event::NoteOff { .. })), 0);
+    assert_eq!(
+        recorded.changes,
+        [],
+        "the page only hears of what can be reached"
+    );
 }
 
 #[test]

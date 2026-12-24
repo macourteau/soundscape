@@ -151,6 +151,11 @@ export class Playback {
     await this.#ask({ type: 'cancelSaving' });
   }
 
+  /** The recipe of the whole timeline, for the command line. */
+  saveReplay(): Promise<FinishedFile[]> {
+    return this.#ask({ type: 'replay' });
+  }
+
   /**
    * Records what is heard from now on, and discards the last recording. If the recording has to end
    * by itself, `onBroken` receives the reason and what there is of it.

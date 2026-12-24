@@ -91,3 +91,6 @@
 | 87 | If the harmony changes so that a coming repeat no longer fits, the long echo fades out within 2 seconds | implement, step 9b | New chords are at least 15 seconds away, so it is silent before it could clash |
 | 88 | Echo memories hold 16 bits per sample | implement, step 9b | Half the size, and too quiet a difference to hear |
 | 89 | The command line and the page render exports with the same function. This replaces decision 61 | implement, step 8 | One path instead of two |
+| 90 | The engine's version in a replay file is a digest of its sources, computed at build time | implement, step 8b | Browser and command line get the same one. A changed comment changes it too, so a warning can be needless, but never missing after a change to the engine |
+| 91 | Settings and changes in a replay file that another version of the engine does not know are left out, each with a message | implement, step 8b | The rest still renders |
+| 92 | The page asks before it is left only while a recording runs or waits to be downloaded or discarded | implement, step 8b | Nothing else can be lost |

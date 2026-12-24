@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr};
+use std::{fmt, ops::Add, str::FromStr};
 
 use serde::Deserialize;
 use soundscape_engine::audio::SAMPLE_RATE;
@@ -15,6 +15,20 @@ const HOURS: u64 = 24;
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a time looks like 1:02:03, 2:03 or 3.5 (seconds) and is at most {HOURS} hours")]
 pub(crate) struct NotATime;
+
+impl Time {
+    pub(crate) const fn minutes(count: u64) -> Self {
+        Self(count * 60 * SAMPLE_RATE as u64)
+    }
+}
+
+impl Add for Time {
+    type Output = Self;
+
+    fn add(self, length: Self) -> Self {
+        Self(self.0 + length.0)
+    }
+}
 
 impl FromStr for Time {
     type Err = NotATime;

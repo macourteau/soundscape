@@ -11,6 +11,7 @@ import type {
 } from './messages';
 import type { PlayedMessage, PlayerMessage } from './player-messages';
 import { Recorder } from './recorder';
+import { replayText } from './replay-file';
 import { TimelineStorage } from './storage';
 import { StretchSaver } from './stretch-saver';
 import { LiveSession } from './wasm/soundscape_wasm';
@@ -50,6 +51,7 @@ export function serveSession(scope: DedicatedWorkerGlobalScope): void {
       case 'command':
       case 'save':
       case 'cancelSaving':
+      case 'replay':
       case 'record':
         void answer(data);
         break;
@@ -149,6 +151,11 @@ class SessionHost {
       case 'cancelSaving':
         this.#saver.cancel();
         return [];
+      case 'replay': {
+        const name = 'replay.json';
+        const text = replayText(this.#session.replay());
+        return [{ name, file: new File([text], name, { type: 'application/json' }) }];
+      }
       case 'record':
         if (request.action === 'stop') return this.#recorder.stop();
         await this.#recorder[request.action]();

@@ -14,6 +14,7 @@ mod fade;
 mod history;
 mod message;
 mod plan;
+mod replay;
 mod session;
 mod settings;
 
@@ -24,4 +25,5 @@ pub use message::{
     Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState, SeekChoice,
     SeekProgress, Timeline, Update,
 };
+pub use replay::{ENGINE_VERSION, Replay};
 pub use session::{OpenError, Session, Work};

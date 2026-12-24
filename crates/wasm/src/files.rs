@@ -182,6 +182,19 @@ impl LiveSession {
 }
 
 #[wasm_bindgen]
+impl LiveSession {
+    /// The recipe of the whole timeline as shown, for a replay file.
+    ///
+    /// # Errors
+    ///
+    /// When the timeline is too long for a JavaScript number, after thousands of years.
+    #[wasm_bindgen(unchecked_return_type = "Replay")]
+    pub fn replay(&self) -> Result<JsValue, JsError> {
+        to_js(&self.session.replay())
+    }
+}
+
+#[wasm_bindgen]
 impl StretchExport {
     /// Does a small part of the work. `load` asks for a snapshot, to be handed to `supply` before
     /// the next call. After `done`, the file is complete.

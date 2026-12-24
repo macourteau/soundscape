@@ -1,11 +1,17 @@
 use std::{collections::BTreeSet, iter};
 
 use serde::{Deserialize, Serialize};
-use soundscape_engine::{Snapshot, audio::SAMPLE_RATE, scenes::ControlChange, time::SampleTime};
+use soundscape_engine::{
+    Snapshot,
+    audio::SAMPLE_RATE,
+    scenes::{ControlChange, Controls},
+    time::SampleTime,
+};
 
 use crate::{
     approach::Memory,
     branch::{Branch, Kept, SnapshotId},
+    message::SceneMark,
     settings::{Action, Settings},
 };
 
@@ -25,8 +31,9 @@ const IN_MEMORY: u64 = 5 * MINUTE + SNAPSHOT_EVERY;
 const IN_STORAGE: u64 = 60 * MINUTE + SAVE_EVERY;
 
 /// Everything about the past: the current branch, the one before it and their snapshots.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct History {
+    pub(crate) beginning: Beginning,
     pub(crate) current: Branch,
     /// None once playback has caught up with it.
     pub(crate) origin: Option<Origin>,
@@ -35,6 +42,13 @@ pub(crate) struct History {
     next_id: u32,
     #[serde(skip)]
     pub(crate) memory: Memory,
+}
+
+/// What every branch began with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Beginning {
+    pub(crate) seed: u32,
+    pub(crate) controls: Controls,
 }
 
 /// Where the last seek started.
@@ -85,6 +99,25 @@ pub struct Save {
 }
 
 impl History {
+    /// The start of a timeline, in the scene of this name.
+    pub(crate) fn new(beginning: Beginning, scene: Option<String>) -> Self {
+        let first = SceneMark {
+            time: SampleTime(0),
+            name: scene,
+        };
+        Self {
+            beginning,
+            current: Branch {
+                scenes: vec![first],
+                ..Branch::default()
+            },
+            origin: None,
+            stored: BTreeSet::new(),
+            next_id: 0,
+            memory: Memory::new(),
+        }
+    }
+
     /// Reads what was saved.
     pub(crate) fn read(bytes: &[u8]) -> Result<Self, postcard::Error> {
         postcard::from_bytes(bytes)
@@ -234,6 +267,11 @@ mod tests {
 
     use super::*;
 
+    fn history() -> History {
+        let controls = Scene::Everyday.controls();
+        History::new(Beginning { seed: 1, controls }, None)
+    }
+
     /// Plays on, with empty snapshots, and saves every minute.
     fn play(history: &mut History, minutes: u64, stored: &mut BTreeSet<SnapshotId>) {
         for _ in 0..minutes * MINUTE / SNAPSHOT_EVERY {
@@ -266,7 +304,7 @@ mod tests {
 
     #[test]
     fn two_branches_reach_back_an_hour_within_their_limits() {
-        let mut history = History::default();
+        let mut history = history();
         let mut stored = BTreeSet::new();
         play(&mut history, 100, &mut stored);
         assert_eq!(history.current.start().0, 40 * MINUTE);
@@ -291,7 +329,7 @@ mod tests {
 
     #[test]
     fn without_storage_five_minutes_remain() {
-        let mut history = History::default();
+        let mut history = history();
         play(&mut history, 20, &mut BTreeSet::new());
         history.forget_stored();
         assert_eq!(history.current.start().0, 15 * MINUTE);
