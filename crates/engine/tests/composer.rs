@@ -536,9 +536,15 @@ fn another_instrument_is_announced_and_takes_over_held_notes() {
     assert_eq!(pads.filter(|note| note.start >= now).count(), 1);
 }
 
-/// Everyday with every instrument that the engine has.
+/// Everyday, in which every pitched element has a choice of instruments.
 fn full_cast() -> Controls {
     Scene::Everyday.controls()
+}
+
+/// Whether an instrument suits the long notes of Everyday, which a bass that only fades does not.
+fn suits_long_notes(id: InstrumentId) -> bool {
+    let definition = id.definition();
+    definition.element != Element::Bass || definition.profile.sustain > 0.0
 }
 
 /// Every change of instrument after the first ones, with its time in seconds.
@@ -575,13 +581,11 @@ fn seeds_start_with_different_instruments() {
         assert_eq!(first(seed), first(seed));
     }
     for element in Element::ALL {
-        let suiting = full_cast().instruments[element].iter();
-        // A long bass is no short, springy one.
-        for instrument in suiting.filter(|&id| id != InstrumentId::Rubber) {
-            assert!(heard.contains(&(element, instrument)), "{instrument:?}");
+        for instrument in full_cast().instruments[element].iter() {
+            let is_heard = heard.contains(&(element, instrument));
+            assert_eq!(is_heard, suits_long_notes(instrument), "{instrument:?}");
         }
     }
-    assert!(!heard.contains(&(Element::Bass, InstrumentId::Rubber)));
 }
 
 #[test]
@@ -606,11 +610,7 @@ fn elements_change_their_instrument_one_at_a_time() {
                     .iter()
                     .any(|id| id == instrument)
             );
-            assert_ne!(
-                instrument,
-                InstrumentId::Rubber,
-                "it does not suit long notes"
-            );
+            assert!(suits_long_notes(instrument), "{instrument:?}");
             elements.insert(element);
         }
     }

@@ -68,19 +68,46 @@ impl Envelope {
 
     /// Moves on by some samples and returns the level then.
     pub(crate) fn advance(&mut self, samples: usize) -> f32 {
+        let attack = match self.stage {
+            Stage::Attack => self.attack(samples),
+            _ => 0,
+        };
         let (target, seconds) = match self.stage {
-            Stage::Attack => (1.0, self.shape.attack / ATTACK_TIME),
+            Stage::Attack => return self.level(),
             Stage::Decay => (self.shape.sustain, self.shape.decay),
             Stage::Release => (0.0, self.shape.release),
         };
-        let level = self.level.towards(target, seconds, samples);
-        if self.stage == Stage::Attack && level > ATTACKED {
-            self.stage = Stage::Decay;
-        }
+        self.level.towards(target, seconds, samples - attack);
         if self.is_silent() {
             self.level = Glide::default();
         }
         self.level()
+    }
+
+    /// Moves on by some samples or to the end of the attack, and returns how many those are.
+    ///
+    /// The level still rises then, and in a quick attack it rises fast. If the decay started some
+    /// samples later, it would start from a slower rise and the whole note would be quieter.
+    fn attack(&mut self, samples: usize) -> usize {
+        let after = |samples| {
+            let mut level = self.level;
+            level.towards(1.0, self.shape.attack / ATTACK_TIME, samples);
+            level
+        };
+        let (mut before, mut end) = (0, samples);
+        if after(samples).value() > ATTACKED {
+            self.stage = Stage::Decay;
+            while end - before > 1 {
+                let middle = before.midpoint(end);
+                if after(middle).value() > ATTACKED {
+                    end = middle;
+                } else {
+                    before = middle;
+                }
+            }
+        }
+        self.level = after(end);
+        end
     }
 
     /// Whether it has faded and will not come back. Without sustain it does so by itself.
@@ -134,6 +161,27 @@ mod tests {
         assert!(!envelope.is_silent());
         assert!(seconds(&mut envelope, 4.0) <= 0.0);
         assert!(envelope.is_silent());
+    }
+
+    #[test]
+    fn dividing_the_time_hardly_changes_a_pluck() {
+        let level = |first: usize| {
+            let mut envelope = started(Adsr {
+                attack: 0.015,
+                decay: 2.0,
+                sustain: 0.0,
+                release: 1.0,
+            });
+            envelope.advance(first);
+            for _ in 0..50 {
+                envelope.advance(128);
+            }
+            envelope.advance(128 - first)
+        };
+        for first in (0..128).step_by(8) {
+            let change = level(first) / level(0);
+            assert!((change - 1.0).abs() < 0.01, "{first}: {change}");
+        }
     }
 
     #[test]

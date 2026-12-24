@@ -18,6 +18,14 @@ use crate::{
     music::Music,
 };
 
+/// How tuned noise drifts.
+const DRIFT: Drift = Drift {
+    cutoff: 0.4,
+    motion: 0.15,
+    motion_time: 0.4,
+    ..Drift::NONE
+};
+
 /// Air that carries a hint of the chord.
 pub(super) const AIRY: Definition = Definition {
     element: Element::TunedNoise,
@@ -25,7 +33,7 @@ pub(super) const AIRY: Definition = Definition {
         level: 0.123,
         attack: 5.0,
         release: 6.0,
-        partials: octaves([[1.0, 0.8, 0.5, 0.3], [0.0; BANDS]]),
+        partials: bands([(1.0, 1.0), (2.0, 0.8), (4.0, 0.5), (8.0, 0.3)], NO_BANDS),
         cutoff: 1800.0,
         motion: 0.5,
         motion_time: 24.0,
@@ -33,12 +41,7 @@ pub(super) const AIRY: Definition = Definition {
         reverb_send: 0.25,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        cutoff: 0.4,
-        motion: 0.15,
-        motion_time: 0.4,
-        ..Drift::NONE
-    },
+    drift: DRIFT,
     effects: &[],
 };
 
@@ -49,7 +52,7 @@ pub(super) const GLASSY: Definition = Definition {
         level: 0.118,
         attack: 6.0,
         release: 7.0,
-        partials: octaves([[0.0; BANDS], [0.5, 1.0, 0.6, 0.2]]),
+        partials: bands(NO_BANDS, [(1.0, 0.5), (2.0, 1.0), (4.0, 0.6), (8.0, 0.2)]),
         cutoff: 2400.0,
         motion: 0.4,
         motion_time: 30.0,
@@ -57,17 +60,73 @@ pub(super) const GLASSY: Definition = Definition {
         reverb_send: 0.5,
         ..Profile::PLAIN
     },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// Air from another room: dark, with half of it an octave lower.
+pub(super) const NIGHT_AIR: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.1397,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands([(1.0, 1.0), (2.0, 0.5), (4.0, 0.2), (0.5, 0.8)], NO_BANDS),
+        cutoff: 700.0,
+        motion: 0.5,
+        motion_time: 28.0,
+        width: 0.8,
+        reverb_send: 0.25,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// A wind harp: tones that take turns, with a fifth in every note.
+pub(super) const AEOLIAN: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.1133,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands(NO_BANDS, [(1.0, 0.7), (2.0, 1.0), (4.0, 0.4), (3.0, 0.6)]),
+        cutoff: 1600.0,
+        motion: 0.6,
+        motion_time: 20.0,
+        width: 1.0,
+        reverb_send: 0.5,
+        ..Profile::PLAIN
+    },
     drift: Drift {
-        cutoff: 0.4,
-        motion: 0.15,
+        cutoff: 0.2,
         motion_time: 0.4,
         ..Drift::NONE
     },
     effects: &[],
 };
 
+/// A thin shimmer high above everything else.
+pub(super) const FROST: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.1157,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands(NO_BANDS, [(1.0, 0.08), (2.0, 0.5), (4.0, 1.0), (8.0, 0.5)]),
+        cutoff: 3500.0,
+        motion: 0.5,
+        motion_time: 24.0,
+        width: 1.0,
+        reverb_send: 0.55,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
 /// Widths of the bands in hertz: air, and tones that ring. The first partials of the profile are
-/// the octaves of the one, and those after them the octaves of the other.
+/// the bands of the one, and those after them the bands of the other.
 ///
 /// One becomes the other by way of their levels. Noise trembles at rates up to the width of its
 /// band, so nothing may be between 1 and about 50 Hz wide.
@@ -85,13 +144,19 @@ const ABSENT: f32 = 1e-5;
 /// Picks the noise that [`white`] returns.
 const SOURCE: u8 = 2;
 
-/// One partial for each octave, for each of [`WIDTHS`].
-const fn octaves(levels: [[f32; BANDS]; WIDTHS.len()]) -> [Partial; PARTIALS] {
+/// The ratios and levels of the bands of one width.
+type Bands = [(f32, f32); BANDS];
+
+const NO_BANDS: Bands = [(0.0, 0.0); BANDS];
+
+/// The partials of a profile, for each of [`WIDTHS`]. Octaves of the note keep their places in all
+/// profiles, so that they last while one instrument becomes another.
+const fn bands(air: Bands, ringing: Bands) -> [Partial; PARTIALS] {
     let mut partials = [Partial::NONE; PARTIALS];
     let mut index = 0;
-    while index < BANDS * WIDTHS.len() {
-        let band = index % BANDS;
-        partials[index] = Partial::steady((1 << band) as f32, levels[index / BANDS][band]);
+    while index < BANDS {
+        partials[index] = Partial::steady(air[index].0, air[index].1);
+        partials[index + BANDS] = Partial::steady(ringing[index].0, ringing[index].1);
         index += 1;
     }
     partials

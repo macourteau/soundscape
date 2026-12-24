@@ -378,7 +378,8 @@ fn staying_does_without_an_instrument_that_is_no_longer_allowed() {
     assert_eq!(of(end, Element::Bells), other(Element::Bells));
 }
 
-/// Controls with which only the leads have a choice of instruments.
+/// Controls with which only the leads have a choice of instruments: four in a row, of which each
+/// one leads to its neighbours only.
 fn choice_of_leads(temperature: u16) -> Controls {
     let mut controls = controls(temperature);
     for (element, allowed) in controls.instruments.iter_mut() {
@@ -386,6 +387,14 @@ fn choice_of_leads(temperature: u16) -> Controls {
             *allowed = allowed.iter().take(1).collect();
         }
     }
+    controls.instruments[Element::Leads] = [
+        InstrumentId::SoftPluck,
+        InstrumentId::LongPluck,
+        InstrumentId::SinePluck,
+        InstrumentId::GlidingSine,
+    ]
+    .into_iter()
+    .collect();
     controls
 }
 

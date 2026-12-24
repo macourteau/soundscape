@@ -4,68 +4,97 @@
 //! about as loud as Everyday, also at a low volume, which a test checks.
 
 use super::{Amount, BassStyle, Controls, LevelRange};
+#[allow(
+    clippy::enum_glob_use,
+    reason = "the lists below name nearly all of them"
+)]
+use crate::instruments::InstrumentId::{self, *};
 use crate::{
     element::{Element, PerElement},
     harmony::{Mode, PitchClass},
-    instruments::{InstrumentId, InstrumentSet},
+    instruments::InstrumentSet,
     time::Tempo,
 };
 
-/// The lowest and the highest level of every element. It wanders between the two.
-struct Levels {
-    noise: (u16, u16),
-    tuned_noise: (u16, u16),
-    drone: (u16, u16),
-    pads: (u16, u16),
-    bass: (u16, u16),
-    bells: (u16, u16),
-    leads: (u16, u16),
-    percussion: (u16, u16),
+/// A value for every element, by name.
+struct Each<T> {
+    noise: T,
+    tuned_noise: T,
+    drone: T,
+    pads: T,
+    bass: T,
+    bells: T,
+    leads: T,
+    percussion: T,
 }
+
+impl<T> Each<T> {
+    fn map<U>(&self, value: impl Fn(&T) -> U) -> PerElement<U> {
+        PerElement::from_fn(|element| {
+            value(match element {
+                Element::Noise => &self.noise,
+                Element::TunedNoise => &self.tuned_noise,
+                Element::Drone => &self.drone,
+                Element::Pads => &self.pads,
+                Element::Bass => &self.bass,
+                Element::Bells => &self.bells,
+                Element::Leads => &self.leads,
+                Element::Percussion => &self.percussion,
+            })
+        })
+    }
+}
+
+/// The lowest and the highest level of every element. It wanders between the two.
+type Levels = Each<(u16, u16)>;
 
 const OFF: (u16, u16) = (0, 0);
 
 impl From<Levels> for PerElement<LevelRange> {
     fn from(levels: Levels) -> Self {
-        Self::from_fn(|element| {
-            let (low, high) = match element {
-                Element::Noise => levels.noise,
-                Element::TunedNoise => levels.tuned_noise,
-                Element::Drone => levels.drone,
-                Element::Pads => levels.pads,
-                Element::Bass => levels.bass,
-                Element::Bells => levels.bells,
-                Element::Leads => levels.leads,
-                Element::Percussion => levels.percussion,
-            };
-            LevelRange::between(low, high)
-        })
+        levels.map(|&(low, high)| LevelRange::between(low, high))
     }
 }
 
-/// Instruments with so much character that only the scenes that list them have them.
-const ONLY_WHERE_LISTED: [InstrumentId; 3] = [
-    InstrumentId::Velvet,
-    InstrumentId::Reedy,
-    InstrumentId::GlidingString,
-];
+/// The instruments that every element may use, also one that is off: the listener can turn it on.
+type Instruments = Each<&'static [InstrumentId]>;
 
-/// Lets every element use all of its instruments but those that are [`ONLY_WHERE_LISTED`], except
-/// that elements with an instrument in this list use only what is listed.
-fn all_but_where_listed(list: &[InstrumentId]) -> PerElement<InstrumentSet> {
-    let list: InstrumentSet = list.iter().copied().collect();
-    PerElement::from_fn(|element| {
-        let all = InstrumentSet::all_for(element);
-        let listed = all.common(list);
-        if listed.is_empty() {
-            ONLY_WHERE_LISTED
-                .into_iter()
-                .fold(all, InstrumentSet::without)
-        } else {
-            listed
-        }
-    })
+impl From<Instruments> for PerElement<InstrumentSet> {
+    fn from(instruments: Instruments) -> Self {
+        instruments.map(|ids| ids.iter().copied().collect())
+    }
 }
+
+// For scenes that do not need a choice of their own for an element.
+const USUAL_BASSES: &[InstrumentId] = &[
+    Round,
+    Rubber,
+    Sub,
+    SlowAnalogue,
+    Upright,
+    Palmed,
+    LowTines,
+    Hollow,
+];
+const USUAL_BELLS: &[InstrumentId] = &[
+    SmallGlass,
+    Bronze,
+    SoftVibes,
+    SingingBowl,
+    RubbedGlass,
+    Rosewood,
+];
+const USUAL_LEADS: &[InstrumentId] = &[
+    SoftPluck,
+    GlidingSine,
+    LongPluck,
+    SinePluck,
+    FeltPiano,
+    SoftTines,
+    ThumbPiano,
+    HollowHarp,
+];
+const USUAL_KITS: &[InstrumentId] = &[FeltDrums, HandDrums, PaperDrums, WoodDrums];
 
 pub(super) fn everyday() -> Controls {
     Controls {
@@ -80,7 +109,33 @@ pub(super) fn everyday() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[InstrumentId::SlowOrgan, InstrumentId::SoftReed]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Airy, Glassy, NightAir, Aeolian],
+            drone: &[SlowOrgan, SoftReed, HollowPipe, RubbedBowl],
+            pads: &[
+                WarmAnalogue,
+                BowedMetal,
+                SoftStrings,
+                BreathFlutes,
+                HollowWood,
+            ],
+            bass: &[
+                Round,
+                Rubber,
+                Sub,
+                SlowAnalogue,
+                Upright,
+                Palmed,
+                LowTines,
+                Hollow,
+                WarmSub,
+            ],
+            bells: USUAL_BELLS,
+            leads: USUAL_LEADS,
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(460),
         tempo: Tempo::from_bpm(60),
         eventfulness: Amount::permille(460),
@@ -110,10 +165,17 @@ pub(super) fn still() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::BreathingOrgan,
-            InstrumentId::BreathingReed,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Airy, Glassy, NightAir, Aeolian],
+            drone: &[BreathingOrgan, BreathingReed, RubbedBowl, BlownBottle],
+            pads: &[WarmAnalogue, BowedMetal, BreathFlutes, HollowWood],
+            bass: USUAL_BASSES,
+            bells: &[SmallGlass, Bronze, SingingBowl, RubbedGlass],
+            leads: USUAL_LEADS,
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(340),
         tempo: Tempo::from_bpm(52),
         eventfulness: Amount::permille(100),
@@ -143,15 +205,17 @@ pub(super) fn pulse() -> Controls {
             percussion: (640, 850),
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Rubber,
-            InstrumentId::Velvet,
-            InstrumentId::Reedy,
-            InstrumentId::BreathingOrgan,
-            InstrumentId::BreathingReed,
-            InstrumentId::SoftPluck,
-            InstrumentId::GlidingSine,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Airy, Glassy, Aeolian],
+            drone: &[BreathingOrgan, BreathingReed, HollowPipe],
+            pads: &[WarmAnalogue, BowedMetal, SoftStrings, HollowWood],
+            bass: &[Rubber, Velvet, Reedy, Upright, Palmed, LowTines],
+            bells: &[SmallGlass, Bronze, SoftVibes, Rosewood],
+            leads: &[SoftPluck, FeltPiano, SoftTines, ThumbPiano, HollowHarp],
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(550),
         tempo: Tempo::from_bpm(76),
         eventfulness: Amount::permille(350),
@@ -181,17 +245,25 @@ pub(super) fn glass() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Glassy,
-            InstrumentId::BreathingOrgan,
-            InstrumentId::BreathingReed,
-            InstrumentId::BowedMetal,
-            InstrumentId::SmallGlass,
-            InstrumentId::LongPluck,
-            InstrumentId::SinePluck,
-            InstrumentId::GlidingSine,
-            InstrumentId::GlidingString,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Glassy, Aeolian, Frost],
+            drone: &[BreathingOrgan, BreathingReed, HummingString],
+            pads: &[BowedMetal, BreathFlutes],
+            bass: &[Round, Rubber, Sub, SlowAnalogue, Upright, Hollow],
+            bells: &[SmallGlass, SoftVibes, SingingBowl, RubbedGlass],
+            leads: &[
+                GlidingSine,
+                GlidingString,
+                LongPluck,
+                SinePluck,
+                SoftTines,
+                HollowHarp,
+                HollowGlide,
+            ],
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(800),
         tempo: Tempo::from_bpm(58),
         eventfulness: Amount::permille(720),
@@ -221,19 +293,27 @@ pub(super) fn deep() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Airy,
-            InstrumentId::SlowOrgan,
-            InstrumentId::SoftReed,
-            InstrumentId::WarmAnalogue,
-            InstrumentId::Bronze,
-            InstrumentId::Round,
-            InstrumentId::Rubber,
-            InstrumentId::Sub,
-            InstrumentId::SlowAnalogue,
-            InstrumentId::Velvet,
-            InstrumentId::Reedy,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Airy, NightAir],
+            drone: &[SlowOrgan, SoftReed, HollowPipe, RubbedBowl],
+            pads: &[WarmAnalogue, HollowWood],
+            bass: &[
+                Round,
+                Rubber,
+                Sub,
+                Velvet,
+                Reedy,
+                SlowAnalogue,
+                Upright,
+                WarmSub,
+                Hollow,
+            ],
+            bells: &[Bronze, SingingBowl],
+            leads: &[GlidingSine, LongPluck, SinePluck, FeltPiano],
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(120),
         tempo: Tempo::from_bpm(46),
         eventfulness: Amount::permille(220),
@@ -264,11 +344,23 @@ pub(super) fn cover() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Airy,
-            InstrumentId::SlowOrgan,
-            InstrumentId::SoftReed,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Airy, NightAir],
+            drone: &[SlowOrgan, SoftReed, HollowPipe],
+            pads: &[
+                WarmAnalogue,
+                BowedMetal,
+                SoftStrings,
+                BreathFlutes,
+                HollowWood,
+            ],
+            bass: USUAL_BASSES,
+            bells: USUAL_BELLS,
+            leads: USUAL_LEADS,
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(400),
         tempo: Tempo::from_bpm(56),
         eventfulness: Amount::permille(120),
@@ -417,18 +509,13 @@ mod tests {
     }
 
     #[test]
-    fn listed_instruments_limit_only_their_own_element() {
-        let allowed = all_but_where_listed(&[InstrumentId::Round, InstrumentId::Sub]);
-        for (element, &allowed) in allowed.iter() {
-            let expected = if element == Element::Bass {
-                [InstrumentId::Round, InstrumentId::Sub]
-                    .into_iter()
-                    .collect()
-            } else {
-                // One of the instruments that have to be listed.
-                InstrumentSet::all_for(element).without(InstrumentId::GlidingString)
-            };
-            assert_eq!(allowed, expected);
+    fn every_element_of_every_scene_has_instruments_of_its_own() {
+        for scene in Scene::ALL {
+            for (element, &allowed) in scene.controls().instruments.iter() {
+                assert!(!allowed.is_empty(), "{scene:?}, {element:?}");
+                let own = InstrumentSet::all_for(element);
+                assert!(allowed.is_subset_of(own), "{scene:?}, {element:?}");
+            }
         }
     }
 }

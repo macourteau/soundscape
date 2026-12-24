@@ -79,9 +79,11 @@ mod tests {
         assert_eq!(from(row([0, 2])), row([0, 2]));
     }
 
-    /// The least share of the pairs of an element between which there is a way, as a mean over the
-    /// elements. Most changes that the music makes by itself are then small ones.
-    const FLOOR: f64 = 0.8;
+    /// The least share of the pairs of an element between which there is a way: as a mean over the
+    /// elements, and for every element that is on in a scene. Most changes that the music makes by
+    /// itself are then small ones.
+    const MEAN: f64 = 0.8;
+    const IN_SCENE: f64 = 0.4;
 
     /// The share of the pairs of a group of which the first instrument leads to the second within
     /// some steps, and those that no other one reaches.
@@ -102,7 +104,7 @@ mod tests {
         ([share(&leads), share(&reaches)], outsiders)
     }
 
-    /// Run with `--nocapture` to see the figures, for each scene too.
+    /// Run with `--nocapture` to see the figures.
     #[test]
     fn most_instruments_can_turn_into_others_of_their_element() {
         use Element::{Bass, Percussion};
@@ -122,6 +124,7 @@ mod tests {
             for (element, group) in groups.filter(several) {
                 let ([direct, all], _) = connected(group);
                 println!("{scene:?}, {element:?}: {direct:.2} in one step, {all:.2} in {STEPS}");
+                assert!(all >= IN_SCENE, "{scene:?}, {element:?}: {all}");
             }
         }
 
@@ -140,6 +143,6 @@ mod tests {
         }
         let mean = shares.iter().sum::<f64>() / shares.len() as f64;
         println!("mean: {mean:.2}");
-        assert!(mean >= FLOOR, "{mean}");
+        assert!(mean >= MEAN, "{mean}");
     }
 }

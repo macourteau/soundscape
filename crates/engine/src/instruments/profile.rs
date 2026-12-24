@@ -369,12 +369,20 @@ impl Partial {
 }
 
 /// Partials at whole multiples of the note, from their levels.
+///
+/// Those without a level are silent but have a ratio, so that a held note can gain them while its
+/// instrument turns into one that has them.
 #[must_use]
 pub const fn harmonics(levels: &[f32]) -> [Partial; PARTIALS] {
     let mut partials = [Partial::NONE; PARTIALS];
     let mut index = 0;
-    while index < levels.len() {
-        partials[index] = Partial::steady((index + 1) as f32, levels[index]);
+    while index < PARTIALS {
+        let level = if index < levels.len() {
+            levels[index]
+        } else {
+            0.0
+        };
+        partials[index] = Partial::steady((index + 1) as f32, level);
         index += 1;
     }
     partials

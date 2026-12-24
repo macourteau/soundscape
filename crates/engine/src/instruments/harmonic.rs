@@ -372,14 +372,20 @@ mod tests {
         player.press(69);
         player.play(2.0);
         let before = player.play(1.0).amplitude(440.0);
-        player.profile.partials = harmonics(&[1.0, 0.25]);
+        player.profile.partials = harmonics(&[1.0, 0.25, 0.0, 0.5]);
         // Another partial in the same place belongs to the next note.
         player.profile.partials[2] = Partial::steady(3.5, 0.5);
         player.profile.sustain = 1.0;
         player.profile.level = 0.75;
         player.play(1.0);
         let after = player.play(1.0);
-        for (ratio, level) in [(1.0, 1.5), (2.0, 0.375), (3.0, 0.0), (3.5, 0.0)] {
+        for (ratio, level) in [
+            (1.0, 1.5),
+            (2.0, 0.375),
+            (3.0, 0.0),
+            (3.5, 0.0),
+            (4.0, 0.75),
+        ] {
             let heard = after.amplitude(440.0 * ratio) / before;
             assert!((heard - level).abs() < 0.01, "{ratio}: {heard}");
         }
