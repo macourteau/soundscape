@@ -95,6 +95,16 @@ describe('a link always means the same', () => {
   });
 });
 
+test('no instrument in published links gets another number', () => {
+  const published = [
+    ...['brown', 'airy', 'glassy', 'slowOrgan', 'softReed', 'warmAnalogue', 'bowedMetal', 'round'],
+    ...['rubber', 'sub', 'smallGlass', 'bronze', 'softPluck', 'glidingSine', 'feltDrums'],
+    ...['handDrums', 'paperDrums', 'woodDrums', 'breathingOrgan', 'breathingReed'],
+  ];
+  const numbers = Object.fromEntries(published.map((instrument, number) => [instrument, number]));
+  expect(INSTRUMENT_NUMBERS).toMatchObject(numbers);
+});
+
 test.each([
   [0, 50],
   [31, 50],
