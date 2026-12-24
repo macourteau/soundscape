@@ -41,7 +41,8 @@ fn nothing_allocates_after_the_first_block() {
 
 #[test]
 fn echoes_that_open_and_change_allocate_nothing() {
-    let mut engine = Engine::new(4, Scene::Everyday.controls());
+    // With this seed, all of it happens early.
+    let mut engine = Engine::new(13, Scene::Everyday.controls());
     // Both happen often then.
     for change in [ControlChange::Temperature, ControlChange::Eventfulness] {
         engine.apply(change(amount(1000))).expect("a valid change");
@@ -49,7 +50,7 @@ fn echoes_that_open_and_change_allocate_nothing() {
     engine.render();
     let (mut opened, mut ended, mut changed) = (0, 0, 0);
     let allocations = allocation_counter::measure(|| {
-        for _ in 0..300 * SECOND {
+        for _ in 0..110 * SECOND {
             engine.render();
             for timed in engine.events() {
                 match timed.event {

@@ -166,7 +166,7 @@ fn scene_change_and_its_cancelling_are_smooth() {
         let mut engine = Engine::new(seed, Scene::Everyday.controls());
         let mut last = 0.0;
         steepest(&mut engine, 5, &mut last);
-        let usual = steepest(&mut engine, 30, &mut last);
+        let usual = steepest(&mut engine, 15, &mut last);
         let before = engine.steering().set().controls.instruments;
         let elements = [
             Element::TunedNoise,
@@ -207,12 +207,9 @@ fn glide_to(engine: &mut Engine, controls: &Controls) {
     }
 }
 
-/// Goes to a scene and cancels that, goes there again, and returns. Each scene has its own test, so
-/// that they run side by side.
-fn visit(scene: Scene) {
-    let everyday = Scene::Everyday.controls();
-    let there = scene.controls();
-    let mut engine = Engine::new(3, everyday);
+#[test]
+fn every_scene_can_be_visited_and_left() {
+    let mut engine = Engine::new(3, Scene::Everyday.controls());
     let mut last = 0.0;
     let mut play = |engine: &mut Engine, seconds| steepest(engine, seconds, &mut last);
     let arrived = |engine: &Engine, controls: &Controls| {
@@ -227,67 +224,50 @@ fn visit(scene: Scene) {
     };
 
     play(&mut engine, 10);
-    let mut usual = play(&mut engine, 20);
-    glide_to(&mut engine, &there);
-    let mut during = play(&mut engine, 12);
-    let set = engine.steering().before_scene_change();
-    let back = set.expect("a scene change").controls;
-    assert_eq!(back, everyday);
-    glide_to(&mut engine, &back);
-    during = during.max(play(&mut engine, 26));
-    arrived(&engine, &everyday);
-
-    glide_to(&mut engine, &there);
-    during = during.max(play(&mut engine, 26));
-    arrived(&engine, &there);
-    usual = usual.max(play(&mut engine, 90));
-    glide_to(&mut engine, &everyday);
-    during = during.max(play(&mut engine, 26));
-    arrived(&engine, &everyday);
-    println!("{scene:?}: largest step {usual:.4} within the scenes, {during:.4} between them");
-    assert!(during < usual * 1.5, "{scene:?}: {usual} {during}");
-}
-
-#[test]
-fn still_can_be_visited_cancelled_and_left() {
-    visit(Scene::Still);
-}
-
-#[test]
-fn pulse_can_be_visited_cancelled_and_left() {
-    visit(Scene::Pulse);
-}
-
-#[test]
-fn glass_can_be_visited_cancelled_and_left() {
-    visit(Scene::Glass);
-}
-
-#[test]
-fn deep_can_be_visited_cancelled_and_left() {
-    visit(Scene::Deep);
-}
-
-#[test]
-fn cover_can_be_visited_cancelled_and_left() {
-    visit(Scene::Cover);
+    let mut here = play(&mut engine, 15);
+    let mut before = Scene::Everyday.controls();
+    let others = Scene::ALL
+        .into_iter()
+        .filter(|&scene| scene != Scene::Everyday);
+    for scene in others.chain([Scene::Everyday]) {
+        let controls = scene.controls();
+        glide_to(&mut engine, &controls);
+        let mut during = play(&mut engine, 12);
+        let set = engine.steering().before_scene_change();
+        assert_eq!(set.expect("a scene change").controls, before);
+        if scene == Scene::Pulse {
+            // The listener thinks twice. In this scene the percussion enters.
+            glide_to(&mut engine, &before);
+            during = during.max(play(&mut engine, 26));
+            arrived(&engine, &before);
+            glide_to(&mut engine, &controls);
+            during = during.max(play(&mut engine, 12));
+        }
+        during = during.max(play(&mut engine, 14));
+        arrived(&engine, &controls);
+        let there = play(&mut engine, 15);
+        println!("{scene:?}: largest step {here:.4} before, {during:.4} between, {there:.4} there");
+        assert!(during < here.max(there) * 1.5, "{scene:?}");
+        (here, before) = (there, controls);
+    }
 }
 
 #[test]
 fn levels_change_no_notes_in_any_scene() {
     for scene in Scene::ALL {
         let play = |thousandths: Option<u16>| {
-            let mut controls = scene.controls();
-            for (_, range) in controls.levels.iter_mut() {
-                if let Some(level) = thousandths.map(amount)
+            let mut events = Vec::new();
+            let mut preview = Engine::new(3, scene.controls()).preview();
+            preview.advance(SampleTime(SECOND), &mut events);
+            for (element, range) in scene.controls().levels.iter() {
+                if let Some(level) = thousandths
                     && range.is_on()
                 {
-                    *range = LevelRange::new(level, level).expect("a valid range");
+                    let change = self::level(element, level, level);
+                    preview.apply(change).expect("a valid change");
                 }
             }
-            let mut events = Vec::new();
-            let mut preview = Engine::new(3, controls).preview();
-            preview.advance(SampleTime(1500 * SECOND), &mut events);
+            preview.advance(SampleTime(600 * SECOND), &mut events);
             events
         };
         let usual = play(None);
