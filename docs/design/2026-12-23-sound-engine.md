@@ -5,7 +5,7 @@
 
 ## Problem
 
-The [feature set](../feature-set.md) needs endless generated music that plays for hours in a hidden tab, can return to any moment of the last hour exactly, and can be exported afterwards. GitHub Pages cannot send the headers that shared memory between threads needs. The sound is the largest unknown, so it must be judged before a page exists.
+The [feature set](../feature-set.md) needs endless generated music that plays for hours in a hidden tab, can return to any moment of the last hour exactly, and can be exported afterwards. GitHub Pages cannot send the headers that shared memory between threads needs.
 
 **Goals.** One engine for browser and command line, exact replay, and instruments and effects that can be added without touching the rest.
 
@@ -22,12 +22,12 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 ![Components](diagrams/2026-12-23-sound-engine-components.svg)
 (source: diagrams/2026-12-23-sound-engine-components.mmd)
 
-**Engine.** Given a seed and timed control changes, it produces audio blocks and the events behind them. It has no clock, files or browser calls. Inside it, the *composer* emits timed notes, chord changes and instrument changes; the *mixer* turns them into sound.
+**Engine.** Given a seed and timed control changes, it produces audio blocks and the events behind them. It has no clock, files or browser calls. Inside it, the *composer* emits timed notes and changes of chord, instrument and echo; the *mixer* turns them into sound.
 
 ![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
 (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
-Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. A second, long echo of 1, 2 or 4 bars is closed most of the time. The composer opens it for single phrases whose repeats fit the chords they will meet. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
 
 A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
@@ -69,7 +69,7 @@ Stems have the same start and length as the mix. MIDI files follow a gliding tem
 
 Snapshots are taken every 10 seconds and kept in memory for 5 minutes. One a minute is also saved in browser storage with the log up to that point, and kept for an hour. Both cover the current branch and the one before it. If storage is unavailable, seeking reaches back 5 minutes and the page says so.
 
-A snapshot is about 0.7 MB and never more than 1 MB, so history takes up to 60 MB of memory and 120 MB of storage. The largest combination of instruments and effects must fit that limit, which tests check; it is what bounds long delays in effect slots. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo. At the target speed the slowest seek takes about 9 seconds, and most take under 2.
+A snapshot is about 0.7 MB and never more than 1 MB, so history takes up to 60 MB of memory and 120 MB of storage. The largest combination of instruments and effects must fit that limit, which tests check; it is what bounds long delays in effect slots. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 16, in mono at a low sample rate. At the target speed the slowest seek takes about 9 seconds, and most take under 2.
 
 A reopened page continues from its saved timeline. If the engine has been updated since, exact replay is impossible: the page keeps the scene and settings and starts a new timeline.
 
