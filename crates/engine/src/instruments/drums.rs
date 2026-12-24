@@ -29,7 +29,7 @@ use crate::{
 pub(super) const FELT_DRUMS: Definition = Definition {
     element: Element::Percussion,
     profile: Profile {
-        level: 0.26,
+        level: 0.185,
         attack: 0.014,
         // How long the brush takes to fade.
         release: 0.8,
@@ -56,7 +56,7 @@ pub(super) const FELT_DRUMS: Definition = Definition {
 pub(super) const HAND_DRUMS: Definition = Definition {
     element: Element::Percussion,
     profile: Profile {
-        level: 0.29,
+        level: 0.205,
         attack: 0.01,
         release: 0.6,
         partials: kit(
@@ -87,7 +87,7 @@ pub(super) const HAND_DRUMS: Definition = Definition {
 pub(super) const PAPER_DRUMS: Definition = Definition {
     element: Element::Percussion,
     profile: Profile {
-        level: 0.27,
+        level: 0.19,
         attack: 0.006,
         release: 0.7,
         partials: [Partial::NONE; PARTIALS],
@@ -105,7 +105,7 @@ pub(super) const PAPER_DRUMS: Definition = Definition {
 pub(super) const WOOD_DRUMS: Definition = Definition {
     element: Element::Percussion,
     profile: Profile {
-        level: 0.27,
+        level: 0.19,
         attack: 0.008,
         release: 0.8,
         partials: kit(&[], &[(1.0, 0.75, 38.0), (2.4, 0.4, 55.0)]),
@@ -766,9 +766,9 @@ mod tests {
             let loudness = heard.loudness();
             println!("{id:?} {drum:?} at {brightness}: {loudness:.1}");
             let expected = match drum {
-                Hat | EchoingHat => -50.0..-38.0,
-                Crash | ReverseCrash => -56.0..-38.0,
-                _ => -39.0..-28.0,
+                Hat | EchoingHat => -53.0..-41.0,
+                Crash | ReverseCrash => -59.0..-41.0,
+                _ => -42.0..-31.0,
             };
             assert!(expected.contains(&loudness), "{id:?} {drum:?}: {loudness}");
         }
