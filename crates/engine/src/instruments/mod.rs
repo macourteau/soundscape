@@ -538,13 +538,21 @@ mod tests {
             let mut player = playing(id);
             player.profile = from;
             player.play(from.attack * 2.5);
-            let usual = player.play(5.0).sharpest_bend();
-            let mut on_the_way = Recording::default();
+            let mut largest: f32 = 0.0;
             for step in 1..=STEPS {
-                player.profile = from.blend(&to, step as f32 / STEPS as f32);
-                on_the_way = on_the_way.then(player.play(0.085));
+                let before = player.profile.partials;
+                player.profile = match step {
+                    STEPS => to,
+                    _ => from.blend(&to, step as f32 / STEPS as f32),
+                };
+                for (a, b) in before.iter().zip(&player.profile.partials) {
+                    let is_same = same_ratio(a.ratio, b.ratio);
+                    // One that gives way to another has to be silent by then.
+                    let kept = if is_same { b.level } else { 0.0 };
+                    largest = largest.max((a.level - kept).abs());
+                }
+                player.play(0.085);
             }
-            player.profile = to;
             let mut fresh = playing(other);
             fresh.profile = to;
             fresh.music = player.music;
@@ -553,10 +561,9 @@ mod tests {
                 player.play(10.0)
             });
             let louder = along.loudness() - fresh.loudness();
-            let bend = on_the_way.sharpest_bend() / usual.max(along.sharpest_bend());
-            println!("{id:?} to {other:?}: {louder:.2} dB, bends by {bend:.2}");
+            println!("{id:?} to {other:?}: {louder:.2} dB, partials by {largest:.4} at once");
             assert!(louder.abs() < 0.5, "{id:?} to {other:?}: {louder} dB");
-            assert!(bend < 1.2, "{id:?} to {other:?} clicks");
+            assert!(largest < 0.01, "{id:?} to {other:?} clicks");
         }
     }
 
