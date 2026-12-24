@@ -52,6 +52,16 @@ pub(crate) fn all(controls: &Controls) -> Vec<ControlChange> {
     [&levels[..], &instruments, &others].concat()
 }
 
+/// The changes with which anyone can set every control to its value.
+pub(crate) fn portable(controls: &Controls) -> Vec<ControlChange> {
+    let mut changes = all(controls);
+    // An element without any instrument cannot be given that as a choice.
+    changes.retain(|change| {
+        !matches!(change, ControlChange::Instruments { allowed, .. } if allowed.is_empty())
+    });
+    changes
+}
+
 /// The changes that lead from one set of values to another.
 pub(crate) fn between(from: &Controls, to: &Controls) -> Vec<ControlChange> {
     let pairs = all(from).into_iter().zip(all(to));

@@ -15,12 +15,13 @@ use crate::{
     approach::{Approach, Step},
     branch::{SnapshotId, changes_at, play},
     fade::Fade,
-    history::{History, Late, Place, SAVE_EVERY, SNAPSHOT_EVERY, Save},
+    history::{Beginning, History, Late, Place, SAVE_EVERY, SNAPSHOT_EVERY, Save},
     message::{
         Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState,
         SeekChoice, SeekProgress, Update,
     },
     plan::Plan,
+    replay::Replay,
     settings::{self, Action, Settings},
 };
 
@@ -110,11 +111,7 @@ impl Session {
     /// whether the host has a place for [saves](Self::take_saves).
     #[must_use]
     pub fn new(seed: u32, controls: Controls, scene: Option<String>, saving: bool) -> Self {
-        let mut history = History::default();
-        history.current.scenes.push(SceneMark {
-            time: SampleTime(0),
-            name: scene,
-        });
+        let history = History::new(Beginning { seed, controls }, scene);
         let mut session = Self::with(Engine::new(seed, controls), history, saving);
         session.keep_history();
         session.tell();
@@ -325,11 +322,7 @@ impl Session {
             self.history.keep(self.engine.snapshot());
         }
         if self.saving && time.0.is_multiple_of(SAVE_EVERY) {
-            let mut settings = settings::all(&self.settings().set.controls);
-            // An element without any instrument cannot be given that as a choice.
-            settings.retain(|change| {
-                !matches!(change, ControlChange::Instruments { allowed, .. } if allowed.is_empty())
-            });
+            let settings = settings::portable(&self.settings().set.controls);
             self.saves.extend(self.history.save(time, settings));
         }
     }
@@ -428,6 +421,17 @@ impl Session {
     #[must_use]
     pub const fn recorded_end(&self) -> SampleTime {
         self.history.current.end
+    }
+
+    /// The recipe of the timeline as shown, from its beginning to where it is recorded.
+    #[must_use]
+    pub fn replay(&self) -> Replay {
+        let History {
+            beginning, current, ..
+        } = &self.history;
+        let (changes, scenes) = current.recorded();
+        let settings = settings::portable(&beginning.controls);
+        Replay::new(beginning.seed, current.end, scenes, settings, changes)
     }
 
     /// The closest moment that playback can move to: the start of a block of the timeline.

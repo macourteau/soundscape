@@ -29,10 +29,11 @@ pub(crate) struct Kept {
 /// One line of played time, with everything needed to show it and to play it again.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Branch {
-    /// In order of time. Changes from `end` on are waiting to be replayed.
+    /// Everything since the start of the timeline, in order. Changes from `end` on are waiting to
+    /// be replayed.
     pub(crate) log: Vec<LoggedChange>,
     /// The scenes that the listener went to. Like changes, they can wait to be replayed. There are
-    /// few enough to keep them all.
+    /// few enough to show them all.
     pub(crate) scenes: Vec<SceneMark>,
     pub(crate) snapshots: Vec<Kept>,
     pub(crate) events: Vec<TimedEvent>,
@@ -90,10 +91,10 @@ impl Branch {
         self.snapshots.first().map_or(self.end, |kept| kept.time)
     }
 
-    /// Forgets what came before the first snapshot, except events that were still in force.
+    /// Forgets what came before the first snapshot, except events that were still in force, and
+    /// changes, from which the timeline can be computed again.
     pub(crate) fn forget_unreachable(&mut self) {
         let start = self.start();
-        self.log.retain(|logged| logged.time >= start);
         self.levels.retain(|levels| levels.time >= start);
 
         let old = self.events.partition_point(|timed| timed.time < start);
@@ -107,15 +108,22 @@ impl Branch {
         self.events.splice(0..0, in_force);
     }
 
-    /// The recorded part, for the page.
-    pub(crate) fn timeline(&self) -> Timeline {
-        let recorded = self.log.partition_point(|logged| logged.time < self.end);
+    /// The changes and the scenes of the recorded part.
+    pub(crate) fn recorded(&self) -> (&[LoggedChange], &[SceneMark]) {
+        let changes = self.log.partition_point(|logged| logged.time < self.end);
         let scenes = self.scenes.partition_point(|mark| mark.time < self.end);
+        (&self.log[..changes], &self.scenes[..scenes])
+    }
+
+    /// The recorded part, for the page, as far back as it can be reached.
+    pub(crate) fn timeline(&self) -> Timeline {
+        let (changes, scenes) = self.recorded();
+        let old = changes.partition_point(|logged| logged.time < self.start());
         Timeline {
             end: self.end,
             events: self.events.clone(),
-            changes: self.log[..recorded].to_vec(),
-            scenes: self.scenes[..scenes].to_vec(),
+            changes: changes[old..].to_vec(),
+            scenes: scenes.to_vec(),
             levels: self.levels.clone(),
         }
     }
