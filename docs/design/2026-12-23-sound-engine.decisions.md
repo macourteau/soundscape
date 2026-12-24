@@ -99,3 +99,4 @@
 | 95 | Percussion stays on the beat at any pulse and shares the bass's two-bar grid; the first beat belongs to the bass | implement, step 9 | They move on together |
 | 96 | All scenes are within 2 dB of Everyday's loudness, which a test checks | implement, step 9 | Changing scene must not change the volume |
 | 97 | Every value of every scene is in `scenes/values.rs` | implement, step 9 | One place to tune |
+| 98 | The pads never hold a tritone above the root, and a major seventh above it only together with a third or a fifth | owner's note on Pulse | The bass and the drone hold the root, so it is one more held note. Without the rule one piece had B and F sharp over C for 80 seconds |
