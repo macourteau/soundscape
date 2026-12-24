@@ -45,6 +45,10 @@ async function saveStretch(page: Page, manner: string, format: string): Promise<
   await page.getByRole('button', { name: new RegExp(`^${format}`) }).click();
 }
 
+function loudest(samples: Float32Array): number {
+  return samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
+}
+
 /** The smallest difference between a part and any place in the whole. Both have two channels. */
 function distance(part: Float32Array, whole: Float32Array): number {
   let smallest = Infinity;
@@ -80,11 +84,16 @@ test('a stretch is downloaded as sound and as notes', async ({ page }) => {
   await expectNoGaps(page);
 });
 
-test('a recording holds what was heard, with a jump', async ({ page }) => {
+test('a recording holds what was heard, across a pause and with a jump', async ({ page }) => {
+  test.setTimeout(90_000);
   await page.goto(REAL_PAGE);
   await button(page, 'Record').click();
   await expect(page.getByText('Recording what you hear.')).toBeVisible();
-  await played(page, 8);
+  await played(page, 4);
+  await button(page, 'Pause').click();
+  await paused(page);
+  await button(page, 'Play').click();
+  await played(page, 10);
   // Playback moves without a fade while it is paused.
   await button(page, 'Pause').click();
   await paused(page);
@@ -99,19 +108,24 @@ test('a recording holds what was heard, with a jump', async ({ page }) => {
   const [name, sound] = await download(page, () => button(page, 'Download').click());
   expect(name).toMatch(/\.wav$/);
   const recorded = samplesOf(sound);
-  expect(recorded.length / 2 / RATE).toBeGreaterThan(11);
+  expect(recorded.length / 2 / RATE).toBeGreaterThan(14);
   await expect(page.getByText('Saved the recording.')).toBeVisible();
 
-  // Both parts are the same as the timeline has them, away from the fades at the ends.
-  await played(page, before / RATE + 9);
+  // Both parts are the same as the timeline has them, without a gap or anything twice.
+  await played(page, before / RATE + 12);
   const [, saved] = await download(page, () => saveStretch(page, 'As heard', 'Audio'));
   const timeline = samplesOf(saved);
   const at = (second: number) => 2 * Math.round(second * RATE);
-  const early = recorded.subarray(at(4), at(4) + 256);
-  const late = recorded.subarray(recorded.length - at(2.5), recorded.length - at(2.5) + 256);
-  expect(Math.max(...early.map(Math.abs))).toBeGreaterThan(0.001);
+  // The fades at the ends of the files take two seconds.
+  const early = recorded.subarray(at(3), at(8.5));
+  const late = recorded.subarray(recorded.length - at(2.6), recorded.length - at(2.1));
+  expect(loudest(early)).toBeGreaterThan(0.001);
   expect(distance(early, timeline)).toBeLessThan(1e-6);
   expect(distance(late, timeline.subarray(0, at(6)))).toBeLessThan(1e-6);
+  // Nor does the jump click.
+  const steps = (samples: Float32Array) =>
+    samples.map((sample, index) => sample - (samples[index - 2] ?? sample));
+  expect(loudest(steps(recorded))).toBeLessThan(1.2 * loudest(steps(timeline)));
   await expectNoGaps(page);
 });
 
