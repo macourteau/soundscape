@@ -1,8 +1,9 @@
 //! Building blocks for sound, shared by instruments and effects.
 //!
 //! Each block is a plain struct whose state can be serialized, or a function without state. None
-//! allocates memory, and none knows about notes, harmony, controls or the mixer. Where a kind of
-//! block has several implementations, each says what is particular about its sound and its cost.
+//! allocates memory, except for tables that are computed once before anything plays, and none knows
+//! about notes, harmony, controls or the mixer. Where a kind of block has several implementations,
+//! each says what is particular about its sound and its cost.
 //!
 //! Blocks that compute several values side by side do so in fixed arrays, so that the compiler can
 //! use vector instructions.
@@ -17,10 +18,13 @@ mod low_pass_response;
 mod low_rate;
 mod noise;
 mod resonators;
+mod sine;
 mod sines;
 mod state_variable;
 mod stereo;
 mod swells;
+#[cfg(test)]
+mod waves;
 
 pub(crate) use compact::Compact;
 pub(crate) use decaying_sines::DecayingSines;
@@ -32,6 +36,7 @@ pub(crate) use low_pass_response::LowPassResponse;
 pub(crate) use low_rate::{LOW_RATE, LowRate};
 pub(crate) use noise::white;
 pub(crate) use resonators::{BANDS, Resonators, Tuning};
+pub(crate) use sine::sine;
 pub(crate) use sines::{LANES, SinePairs};
 pub(crate) use state_variable::{FLAT, StateVariable, warped};
 pub(crate) use stereo::spread;

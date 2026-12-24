@@ -2,14 +2,12 @@
 //!
 //! It has no vibrato and no resonances, which would make it resemble a voice.
 
-use std::f64::consts::TAU;
-
 use serde::{Deserialize, Serialize};
 
 use super::{Instrument, Profile};
 use crate::{
-    audio::{SAMPLE_RATE, StereoMut},
-    dsp::{Adsr, Envelope, Glide},
+    audio::{BLOCK, SAMPLE_RATE, StereoMut},
+    dsp::{Adsr, Envelope, Glide, sine},
     event::{Note, NoteId},
     music::Music,
 };
@@ -84,19 +82,25 @@ impl Instrument for Gliding {
             |level: f32, ratio: f32| level * filter.gain(target * ratio) / filter.gain(target);
         let (second, third) = (harmonic(second.level, 2.0), harmonic(third.level, 3.0));
 
-        for (left, right) in out.left.iter_mut().zip(out.right.iter_mut()) {
+        // Where the tones are has to be found one sample after the other. What they sound like is
+        // left to a loop of its own, which can use vector instructions.
+        let mut places = [[0.0; 3]; BLOCK];
+        for place in &mut places[..samples] {
             pitch += pitch_step;
             gain += gain_step;
             let turn = |hertz: f32| f64::from(hertz) / f64::from(SAMPLE_RATE);
             self.phase = (self.phase + turn(pitch)).fract();
             self.companion = (self.companion + turn(pitch + profile.detune)).fract();
-
+            *place = [self.phase as f32, self.companion as f32, gain];
+        }
+        let sides = out.left.iter_mut().zip(out.right);
+        for ((left, right), &[phase, companion, gain]) in sides.zip(&places) {
             // The harmonics follow from the sine itself, without computing another.
-            let sine = (self.phase * TAU).sin() as f32;
-            let twice = 1.0 - 2.0 * sine * sine;
-            let thrice = sine * (3.0 - 4.0 * sine * sine);
-            let main = sine + twice * second + thrice * third;
-            let companion = (self.companion * TAU).sin() as f32 * profile.width;
+            let once = sine(phase);
+            let twice = 1.0 - 2.0 * once * once;
+            let thrice = once * (3.0 - 4.0 * once * once);
+            let main = once + twice * second + thrice * third;
+            let companion = sine(companion) * profile.width;
             *left += (main + companion) * gain;
             *right += (main - companion) * gain;
         }
