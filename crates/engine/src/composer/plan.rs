@@ -29,8 +29,8 @@ const HOT_CHORD: Span = Span::between(10, 30);
 /// How long a chord lasts while the harmony is on its way to somewhere else.
 const PASSING_CHORD: Span = Span::between(10, 20);
 
-/// How many chords the harmony thinks through on its way to what the listener chose. With fewer, a
-/// note that has to go is now and then shut in between its neighbours for minutes.
+/// How many chords the harmony thinks through when a note has to go. With fewer, the note is now and
+/// then shut in between its neighbours for minutes.
 const FORESEEN: usize = 4;
 
 /// Time between two moments at which the key or mode may move by itself, at the usual temperature.
@@ -213,13 +213,12 @@ impl Step {
                 ..aim
             };
             at = towards;
-            towards = at.towards(wishes.home);
+            towards = at.towards(destination.unwrap_or(to));
         }
-        // As few chords as possible stay. On the way to what the listener chose that counts for
-        // the chords after this one too, or the next note to go could be stuck for minutes.
-        let foreseen = if returning { FORESEEN } else { 1 };
-        let found = (0..=foreseen).find_map(|stays| {
-            let chords = &way[FORESEEN - stays..][..foreseen];
+        // As few chords as possible stay. That counts for the chords after this one too, or the
+        // next note to go could be stuck for minutes.
+        let found = (0..=FORESEEN).find_map(|stays| {
+            let chords = &way[FORESEEN - stays..][..FORESEEN];
             let voicing = self.voicing.next_towards(chords[0], &chords[1..], draw)?;
             Some((voicing, stays == 0))
         });
@@ -395,5 +394,102 @@ impl Harmony {
             next: next.voicing.chord(),
             next_ends: after.start,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        harmony::{Mode, PitchClass},
+        instruments::InstrumentSet,
+        scenes::Moment,
+    };
+
+    /// The harmony of one seed, from chord to chord.
+    #[derive(Clone, Copy)]
+    struct Music {
+        chance: Chance,
+        wishes: Wishes,
+        now: Transport,
+        harmony: Harmony,
+    }
+
+    impl Music {
+        fn new(seed: u32, temperature: u16) -> Self {
+            let chance = Chance::new(seed);
+            let wishes = Wishes {
+                home: Tonality {
+                    key: PitchClass::D.up((seed % 12) as u8),
+                    mode: Mode::ALL[seed as usize / 12 % Mode::ALL.len()],
+                },
+                key_may_change: true,
+                mode_may_change: true,
+                tempo: Tempo::from_bpm(60),
+                temperature,
+                pull: Pull::None,
+            };
+            let now = Transport::start(wishes.tempo);
+            Self {
+                chance,
+                wishes,
+                now,
+                harmony: Harmony::new(now, wishes, chance),
+            }
+        }
+
+        fn play_chord(&mut self) {
+            self.now = self.now.at(self.harmony.upcoming().start);
+            self.harmony.advance(self.now, self.chance);
+        }
+    }
+
+    #[test]
+    fn harmony_is_back_at_its_moment_within_two_minutes() {
+        for seed in 0..200 {
+            let mut music = Music::new(seed, 1000);
+            for round in 0..20 {
+                let then = *music.harmony.current();
+                let moment = Moment {
+                    time: music.now.time(),
+                    key: then.tonality.key,
+                    mode: then.tonality.mode,
+                    chord: then.voicing.chord(),
+                    instruments: InstrumentSet::default(),
+                };
+                for _ in 0..30 + round {
+                    music.play_chord();
+                }
+                let mut back = music;
+                back.wishes.temperature = 60;
+                back.wishes.pull = Pull::Towards(moment);
+                back.harmony.follow(back.wishes, back.now, back.chance);
+                while back.harmony.current().tonality != then.tonality {
+                    back.play_chord();
+                    // Here and not at the end, because a harmony that is stuck never gets there.
+                    let taken = back.now.time() - music.now.time();
+                    assert!(taken < seconds(120), "seed {seed}, round {round}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn harmony_that_is_to_move_by_itself_does_so_within_three_minutes() {
+        let mut longest = 0;
+        for seed in 0..100 {
+            let mut music = Music::new(seed, USUAL_TEMPERATURE);
+            let mut due = None;
+            while music.now.time() < SampleTime(seconds(6 * 3600)) {
+                music.play_chord();
+                let step = music.harmony.steps[3];
+                if step.has_occasion(music.wishes, music.chance) {
+                    due = due.or(Some(step.start));
+                } else if let Some(due) = due.take() {
+                    longest = longest.max(step.start - due);
+                }
+            }
+        }
+        assert!(longest < seconds(180), "{} s", longest / seconds(1));
     }
 }
