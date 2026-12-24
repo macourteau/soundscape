@@ -138,7 +138,7 @@ mod tests {
         audio::SAMPLE_RATE,
         dsp::FLAT,
         effects::EffectSettings,
-        test_sound::{noise, run, sine},
+        test_sound::{noise, peak, run, sine},
     };
 
     const fn band(shape: BandShape, frequency: f32, q: f32) -> BandSettings {
@@ -244,7 +244,7 @@ mod tests {
                 let mut equalizer = settings.build();
                 let peaks = noise(1.0, 2.0).chain(sine(0.0, 80.0)).map(|mut block| {
                     equalizer.get_mut().process(&Music::default(), &mut block);
-                    block.peak()
+                    peak(&[block.left, block.right].concat())
                 });
                 let peaks: Vec<_> = peaks.collect();
                 let highest = 10.0_f32.powf(gain.max(0.0) / 20.0) * q.max(1.0);
