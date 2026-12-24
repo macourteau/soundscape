@@ -22,13 +22,16 @@ export async function openScripted(page: Page, state: string): Promise<void> {
 
 /** Waits until the controls of the sounds have finished sliding. */
 export async function waitForStillness(page: Page): Promise<void> {
-  const present = () =>
-    page.locator('.stage').evaluate((stage) => getComputedStyle(stage).getPropertyValue('--present'));
-  let before: string;
-  do {
-    before = await present();
-    await page.waitForTimeout(200);
-  } while (before !== (await present()));
+  await page.locator('.stage').evaluate(async (stage) => {
+    // Counted in frames, because one of them can take long on a slow machine.
+    let before = '';
+    for (let still = 0; still < 10; ) {
+      await new Promise(requestAnimationFrame);
+      const present = getComputedStyle(stage).getPropertyValue('--present');
+      still = present === before ? still + 1 : 0;
+      before = present;
+    }
+  });
 }
 
 /** Every slider for a setting that can be used right now. */

@@ -27,6 +27,8 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   // Every browser is several busy processes. On small machines they take turns.
   workers: process.env.CI ? 1 : '25%',
+  expect: { timeout: process.env.CI ? 20_000 : 5_000 },
+  timeout: process.env.CI ? 90_000 : 30_000,
   reporter: 'list',
   projects: [
     ...BROWSERS.map((browser) => ({ ...browser, testIgnore: REAL_TIME })),
