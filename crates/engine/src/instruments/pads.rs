@@ -28,6 +28,7 @@ pub(super) const WARM_ANALOGUE: Definition = Definition {
         cutoff: 0.35,
         motion: 0.15,
         motion_time: 0.4,
+        echo_send: 0.5,
         ..Drift::NONE
     },
     effects: &[],
@@ -74,6 +75,7 @@ pub(super) const BOWED_METAL: Definition = Definition {
         cutoff: 0.35,
         motion: 0.15,
         motion_time: 0.4,
+        echo_send: 0.5,
         ..Drift::NONE
     },
     effects: &[],

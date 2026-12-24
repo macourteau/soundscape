@@ -4,8 +4,8 @@ use super::routing::{BusId, Destination, Route, Routing};
 use crate::{
     dsp::FLAT,
     effects::{
-        EchoSettings, EffectSettings, FilterSettings, FilterShape, LimiterSettings, NoteValue,
-        ReverbSettings, SaturationSettings, SlotSettings,
+        EchoSettings, EffectSettings, FilterSettings, FilterShape, LimiterSettings,
+        LongEchoSettings, NoteValue, ReverbSettings, SaturationSettings, SlotSettings,
     },
     element::Element,
 };
@@ -28,11 +28,18 @@ const fn bus(id: BusId) -> Route {
             destination: Destination::Master,
             sends: &[],
         },
-        BusId::Echo => Route {
-            effects: ECHO,
-            destination: Destination::Master,
-            sends: &[(BusId::Reverb, 0.3)],
-        },
+        BusId::Echo => echo(ECHO),
+        BusId::PingPongEcho => echo(PING_PONG_ECHO),
+        BusId::LongEcho => echo(LONG_ECHO),
+    }
+}
+
+/// An echo becomes part of the same room as everything else.
+const fn echo(effects: &'static [SlotSettings]) -> Route {
+    Route {
+        effects,
+        destination: Destination::Master,
+        sends: &[(BusId::Reverb, 0.3)],
     }
 }
 
@@ -60,12 +67,34 @@ const REVERB: &[SlotSettings] = &[
     })),
 ];
 
-/// The shared echo.
+/// The short echoes. Another one takes up to 192 KB of every snapshot.
 const ECHO: &[SlotSettings] = &[
     LOW_CUT,
     SlotSettings::only(EffectSettings::Echo(EchoSettings {
         interval: NoteValue::Quarter,
         feedback: 0.45,
+        lean: 0.0,
+    })),
+];
+const PING_PONG_ECHO: &[SlotSettings] = &[
+    LOW_CUT,
+    SlotSettings::only(EffectSettings::Echo(EchoSettings {
+        interval: NoteValue::DottedEighth,
+        feedback: 0.45,
+        lean: 0.3,
+    })),
+];
+
+/// The long echo, as dark as the others. Bells and leads have no deep bass.
+const LONG_ECHO: &[SlotSettings] = &[
+    SlotSettings::only(EffectSettings::Filter(FilterSettings {
+        shape: FilterShape::LowPass,
+        cutoff: 2_000.0,
+        q: 0.6,
+        steep: false,
+    })),
+    SlotSettings::only(EffectSettings::LongEcho(LongEchoSettings {
+        levels: [1.0, 0.5, 0.25],
     })),
 ];
 

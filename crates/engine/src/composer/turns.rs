@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
+    echoes::{Echoes, Ringing, RingingNote},
     line::{
         Figure, LONGEST_FIGURE, Line, Moment, Planned, TICK,
         Tone::{Anywhere, Steps},
@@ -16,6 +17,7 @@ use crate::{
     event::Velocity,
     harmony::{Pitch, PitchClassSet},
     scenes::Amount,
+    time::SampleTime,
     transport::Transport,
 };
 
@@ -98,9 +100,10 @@ pub(super) struct Turns {
 }
 
 impl Turns {
-    pub(super) fn play(&mut self, stage: &mut Stage<'_>) {
+    pub(super) fn play(&mut self, stage: &mut Stage<'_>, echoes: &mut Echoes) {
         let turn = stage.now.stretch(TURN);
         if self.written.replace(turn) != Some(turn) {
+            echoes.close(stage);
             let figure = |style, plays| {
                 if plays {
                     write(style, turn, stage.controls.pulse(), stage.chance)
@@ -114,8 +117,17 @@ impl Turns {
             self.bells.set(figure(&BELLS, bells_play));
         }
         for (line, style) in [(&mut self.bells, &BELLS), (&mut self.leads, &LEADS)] {
+            if stage.plays(style.element)
+                && let Some(start) = line.begins(stage.now)
+                && echoes.is_wanted(style.element, turn, stage)
+            {
+                let figure = ringing(style, line, stage);
+                echoes.open(style.element, turn, start, &figure, stage);
+            }
             line.play(stage, style.element, |stage, moment| {
-                pitch(style, stage, moment)
+                let pitch = pitch(style, stage, moment)?;
+                echoes.hear(ringing_note(style, stage, moment, pitch)?);
+                Some(pitch)
             });
         }
     }
@@ -208,14 +220,39 @@ fn rhythm(
     notes
 }
 
+/// What the figure of a line that has not begun yet will sound like.
+fn ringing(style: &Style, line: &Line, stage: &Stage<'_>) -> Ringing {
+    let mut figure = Ringing::default();
+    let notes = line.foresee(stage, |stage, moment| pitch(style, stage, moment));
+    for (ringing, note) in figure.iter_mut().zip(notes) {
+        *ringing = note.and_then(|(moment, pitch)| ringing_note(style, stage, moment, pitch));
+    }
+    figure
+}
+
+fn ringing_note(
+    style: &Style,
+    stage: &Stage<'_>,
+    moment: Moment,
+    pitch: Pitch,
+) -> Option<RingingNote> {
+    Some(RingingNote {
+        class: pitch.class(),
+        start: moment.start,
+        faded: faded(style, stage, moment)?,
+    })
+}
+
+/// When a note has faded after its release. None if the element does not play.
+fn faded(style: &Style, stage: &Stage<'_>, moment: Moment) -> Option<SampleTime> {
+    let instrument = stage.instrument(style.element)?;
+    let tail = instrument.definition().profile.release;
+    Some(moment.end + (tail * SAMPLE_RATE as f32) as u64)
+}
+
 /// A note of every chord that sounds before the note has faded. None if they share no note.
 fn pitch(style: &Style, stage: &Stage<'_>, moment: Moment) -> Option<Pitch> {
-    let tail = stage
-        .instrument(style.element)?
-        .definition()
-        .profile
-        .release;
-    let faded = moment.end + (tail * SAMPLE_RATE as f32) as u64;
+    let faded = faded(style, stage, moment)?;
     let tones = stage.harmony.tones_between(moment.start, faded);
     match (moment.tone, moment.previous) {
         (Steps(steps), Some(previous)) => {

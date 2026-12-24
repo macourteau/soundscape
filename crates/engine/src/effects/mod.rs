@@ -7,6 +7,7 @@ mod chorus;
 mod echo;
 mod filter;
 mod limiter;
+mod long_echo;
 mod mono_bass;
 mod reverb;
 mod saturation;
@@ -18,6 +19,7 @@ pub use chorus::{Chorus, ChorusSettings};
 pub use echo::{Echo, EchoSettings, NoteValue};
 pub use filter::{Filter, FilterSettings, FilterShape};
 pub use limiter::{Limiter, LimiterSettings};
+pub use long_echo::{LongEcho, LongEchoSettings};
 pub use mono_bass::MonoBass;
 pub use reverb::{Reverb, ReverbSettings};
 pub use saturation::{Saturation, SaturationSettings};
@@ -43,6 +45,8 @@ pub enum EffectSettings {
     Filter(FilterSettings),
     /// A safety net against overload, for the master.
     Limiter(LimiterSettings),
+    /// Repeats of a whole phrase, bars later.
+    LongEcho(LongEchoSettings),
     /// Makes both channels the same below about 120 Hz.
     MonoBass,
     /// A dark, dense, long reverb, for a shared bus.
@@ -60,6 +64,7 @@ impl EffectSettings {
             Self::Echo(settings) => AnyEffect::Echo(Echo::new(settings)),
             Self::Filter(settings) => AnyEffect::Filter(Filter::new(settings)),
             Self::Limiter(settings) => AnyEffect::Limiter(Limiter::new(settings)),
+            Self::LongEcho(settings) => AnyEffect::LongEcho(LongEcho::new(settings)),
             Self::MonoBass => AnyEffect::MonoBass(MonoBass::default()),
             Self::Reverb(settings) => AnyEffect::Reverb(Reverb::new(settings)),
             Self::Saturation(settings) => AnyEffect::Saturation(Saturation::new(settings)),
@@ -77,6 +82,7 @@ impl EffectSettings {
             Self::Chorus(_)
             | Self::Echo(_)
             | Self::Filter(_)
+            | Self::LongEcho(_)
             | Self::MonoBass
             | Self::Reverb(_)
             | Self::Saturation(_) => 0,
@@ -102,6 +108,8 @@ pub enum AnyEffect {
     Filter(Filter),
     /// See [`EffectSettings::Limiter`].
     Limiter(Limiter),
+    /// See [`EffectSettings::LongEcho`].
+    LongEcho(LongEcho),
     /// See [`EffectSettings::MonoBass`].
     MonoBass(MonoBass),
     /// See [`EffectSettings::Reverb`].
@@ -117,6 +125,7 @@ impl AnyEffect {
             Self::Echo(echo) => echo,
             Self::Filter(filter) => filter,
             Self::Limiter(limiter) => limiter,
+            Self::LongEcho(echo) => echo,
             Self::MonoBass(mono_bass) => mono_bass,
             Self::Reverb(reverb) => reverb,
             Self::Saturation(saturation) => saturation,
@@ -198,11 +207,13 @@ mod tests {
     use super::*;
     use crate::{
         audio::{BLOCK, SAMPLE_RATE},
+        echo::Repeats,
         test_sound::{level_at, noise, run_chain, sine},
+        time::SampleTime,
     };
 
     /// One of each, in a typical setting.
-    const EVERY_EFFECT: [EffectSettings; 7] = [
+    const EVERY_EFFECT: [EffectSettings; 8] = [
         EffectSettings::Chorus(ChorusSettings {
             rate: 0.15,
             depth: 3.0,
@@ -210,6 +221,7 @@ mod tests {
         EffectSettings::Echo(EchoSettings {
             interval: NoteValue::Eighth,
             feedback: 0.5,
+            lean: 0.3,
         }),
         EffectSettings::Filter(FilterSettings {
             shape: FilterShape::LowPass,
@@ -221,6 +233,9 @@ mod tests {
             ceiling: 0.5,
             release: 0.5,
         }),
+        EffectSettings::LongEcho(LongEchoSettings {
+            levels: [1.0, 0.5, 0.25],
+        }),
         EffectSettings::MonoBass,
         EffectSettings::Reverb(ReverbSettings {
             low_decay: 1.0,
@@ -229,6 +244,18 @@ mod tests {
         }),
         EffectSettings::Saturation(SaturationSettings { drive: 1.0 }),
     ];
+
+    /// Music in which the long echo repeats what it hears.
+    fn music() -> Music {
+        let repeats = Repeats {
+            delay: 30_000,
+            count: 3,
+        };
+        Music {
+            long_echo: Some((SampleTime(0), repeats)),
+            ..Music::default()
+        }
+    }
 
     #[test]
     fn blending_with_an_effect_that_looks_ahead_keeps_the_sound_whole() {
@@ -300,7 +327,7 @@ mod tests {
         for settings in EVERY_EFFECT {
             let mut chain = EffectChain::new(&[SlotSettings::only(settings)]);
             let mut sound = noise(1.0, 2.0);
-            let music = Music::default();
+            let music = music();
             for mut block in sound.by_ref().take(300) {
                 chain.process(&music, &mut block);
             }
@@ -323,7 +350,7 @@ mod tests {
             let mut effect = settings.build();
             let sound = noise(1.0, 0.5).chain(sine(0.0, 30.0));
             let peaks = sound.map(|mut block| {
-                effect.get_mut().process(&Music::default(), &mut block);
+                effect.get_mut().process(&music(), &mut block);
                 let mut samples = block.left.iter().chain(&block.right);
                 assert!(samples.all(|sample| !sample.is_subnormal()), "{settings:?}");
                 block.peak()

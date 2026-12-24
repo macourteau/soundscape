@@ -1,10 +1,12 @@
-//! Writes the music: the harmonic plan, the notes and the instruments that play them.
+//! Writes the music: the harmonic plan, the notes, the instruments that play them
+//! and the echoes that repeat them.
 //!
 //! Each part reads the harmony and the controls and adds its own events. To add one, write it next
 //! to [`bass`] or [`turns`] and play it in [`Composer::compose`].
 
 mod bass;
 mod cast;
+mod echoes;
 mod held;
 mod line;
 mod plan;
@@ -24,6 +26,7 @@ use crate::{
 };
 use bass::Bass;
 use cast::{Cast, Turn};
+use echoes::Echoes;
 use held::HeldParts;
 use plan::{Harmony, Wishes};
 use stage::Stage;
@@ -44,6 +47,7 @@ pub struct Composer {
     held: HeldParts,
     bass: Bass,
     turns: Turns,
+    echoes: Echoes,
 }
 
 /// What every part follows.
@@ -66,6 +70,7 @@ impl Composer {
             held: HeldParts::default(),
             bass: Bass::default(),
             turns: Turns::default(),
+            echoes: Echoes::default(),
         }
     }
 
@@ -126,9 +131,10 @@ impl Composer {
             );
         }
 
+        self.echoes.follow(&mut stage);
         self.held.play(&mut stage);
         self.bass.play(&mut stage);
-        self.turns.play(&mut stage);
+        self.turns.play(&mut stage, &mut self.echoes);
 
         harmony.advance(now, chance);
         self.score = Some(Score { tempo, harmony });

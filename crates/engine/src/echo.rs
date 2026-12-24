@@ -1,0 +1,104 @@
+//! What the composer decides about the shared echoes.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    element::Element,
+    time::{Tempo, seconds},
+    transport::Transport,
+};
+
+/// The short echoes. All tracks send to the one in use, and none to the others.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum ShortEcho {
+    /// Repeats on every beat, each where the sound was.
+    #[default]
+    Steady,
+    /// Quicker repeats, which lean to the left and to the right in turn.
+    PingPong,
+}
+
+impl ShortEcho {
+    /// The one that is not this one.
+    #[must_use]
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Steady => Self::PingPong,
+            Self::PingPong => Self::Steady,
+        }
+    }
+}
+
+/// What the long echo does. It repeats one phrase at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub enum LongEcho {
+    /// It gets the notes that an element starts from now on, and forgets everything before.
+    Opens {
+        /// The element that plays the phrase.
+        element: Element,
+        /// How the phrase comes back.
+        repeats: Repeats,
+    },
+    /// The phrase is over. Notes that start later are not repeated.
+    Closes,
+    /// No more repeats: what is still heard fades out. It also closes.
+    Ends,
+}
+
+/// How a phrase comes back from the long echo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
+pub struct Repeats {
+    /// Samples until the first repeat, and from each to the next: some bars at the tempo of the
+    /// moment. It stays the same when the tempo changes, so that the phrase comes back as it was.
+    pub delay: u32,
+    /// How many there are.
+    pub count: u8,
+}
+
+impl Repeats {
+    /// The most repeats of a phrase.
+    pub const MOST: usize = 3;
+
+    /// How far back the long echo reaches, in samples: 32 seconds, which is 4 bars at the slowest
+    /// tempo.
+    pub const REACH: u32 = seconds(32) as u32;
+
+    /// As many repeats as the echo can hold, at a distance of 1 to 4 bars.
+    pub(crate) fn every(bars: u32, tempo: Tempo) -> Self {
+        let delay = (u64::from(bars) * Transport::BAR / u64::from(tempo.milli_bpm())) as u32;
+        let count = (Self::REACH / delay).min(Self::MOST as u32) as u8;
+        Self { delay, count }
+    }
+
+    /// Samples from a sound to its last repeat.
+    pub(crate) fn length(self) -> u64 {
+        u64::from(self.count) * u64::from(self.delay)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_repeats_stay_within_reach() {
+        for (bpm, bars, seconds, count) in [
+            (60, 1, 4, 3),
+            (60, 2, 8, 3),
+            (60, 4, 16, 2),
+            (50, 4, 19, 1),
+            (30, 1, 8, 3),
+            (30, 4, 32, 1),
+            (120, 4, 8, 3),
+        ] {
+            let repeats = Repeats::every(bars, Tempo::from_bpm(bpm));
+            let heard = (repeats.delay / 48_000, repeats.count);
+            assert_eq!(heard, (seconds, count), "{bars} bars at {bpm}");
+        }
+    }
+}

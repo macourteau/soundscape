@@ -22,8 +22,9 @@ const FADE: u64 = 2 * SECOND;
 /// Output below this peak, 80 dB under full scale, is nearly silent.
 const NEARLY_SILENT: f32 = 1e-4;
 
-/// How long the output must stay nearly silent before a finished piece ends. Longer than the
-/// longest echo, which could still bring back a sound.
+/// How long the output must stay nearly silent before a finished piece ends. Longer than the short
+/// echoes take to bring back a sound. The long one may take 32 seconds, and a repeat after such a
+/// pause would come too late to belong to the piece.
 const SILENCE: u64 = 3 * SECOND;
 
 /// The longest that a finished piece rings out. It fades away if it is still heard by then.
@@ -94,6 +95,8 @@ impl Source {
             Self::Stem(BusId::Element(element)) => words(element).replace(' ', "-"),
             Self::Stem(BusId::Reverb) => "reverb".into(),
             Self::Stem(BusId::Echo) => "echo".into(),
+            Self::Stem(BusId::PingPongEcho) => "ping-pong-echo".into(),
+            Self::Stem(BusId::LongEcho) => "long-echo".into(),
         }
     }
 
