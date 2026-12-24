@@ -167,24 +167,47 @@ test('saving can be cancelled, and begun again', async ({ page }) => {
   expect(name).toMatch(/\.mid$/);
 });
 
+/** The folders that pages have for their files. */
+function folders(page: Page): Promise<string[]> {
+  return page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const all = await root.getDirectoryHandle('soundscape', { create: true });
+    const names: string[] = [];
+    for await (const name of all.keys()) names.push(name);
+    return names;
+  });
+}
+
 test('the files of a closed page are removed at the next visit', async ({ page }) => {
-  const folders = () =>
-    page.evaluate(async () => {
-      const root = await navigator.storage.getDirectory();
-      const all = await root.getDirectoryHandle('soundscape', { create: true });
-      const names: string[] = [];
-      for await (const name of all.keys()) names.push(name);
-      return names;
-    });
   await page.goto(REAL_PAGE);
-  await expect.poll(async () => (await folders()).length).toBe(1);
-  const [first] = await folders();
+  await expect.poll(async () => (await folders(page)).length).toBe(1);
+  const [first] = await folders(page);
   // The browser gives up what belonged to the old page a little after the new one is there.
   await expect
     .poll(async () => {
       await page.reload();
       await expect(page.getByRole('slider', { name: 'Tempo' })).toHaveValue('60');
-      return (await folders()).includes(first ?? '');
+      return (await folders(page)).includes(first ?? '');
     })
     .toBe(false);
+});
+
+test('a second page leaves the recording of the first alone', async ({ page, context }) => {
+  await page.goto(REAL_PAGE);
+  await button(page, 'Record').click();
+  await played(page, 3);
+  const [first] = await folders(page);
+
+  const second = await context.newPage();
+  await second.goto(REAL_PAGE);
+  // Its own folder is made just before the abandoned ones are removed.
+  await expect.poll(async () => (await folders(second)).length).toBeGreaterThan(1);
+  await second.waitForTimeout(500);
+  expect(await folders(second)).toContain(first);
+  await second.close();
+
+  await page.bringToFront();
+  await page.getByRole('button', { name: /^Stop/ }).click();
+  const [, sound] = await download(page, () => button(page, 'Download').click());
+  expect(samplesOf(sound).length / 2 / RATE).toBeGreaterThan(2.5);
 });
