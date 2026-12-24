@@ -3,7 +3,10 @@ import { allowClipboard, readClipboard, writeClipboard } from './clipboard';
 import { openScripted, SIZES, usableSliders, waitForStillness } from './scripted';
 import { expect, ONE_BROWSER, type Page, test } from './test';
 
-const STATES = ['first', 'playing', 'more', 'ask', 'returned', 'recording', 'failed', 'unreadable'];
+const STATES = [
+  ...['first', 'playing', 'more', 'ask', 'returned', 'recording'],
+  ...['stopped', 'failed', 'unreadable'],
+];
 
 /** Milliseconds that an export takes on the scripted page, and some more. */
 const EXPORT = 2000;

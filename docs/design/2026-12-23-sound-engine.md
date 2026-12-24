@@ -63,6 +63,8 @@ The control log stores results, not button presses: "Less of that" is stored as 
 
 Everything runs at 48 kHz. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
 
+The command line can convert finished audio files to 44.1, 88.2, 96, 176.4 or 192 kHz as it writes them. The engine does not know about it, so notes, MIDI, replay files and snapshots stay the same. Stems still add up to the mix before the master, and every file keeps its exact start and length. The converter runs on across the split of a long file, which comes after about two hours at 96 kHz and one at 192. A higher rate adds no sound above 24 kHz.
+
 The master makes the mix 6 dB louder just before its limiter. The built-in scenes then come out at about -20 LUFS and do not reach the limiter. Stems are taken before the master, so their sum is 6 dB below the mix file. They have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
 
 ### History

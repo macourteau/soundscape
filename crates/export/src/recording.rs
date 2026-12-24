@@ -53,7 +53,7 @@ impl<S: Storage> Recording<S> {
     /// When the file cannot be created.
     pub fn new(mut storage: S) -> io::Result<Self> {
         Ok(Self {
-            files: WavFiles::create("recording".into(), &mut storage)?,
+            files: WavFiles::create("recording".into(), None, &mut storage)?,
             storage,
             envelope: Envelope::new(SampleTime(0), FADE, FADE, SampleTime(u64::MAX)),
             written: SampleTime(0),
@@ -123,7 +123,7 @@ impl<S: Storage> Recording<S> {
         while !self.waiting.is_empty() {
             self.write()?;
         }
-        self.files.finish()?;
+        self.files.finish(&mut self.storage)?;
         Ok(self.storage)
     }
 }

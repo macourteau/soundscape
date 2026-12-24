@@ -130,6 +130,17 @@ test('pressing play and pause', () => {
   expect(sound.pause).toHaveBeenCalledOnce();
 });
 
+test('sound that the device stopped waits for the listener to press play', () => {
+  model.toggle();
+  sound.listener?.onStopped();
+  expect([model.playing.value, model.isStopped.value]).toEqual([false, true]);
+
+  model.toggle();
+  expect([model.playing.value, model.isStopped.value]).toEqual([true, false]);
+  expect(sound.play).toHaveBeenCalledTimes(2);
+  expect(sound.pause).not.toHaveBeenCalled();
+});
+
 test('a failure stops playback and is remembered', () => {
   model.toggle();
   sound.listener?.onFailure({ reason: 'broken' });

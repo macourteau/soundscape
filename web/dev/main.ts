@@ -39,7 +39,7 @@ let analyser: AnalyserNode | undefined;
 // ---------------------------------------------------------------- playback
 
 function start(): Playback {
-  const listener = { onUpdates, onReport, onStart, onNotSaving, onFailure };
+  const listener = { onUpdates, onReport, onStart, onNotSaving, onStopped, onFailure };
   const created = new Playback(1, listener, worker);
   created.setVolume(volume.valueAsNumber);
   analyser = new AnalyserNode(created.context);
@@ -255,6 +255,11 @@ function follow(update: Update): void {
     show('reach', inSeconds(update.reach.earliest));
     if (update.reach.saved) show('saving', 'yes');
   }
+}
+
+function onStopped(): void {
+  note('The browser stopped the sound');
+  request(false);
 }
 
 function onFailure(reason: string): void {

@@ -11,7 +11,7 @@ use soundscape_engine::{
     audio::{BLOCK, StereoBlock},
     time::SampleTime,
 };
-use soundscape_export::{Contents, Export, Manner, Recording, Storage};
+use soundscape_export::{Contents, Export, Manner, Rate, Recording, Storage};
 use soundscape_session::{Approach, SnapshotId, Step, Work};
 use wasm_bindgen::prelude::*;
 
@@ -236,7 +236,9 @@ impl StretchExport {
                     Step::Arrived => {
                         let (engine, changes) = approach.finish().expect("it has arrived");
                         let (end, manner, contents) = (self.end, self.manner, self.contents);
-                        let export = Export::new(engine, changes, end, manner, contents, folder)?;
+                        let rate = Rate::ENGINE;
+                        let export =
+                            Export::new(engine, changes, end, manner, contents, rate, folder)?;
                         self.stage = Stage::Rendering(Box::new(export));
                         return Ok(Work::More);
                     }

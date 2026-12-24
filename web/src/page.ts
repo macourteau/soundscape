@@ -3,7 +3,7 @@ import type { StartSound } from './session/sound';
 import { Adjusting } from './state/adjusting';
 import { Heartbeat } from './state/heartbeat';
 import { Keeping } from './state/keeping';
-import { NoticePlace } from './state/notices';
+import { type Notice, NoticePlace } from './state/notices';
 import { OwnScenes } from './state/own-scenes';
 import { Seeking } from './state/seeking';
 import { SoundModel } from './state/sound-model';
@@ -41,6 +41,13 @@ export function createPage(start: StartSound): Page {
   model.notSaving.subscribe(() => {
     const reason = model.notSaving.value;
     said.say(`This timeline is not saved, so you can go back 5 minutes: ${reason}.`, [], true);
+  });
+  let stopped: Notice | undefined;
+  model.isStopped.subscribe(() => {
+    if (model.isStopped.value) {
+      said.say('The audio device stopped the sound. Press play to continue.', [], true);
+      stopped = said.current.value;
+    } else if (said.current.value === stopped) said.clear();
   });
   model.failure.subscribe(() => {
     const reload = {

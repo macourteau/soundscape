@@ -147,6 +147,13 @@ for (const [room, viewport] of Object.entries(SIZES)) {
         await expect(status(page).filter({ hasText: message })).toBeVisible();
         await expectStill(page, before, `after ${name}`);
       }
+
+      await openScripted(page, 'stopped');
+      await expect(status(page)).toHaveText(/^The audio device stopped the sound\./);
+      const stopped = await places(page);
+      await page.getByRole('button', { name: 'Play', exact: true }).click();
+      await expect(status(page)).toHaveCount(0);
+      await expectStill(page, stopped, 'when the sound goes on');
     });
 
     test('nothing in the sheet of scenes moves anything', async ({ page, browserName }) => {
