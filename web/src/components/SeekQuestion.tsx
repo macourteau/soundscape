@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { usePage } from '../page';
 import type { SeekChoice } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
-import type { ChangeMark } from '../state/marks';
+import { type ChangeMark, marksBetween } from '../state/marks';
 import type { AskedSeek } from '../state/seeking';
 import { useStore } from '../state/store';
 import type { Palette } from '../timeline/palette';
@@ -64,7 +64,7 @@ function whatChanged(
   marks: ChangeMark[],
   { from, to }: AskedSeek,
 ): string {
-  const since = marks.filter(({ start }) => start >= to && start <= Math.max(from, to));
+  const since = marksBetween(marks, to, Math.max(from, to));
   const things = since.flatMap(({ pressed, changes }) => {
     if (!pressed) return changes.map(changedThing);
     return typeof pressed.what === 'object' ? ['the scene'] : [];

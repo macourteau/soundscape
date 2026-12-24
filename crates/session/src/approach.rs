@@ -88,25 +88,25 @@ impl Approach {
     }
 
     /// Hands over a snapshot that was asked for, or nothing if it cannot be read. An earlier one
-    /// is used then.
-    pub fn supply(&mut self, id: SnapshotId, snapshot: Option<&Snapshot>) {
+    /// is used then. Returns false if the one that was asked for is missing or damaged.
+    pub fn supply(&mut self, id: SnapshotId, snapshot: Option<&Snapshot>) -> bool {
         if !matches!(self.stage, Stage::Loading(wanted) if wanted == id) {
-            return;
+            return true;
         }
         self.stage = Stage::Starting;
-        if let Some(snapshot) = snapshot {
-            self.start(snapshot);
-        }
+        snapshot.is_some_and(|snapshot| self.start(snapshot))
     }
 
-    /// Starts from this snapshot, unless it is damaged.
-    fn start(&mut self, snapshot: &Snapshot) {
-        if let Ok(engine) = Engine::restore(snapshot) {
-            self.stage = Stage::Playing {
-                from: engine.time(),
-                engine: Box::new(engine),
-            };
-        }
+    /// Starts from this snapshot, unless it is damaged. Returns whether it did.
+    fn start(&mut self, snapshot: &Snapshot) -> bool {
+        let Ok(engine) = Engine::restore(snapshot) else {
+            return false;
+        };
+        self.stage = Stage::Playing {
+            from: engine.time(),
+            engine: Box::new(engine),
+        };
+        true
     }
 
     /// The moment it goes to, the start of a block.

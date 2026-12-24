@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { at, change } from '../testing/fakes';
-import { changeMarks } from './marks';
+import { changeMarks, marksBetween } from './marks';
 
 test('one movement of a slider is one mark with the last value', () => {
   const steps = [0, 1, 2, 3, 4, 5, 6].map((step) => change(10 + step, { reverb: step }));
@@ -33,4 +33,11 @@ test('a button owns the changes that it caused', () => {
     { start: 5 },
     { start: 10, pressed: press, changes: [{ reverb: 1 }, { tempo: 50_000 }] },
   ]);
+});
+
+test('what was done at a moment itself was not done since', () => {
+  const marks = changeMarks([change(0, { reverb: 1 }), change(9, { echo: 2 })], []);
+
+  expect(marksBetween(marks, 0, 9)).toMatchObject([{ start: 9 }]);
+  expect(marksBetween(marks, 0, 8)).toEqual([]);
 });

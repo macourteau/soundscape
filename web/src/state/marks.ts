@@ -41,3 +41,11 @@ export function changeMarks(changes: TimedChange[], pressed: Press[]): ChangeMar
   }
   return marks.sort((a, b) => a.start - b.start);
 }
+
+/**
+ * What the listener did after one moment and up to another, in seconds. What was done at the first
+ * moment itself is in force there.
+ */
+export function marksBetween(marks: ChangeMark[], from: number, to: number): ChangeMark[] {
+  return marks.filter(({ start }) => start > from && start <= to);
+}

@@ -378,11 +378,12 @@ impl Session {
 
     /// Hands over a snapshot from storage, or nothing if it cannot be read.
     pub fn supply(&mut self, id: SnapshotId, snapshot: Option<&Snapshot>) {
-        if snapshot.is_none() {
-            self.history.forget(id);
-        }
+        let mut is_readable = snapshot.is_some();
         if let Some(seek) = &mut self.seek {
-            seek.approach.supply(id, snapshot);
+            is_readable &= seek.approach.supply(id, snapshot);
+        }
+        if !is_readable {
+            self.history.forget(id);
         }
         self.tell();
     }
@@ -390,7 +391,6 @@ impl Session {
     /// Tells the session that nothing more can be saved, or read from storage.
     pub fn stop_saving(&mut self) {
         self.saving = false;
-        self.saves.clear();
         self.history.forget_stored();
         self.tell();
     }
@@ -444,7 +444,7 @@ impl Session {
     fn seek(&mut self, to: SampleTime, hidden: bool) {
         let target = self.reachable(to);
         let branch = &self.history.current;
-        let changes = branch.changes_from(target.min(self.time()));
+        let changes = branch.changes_after(target.min(self.time()));
         self.seek = Some(Seek {
             place: Place::Current,
             approach: Approach::new(branch, target),
@@ -529,7 +529,7 @@ impl Session {
             self.updates.push(Update::Timeline(timeline));
         }
 
-        let earlier = self.settings_of(self.engine.steering().set());
+        let earlier = self.settings();
         match seek.choice {
             Some(SeekChoice::KeepCurrent) => {
                 self.settle(settings.elsewhere());
