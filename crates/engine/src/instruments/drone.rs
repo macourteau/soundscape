@@ -64,6 +64,44 @@ pub(super) const SOFT_REED: Definition = Definition {
     effects: &[],
 };
 
+/// The slow organ with a wind that comes and goes: its stops swell nearly from silence, and its
+/// filter opens much wider.
+pub(super) const BREATHING_ORGAN: Definition = Definition {
+    element: Element::Drone,
+    profile: Profile {
+        level: 0.104,
+        motion: 0.85,
+        motion_time: 34.0,
+        tide: 0.9,
+        ..SLOW_ORGAN.profile
+    },
+    drift: Drift {
+        // More would make it louder and quieter as a whole.
+        motion: 0.06,
+        tide: 0.6,
+        ..SLOW_ORGAN.drift
+    },
+    effects: &[],
+};
+
+/// The soft reed, moving in the same way.
+pub(super) const BREATHING_REED: Definition = Definition {
+    element: Element::Drone,
+    profile: Profile {
+        level: 0.099,
+        motion: 0.85,
+        motion_time: 30.0,
+        tide: 0.9,
+        ..SOFT_REED.profile
+    },
+    drift: Drift {
+        motion: 0.06,
+        tide: 0.6,
+        ..SOFT_REED.drift
+    },
+    effects: &[],
+};
+
 #[cfg(test)]
 mod tests {
     use crate::{

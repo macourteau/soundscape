@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{mem, ops::Range};
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,8 @@ pub(super) struct Track {
     align: StereoDelay,
     /// Whether the long echo gets its notes.
     pub(super) feeds_long_echo: bool,
+    /// How far the instrument opens the sends to the short echoes at the end of the block.
+    short_echoes: [f32; 2],
     /// Blocks that remain of a quick fade, once one has begun.
     fade: Option<u16>,
     /// The settings at this moment of their drift. Computed again after a snapshot.
@@ -86,10 +88,12 @@ impl Track {
     }
 
     fn with_effects(id: InstrumentId, effects: &[SlotSettings], latency: usize) -> Self {
+        let instrument = id.build();
         Self {
             id,
             morph: None,
-            instrument: id.build(),
+            short_echoes: instrument.get().short_echoes(),
+            instrument,
             effects: EffectChain::new(effects),
             align: StereoDelay::new(latency - total_latency(effects)),
             feeds_long_echo: false,
@@ -107,21 +111,24 @@ impl Track {
         track
     }
 
-    /// Buses that get a copy of the track, and at what level.
-    pub(super) const fn sends(&self) -> [(BusId, f32); 4] {
+    /// Buses that get a copy of the block, and at what gain.
+    pub(super) fn sends(&mut self) -> [(BusId, Gain); 4] {
         let profile = &self.tuned.profile;
+        let before = mem::replace(&mut self.short_echoes, self.instrument.get().short_echoes());
+        let [steady, ping_pong] = [0, 1].map(|index| Gain {
+            from: before[index] * profile.echo_send,
+            to: self.short_echoes[index] * profile.echo_send,
+        });
+        let long = if self.feeds_long_echo {
+            profile.echo_send
+        } else {
+            0.0
+        };
         [
-            (BusId::Reverb, profile.reverb_send),
-            (BusId::Echo, profile.echo_send),
-            (BusId::PingPongEcho, profile.echo_send),
-            (
-                BusId::LongEcho,
-                if self.feeds_long_echo {
-                    profile.echo_send
-                } else {
-                    0.0
-                },
-            ),
+            (BusId::Reverb, Gain::constant(profile.reverb_send)),
+            (BusId::Echo, steady),
+            (BusId::PingPongEcho, ping_pong),
+            (BusId::LongEcho, Gain::constant(long)),
         ]
     }
 

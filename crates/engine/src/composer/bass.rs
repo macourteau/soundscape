@@ -17,12 +17,12 @@ use crate::{
     event::Velocity,
     harmony::Pitch,
     instruments::InstrumentId,
-    scenes::{Amount, BassStyle},
+    scenes::{Amount, BassStyle, MusicalControls},
     transport::Transport,
 };
 
 /// Patterns are two bars long. The percussion shares this and the next two, so that both move on
-/// together.
+/// together. It also fits its strokes to the [`rhythm`].
 pub(super) const PATTERN: u64 = 2 * Transport::BAR;
 
 /// Repeats before another pattern is chosen: about four minutes at the default tempo.
@@ -137,6 +137,18 @@ pub(super) fn suits(instrument: InstrumentId, style: BassStyle) -> bool {
         BassStyle::Long => !fades,
         BassStyle::Plucked => fades,
     }
+}
+
+/// Where the notes of one repeat start, in ticks from its first beat. The percussion follows them,
+/// whether or not the bass is heard.
+pub(super) fn rhythm(
+    repeat: u64,
+    controls: MusicalControls<'_>,
+    chance: Chance,
+) -> impl Iterator<Item = u64> + Clone {
+    let figure = write(repeat, controls.bass_style(), controls.pulse(), chance);
+    let notes = figure.into_iter().flatten();
+    notes.map(move |note| (note.start - repeat * PATTERN) / TICK)
 }
 
 /// The notes of one repeat.
