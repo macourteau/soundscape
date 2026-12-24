@@ -27,7 +27,7 @@ The default sound is mostly texture, with a loose pulse, a slow steady bass, bel
 | Bass | Mono, warm, 3 to 5 notes, mostly root and fifth. Two styles: long smooth notes, and short plucked patterns | On, slow and steady |
 | Bells | Soft strikes with long tails, single or in short figures | On |
 | Leads | Soft plucks or gliding synths, in phrases of a few seconds followed by a gap | On, occasional |
-| Muted percussion | Low thuds, taps and brushed swells, without crisp highs | Off |
+| Muted percussion | Low thuds and kicks, some without a clear pitch, taps, brushed swells and very muted hats, which sometimes feed the echoes. Rarely a crash or a reverse crash at a very low level. No crisp highs | Off |
 | Rain, wind, surf, gongs | Textures and rare low strikes | Later version |
 
 Effects: a dark reverb, echoes timed to the beat (one of them leans gently to the left and right in turn, and a long one sometimes repeats a single phrase 1, 2 or 4 bars later), gentle saturation, and a limiter as a safety net.

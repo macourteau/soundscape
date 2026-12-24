@@ -94,3 +94,9 @@
 | 90 | The engine's version in a replay file is a digest of its sources, computed at build time | implement, step 8b | Browser and command line get the same one. A changed comment changes it too, so a warning can be needless, but never missing after a change to the engine |
 | 91 | Settings and changes in a replay file that another version of the engine does not know are left out, each with a message | implement, step 8b | The rest still renders |
 | 92 | The page asks before it is left only while a recording runs or waits to be downloaded or discarded | implement, step 8b | Nothing else can be lost |
+| 93 | Percussion plays 7 to 12 minutes and rests 12 to 15. Switching it on begins a stretch at once | implement, step 9 | The first and last strokes are then still at least 6 minutes apart, and the listener hears what the slider does |
+| 94 | Other elements make no change of their own within 4 minutes of a stretch's beginning or end | implement, step 9 | Keeps changes apart without moving the stretches |
+| 95 | Percussion stays on the beat at any pulse and shares the bass's two-bar grid; the first beat belongs to the bass | implement, step 9 | They move on together |
+| 96 | All scenes are within 2 dB of Everyday's loudness, which a test checks | implement, step 9 | Changing scene must not change the volume |
+| 97 | Every value of every scene is in `scenes/values.rs` | implement, step 9 | One place to tune |
+| 98 | The pads never hold a tritone above the root, and a major seventh above it only together with a third or a fifth | owner's note on Pulse | The bass and the drone hold the root, so it is one more held note. Without the rule one piece had B and F sharp over C for 80 seconds |
