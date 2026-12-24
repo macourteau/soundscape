@@ -116,6 +116,22 @@ test('a stretch is saved as heard, unless a finished piece is asked for', ONE_BR
   await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.json, for the whole timeline\.$/);
 });
 
+test('a page that has only just begun has too little to save', ONE_BROWSER, async ({ page }) => {
+  await openScripted(page, 'first');
+  // Both at once, before anything has been heard.
+  await page.evaluate(async () => {
+    const button = (name: string) =>
+      [...document.querySelectorAll('button')].find(
+        (button) => (button.ariaLabel ?? button.textContent) === name,
+      );
+    button('Play')?.click();
+    while (button('Save a stretch')?.disabled) await new Promise((resolve) => setTimeout(resolve));
+    button('Save a stretch')?.click();
+  });
+  await expect(status(page)).toHaveText('There is too little to save yet.');
+  await expect(page.getByRole('button', { name: 'Save a stretch' })).toBeEnabled();
+});
+
 test('the ends of the stretch stay in view above the panel', async ({ page }) => {
   await openScripted(page, 'playing');
   await page.getByRole('button', { name: 'Save a stretch' }).click();

@@ -84,10 +84,15 @@ export class Keeping {
     }
   }
 
-  /** Offers the last few minutes to be saved. */
+  /** Offers the last few minutes to be saved, or what came next where playback is near the start. */
   selectRecent(): void {
-    const to = this.#model.position;
-    this.select({ from: Math.max(this.#model.drawn.start, to - FIRST_STRETCH), to });
+    const { position, drawn } = this.#model;
+    const to = Math.max(position, drawn.start + SHORTEST_STRETCH);
+    if (to > Math.max(position, drawn.timeline.end / SAMPLE_RATE)) {
+      this.#kept.say('There is too little to save yet.');
+      return;
+    }
+    this.select({ from: Math.max(drawn.start, to - FIRST_STRETCH), to });
   }
 
   /** Offers a part to be saved, unless another one is being saved. */
