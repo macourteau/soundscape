@@ -59,7 +59,7 @@ An instrument profile holds the envelope (ADSR), harmonics, filtering, detune, m
 Temperature sets how far and how often harmony and instruments change. It does not affect how many notes play, or the tempo. It works like a thermostat, showing both the set value and the current value.
 
 - **Stay like this** remembers the current harmony and instruments, lowers the temperature and pulls the sound back towards that moment. It holds for about 15 minutes, then eases back to the set value over about 30. Pressing it again renews it. Notes keep varying throughout. The kit of the percussion comes back only after a rest, so it can miss the 15 minutes.
-- **Move on** goes to a clearly different harmony and set of instruments, with a brief rise in temperature, then settles.
+- **Move on** goes to a clearly different harmony and set of instruments, with a brief rise in temperature, then settles. The kit changes only after a rest here too, so it may follow later or not at all.
 - The mode and key checkboxes still apply: temperature never causes a change they forbid.
 
 ## Controls
