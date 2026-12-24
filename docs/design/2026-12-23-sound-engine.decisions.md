@@ -81,3 +81,8 @@
 | 77 | The short echo changes its note value and its width over time; at its widest, repeats alternate slightly between left and right | owner's request for a ping-pong variant | The echo control still only sets how much is heard |
 | 78 | A replay file starts at the beginning of the timeline, so the control log is kept whole, not for one hour | owner's idea | Everything before a stretch, tails included, is computed again; a log is tiny next to a snapshot |
 | 79 | The command line warns when a replay file comes from another version of the engine, and renders it anyway | with the replay file | The music may then differ, which is better than nothing |
+| 80 | Exports and recordings are written to the browser's private files and downloaded from there | implement, step 8 | An hour is about 1 GB, which does not fit in memory. Private windows without such files get an explanation |
+| 81 | Exports run in slices in the session's Worker, after playback and seeks | implement, step 8 | One hour takes under a minute, and no second engine host is needed |
+| 82 | A recording leaves out the fade around a pause and has a 20 ms join where playback jumped while paused | implement, step 8 | It holds the music without gaps or clicks |
+| 83 | Record asks "Keep the last one?" while a recording is neither downloaded nor discarded | implement, step 8 | Hours of sound must not be lost to one press |
+| 84 | Whether a scene change is under way comes from the session, not from a clock on the page | with step 8 | A refused or cancelled change is then never shown as going on |
