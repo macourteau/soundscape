@@ -6,6 +6,9 @@ use std::{
     process::{Command, Output},
 };
 
+use soundscape_engine::{scenes::Scene, time::SampleTime};
+use soundscape_session::{Command as Request, Replay, Session};
+
 /// An empty folder for one test.
 fn folder(name: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -112,6 +115,92 @@ fn writes_the_mix_to_a_folder_named_after_the_music_by_default() {
     assert!(report.contains(expected), "{report}");
 }
 
+/// The recipe of eight seconds that a listener played with.
+fn played() -> Replay {
+    let scene = Scene::Everyday;
+    let mut session = Session::new(9, scene.controls(), Some(scene.name().to_owned()), false);
+    for (second, request) in [
+        (1, r#"{ "setControl": { "tempo": 90000 } }"#),
+        (2, r#"{ "changeScene": { "name": "Everyday" } }"#),
+        (3, r#""cancelSceneChange""#),
+        (4, r#""moveOn""#),
+        (
+            5,
+            r#"{ "setControl": { "level": { "element": "bells", "range": { "low": 1000, "high": 1000 } } } }"#,
+        ),
+        (8, r#"{ "setPaused": true }"#),
+    ] {
+        while session.time() < SampleTime(second * 48_000) {
+            session.render();
+        }
+        let request: Request = serde_json::from_str(request).expect("a request");
+        session
+            .execute(request)
+            .expect("a request that makes sense");
+    }
+    session.replay()
+}
+
+fn save(replay: &Replay, path: PathBuf) {
+    let text = serde_json::to_string(replay).expect("a text");
+    fs::write(path, text).expect("a written file");
+}
+
+#[test]
+fn replay_file_and_the_same_changes_give_the_same_files() {
+    let folder = folder("replay");
+    save(&played(), folder.join("evening.json"));
+    let changes = r#"[
+        { "at": "0:01", "set": { "tempo": 90000 } },
+        { "at": "0:02", "scene": "everyday" },
+        { "at": "0:03", "press": "cancelSceneChange" },
+        { "at": "0:04", "press": "moveOn" },
+        { "at": "0:05", "set": { "level": { "element": "bells", "range": { "low": 1000, "high": 1000 } } } }
+    ]"#;
+    fs::write(folder.join("changes.json"), changes).expect("a written file");
+    let kinds = "--mix --stems --midi";
+    let render = |arguments: &str| files(&folder, &format!("render {kinds} {arguments}"));
+    let contents = |files: Vec<(String, Vec<u8>)>| {
+        let contents = files.into_iter().map(|(_, contents)| contents);
+        contents.collect::<Vec<_>>()
+    };
+
+    // Without a stretch, it is the whole timeline.
+    let whole = render("--replay evening.json");
+    assert_eq!(whole[0].0, "evening/mix.wav");
+    assert!((seconds(&whole[0].1) - 8.0).abs() < 0.003);
+    let again = render("--seed 9 --length 8 --changes changes.json --out again");
+    assert!(contents(whole) == contents(again), "everything");
+
+    let late = render("--replay evening.json --start 4.5 --as finished-piece --out late");
+    let again = "--seed 9 --start 4.5 --length 3.5 --as finished-piece --out again";
+    let again = render(&format!("{again} --changes changes.json"));
+    assert!(contents(late) == contents(again), "a stretch");
+}
+
+#[test]
+fn replay_file_of_another_engine_is_rendered_with_a_warning() {
+    let folder = folder("older");
+    let mut replay = played();
+    save(&replay, folder.join("same.json"));
+    replay.engine = "older".to_owned();
+    save(&replay, folder.join("older.json"));
+    let render = |file: &str| {
+        let output = soundscape(
+            &folder,
+            &format!("render --midi --length 20 --replay {file}"),
+        );
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stderr).expect("a text")
+    };
+    let [same, older] = ["same.json", "older.json"].map(render);
+    let warning = "another version of the engine";
+    assert!(older.contains(warning) && !same.contains(warning));
+    assert!(same.contains("The stretch ends at 0:08, where the replay file does"));
+    let notes = |name: &str| fs::read(folder.join(name).join("notes.mid")).expect("the notes");
+    assert!(notes("same") == notes("older"));
+}
+
 #[test]
 fn lists_the_scenes() {
     let output = soundscape(&folder("scenes"), "scenes");
@@ -123,6 +212,7 @@ fn lists_the_scenes() {
 fn mistakes_are_explained_before_anything_is_written() {
     let folder = folder("mistakes");
     fs::write(folder.join("bad.json"), "[{").expect("a written file");
+    save(&played(), folder.join("played.json"));
     for (arguments, expected) in [
         ("render --scene nowhere", "the scenes are everyday"),
         ("render --start later", "a time looks like"),
@@ -130,6 +220,27 @@ fn mistakes_are_explained_before_anything_is_written() {
         ("render --changes none.json", "cannot read none.json"),
         ("render --changes bad.json", "bad.json is not valid"),
         ("render --out bad.json", "cannot create bad.json"),
+        ("render --replay none.json", "cannot read none.json"),
+        (
+            "render --replay bad.json",
+            "bad.json is not a valid replay file",
+        ),
+        (
+            "render --replay played.json --start 9",
+            "the replay file ends at 0:08",
+        ),
+        (
+            "render --replay played.json --seed 1",
+            "cannot be used with '--seed",
+        ),
+        (
+            "render --replay played.json --scene everyday",
+            "cannot be used with '--scene",
+        ),
+        (
+            "render --replay played.json --changes bad.json",
+            "cannot be used with '--changes",
+        ),
     ] {
         let complaint = complaint(&folder, arguments);
         assert!(complaint.contains(expected), "{complaint}");
