@@ -224,23 +224,44 @@ fn chosen_key_and_mode_are_reached_within_two_minutes() {
 
 #[test]
 fn chosen_key_is_reached_from_any_chord() {
-    for seed in 0..20 {
+    const LONGEST: u64 = 150;
+    let mut times = Vec::new();
+    let mut missed = Vec::new();
+    for seed in 0..4 {
         let mut controls = everyday();
-        controls.key_may_change = true;
-        let mut desk = Desk::new(seed, controls);
-        desk.play(200 + u64::from(seed) * 13);
-        let start = desk.transport.time().0;
-        let key = PitchClass::D.up(seed as u8);
-        let mode = Mode::ALL[seed as usize % Mode::ALL.len()];
-        desk.apply(ControlChange::Key(key))
-            .apply(ControlChange::Mode(mode))
-            .play(150);
-        let chords = desk.transcript().chords();
-        // Once there, it only moves on when it has an occasion.
-        let mut later = chords.iter().filter(|(time, _)| *time >= start);
-        let there = |plan: &HarmonicPlan| (plan.key, plan.mode) == (key, mode);
-        assert!(later.any(|(_, plan)| there(plan)), "seed {seed}");
+        controls.key_may_change = seed % 2 == 0;
+        // Chords wait for a bar line, which takes longest at the slowest tempo.
+        controls.tempo = if seed < 2 { Tempo::MIN } else { controls.tempo };
+        let home = (controls.key, controls.mode);
+        let mut before = Desk::new(seed, controls);
+        before.play(200);
+        let keys = (0..12).map(|semitones| PitchClass::D.up(semitones));
+        let choices = keys.flat_map(|key| Mode::ALL.map(|mode| (key, mode)));
+        for choice in choices.filter(|&choice| choice != home) {
+            // Every choice meets the harmony somewhere else.
+            before.play(17);
+            let start = before.transport.time().0;
+            let mut desk = before.clone();
+            desk.apply(ControlChange::Key(choice.0))
+                .apply(ControlChange::Mode(choice.1));
+            // Once there, it only moves on when it has an occasion.
+            let arrival = (0..LONGEST / 10).find_map(|_| {
+                desk.events.clear();
+                desk.play(10);
+                desk.events.iter().find_map(|timed| match timed.event {
+                    Event::Harmony(plan) if (plan.key, plan.mode) == choice => Some(timed.time.0),
+                    _ => None,
+                })
+            });
+            match arrival {
+                Some(time) => times.push((time - start) / SECOND),
+                None => missed.push((seed, start / SECOND, choice)),
+            }
+        }
     }
+    assert_eq!(missed, [], "not there after {LONGEST} s");
+    let late = times.iter().filter(|&&time| time > 120).count();
+    assert!(late * 50 < times.len(), "{late} of {}", times.len());
 }
 
 #[test]
