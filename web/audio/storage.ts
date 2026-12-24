@@ -15,6 +15,8 @@ interface TimelineRecord {
   /** The engine that wrote it. Only that one can read the history and the snapshots. */
   build: string;
   settings: ControlChange[];
+  /** The name of the scene they belong to, if it is known. */
+  scene?: string | undefined;
   history: Uint8Array;
   position: number;
 }
@@ -76,12 +78,12 @@ export class TimelineStorage {
         reject(transaction.error ?? new Error('the browser gave up saving'));
       };
     });
-    const { history, position, settings, snapshot } = save;
+    const { history, position, settings, scene, snapshot } = save;
     const snapshots = transaction.objectStore(SNAPSHOTS);
     if (replace) snapshots.clear();
     if (snapshot) snapshots.put(snapshot, position);
     for (const id of save.removed) snapshots.delete(id);
-    const timeline: TimelineRecord = { build, settings, history, position };
+    const timeline: TimelineRecord = { build, settings, scene, history, position };
     transaction.objectStore(TIMELINE).put(timeline, 0);
     await done;
   }

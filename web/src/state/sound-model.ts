@@ -1,12 +1,5 @@
 import type { Command, ControlChange, Opening, Update } from '../../audio/messages';
-import {
-  type Extras,
-  type ExtraUpdate,
-  type Files,
-  SAMPLE_RATE,
-  type Sound,
-  type StartSound,
-} from '../session/sound';
+import { type Files, SAMPLE_RATE, type Sound, type StartSound } from '../session/sound';
 import { readStored, store } from '../storage';
 import { ControlSender } from './command-sender';
 import { controlName, type Controls, middle } from './controls';
@@ -70,10 +63,6 @@ export class SoundModel {
 
   get files(): Files {
     return this.#sound.files;
-  }
-
-  get extras(): Extras | undefined {
-    return this.#sound.extras;
   }
 
   /** The moment that is heard, in seconds of the timeline. */
@@ -150,7 +139,7 @@ export class SoundModel {
     for (const news of heard) for (const listener of this.#listeners) listener(news);
   }
 
-  #receive(updates: (Update | ExtraUpdate)[]): void {
+  #receive(updates: Update[]): void {
     for (const update of updates) {
       if (update === 'seekFailed' || 'seek' in update) {
         // About what the listener asked for, not about what is heard.

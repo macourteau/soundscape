@@ -215,7 +215,7 @@ fn control_changes_belong_to_the_stretch_only() {
     let notes = |at: Option<u64>| {
         let change = at.map(|at| LoggedChange {
             time: SampleTime(at),
-            change: ControlChange::Tempo(Tempo::MAX),
+            change: ControlChange::Tempo(Tempo::MAX).into(),
         });
         let changes = change.into_iter().collect();
         export_with(changes, Manner::FinishedPiece, contents).file("notes.mid")

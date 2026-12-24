@@ -261,16 +261,18 @@ async function openSession(
   storage: TimelineStorage | undefined,
 ): Promise<[LiveSession, Opening]> {
   let settings: ControlChange[] = [];
+  let scene: string | undefined;
   try {
     const saved = await storage?.read();
     settings = saved?.settings ?? [];
+    scene = saved?.scene;
     if (saved?.build === build) {
       return [LiveSession.open(saved.history, saved.snapshot), 'continued'];
     }
   } catch (error) {
     console.error('The saved timeline cannot be continued', error);
   }
-  const session = new LiveSession(seed, settings, storage !== undefined);
+  const session = new LiveSession(seed, settings, storage !== undefined, scene);
   return [session, settings.length > 0 ? 'settingsKept' : 'new'];
 }
 

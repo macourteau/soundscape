@@ -66,7 +66,7 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
     // A change takes effect with the first block that starts at its time or later.
     let changes = job.changes.into_iter().map(|change| LoggedChange {
         time: SampleTime(change.at.0.next_multiple_of(BLOCK as u64)),
-        change: change.set,
+        change: change.set.into(),
     });
     let changes: Vec<_> = changes.collect();
 

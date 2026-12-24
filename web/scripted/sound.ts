@@ -3,24 +3,20 @@ import { instrumentsOf } from '../src/music';
 import type {
   Command,
   ControlChange,
+  LoggedChange,
+  Moment,
   Offer,
+  SceneMark,
   SeekChoice,
   SoundElement,
+  Temperature,
   Timeline,
   Update,
 } from '../audio/messages';
-import {
-  type Extras,
-  type ExtraUpdate,
-  type Files,
-  type Press,
-  SAMPLE_RATE,
-  type SceneChoice,
-  type Sound,
-  type SoundListener,
-  type Temperature,
-} from '../src/session/sound';
+import { type Files, SAMPLE_RATE, type Sound, type SoundListener } from '../src/session/sound';
+import type { SceneChoice } from '../src/state/adjusting';
 import { allChanges, controlName, type Controls, ELEMENTS, withChange } from '../src/state/controls';
+import type { Press } from '../src/state/timeline';
 import { Branch } from './branch';
 import type { History } from './states';
 
@@ -83,7 +79,6 @@ interface Origin {
  * music that is made up. It makes no sound.
  */
 export class ScriptedSound implements Sound {
-  readonly extras: Extras;
   readonly files: Files = createFiles();
   readonly #listener: SoundListener;
   #controls = EVERYDAY;
@@ -110,13 +105,11 @@ export class ScriptedSound implements Sound {
       EVERYDAY,
     );
     this.#time = this.#branch.end;
-    this.extras = this.#createExtras();
     // The messages of a real session arrive after the page has been put together.
     queueMicrotask(() => {
       listener.onStart('new');
       this.#tell(
         { timeline: timelineOf(this.#branch) },
-        ...this.#branch.pressed.map((pressed) => ({ pressed })),
         { controls: allChanges(this.#controls) },
         { moved: { frame: 0, time: this.#time, dropped: false } },
         { planned: { from: this.#time, events: this.#branch.coming } },
@@ -195,8 +188,16 @@ export class ScriptedSound implements Sound {
       this.#tell({ seek: null });
     } else if (command === 'return') {
       this.#goHome();
-    } else if (typeof command === 'string') {
-      throw new Error('that is one of the extras here');
+    } else if (command === 'cancelSceneChange') {
+      this.#cancelSceneChange();
+    } else if (command === 'stayLikeThis') {
+      this.#press('stay');
+      this.#warm({ now: 60, holdsUntil: this.#time + 900 * SAMPLE_RATE });
+    } else if (command === 'moveOn') {
+      this.#press('moveOn');
+      this.#warm({ now: Math.min(1000, this.#controls.temperature + 420) });
+    } else if ('changeScene' in command) {
+      this.#changeScene(command.changeScene);
     } else if ('setControl' in command) {
       this.#set([command.setControl]);
     } else if ('seek' in command) {
@@ -259,8 +260,7 @@ export class ScriptedSound implements Sound {
     this.#jump(origin.time);
     if (origin.branch) {
       this.#branch = origin.branch;
-      const pressed = this.#branch.pressed.map((pressed) => ({ pressed }));
-      this.#tell({ timeline: timelineOf(this.#branch) }, ...pressed);
+      this.#tell({ timeline: timelineOf(this.#branch) });
     }
     this.#branch.waiting = [];
     this.#show(origin.controls);
@@ -347,7 +347,7 @@ export class ScriptedSound implements Sound {
     this.#tell({ planned: { from: this.#branch.end, events: this.#branch.coming } });
   }
 
-  #tell(...updates: (Update | ExtraUpdate)[]): void {
+  #tell(...updates: Update[]): void {
     for (const update of updates) {
       if (typeof update === 'object' && ('moved' in update || 'seek' in update)) {
         this.#head.follow(update);
@@ -356,49 +356,39 @@ export class ScriptedSound implements Sound {
     this.#listener.onUpdates(structuredClone(updates));
   }
 
-  #createExtras(): Extras {
-    const done = () => Promise.resolve();
-    const press = (what: Press['what']) => {
-      this.#depart();
-      const pressed = { time: this.#time, what };
-      this.#branch.pressed.push(pressed);
-      this.#tell({ pressed });
-    };
-    const warm = (now: number, holdsUntil?: number) => {
-      this.#temperature = holdsUntil === undefined ? { now } : { now, holdsUntil };
-      this.#tell({ temperature: this.#temperature });
-    };
-    const toScene = (name: string, controls: Controls) => {
-      this.#scene = name;
-      this.#tell({ scene: { name, changing: false } });
-      this.#set(differences(this.#controls, controls));
-    };
-    return {
-      changeScene: ({ name, controls }: SceneChoice) => {
-        this.#beforeScene = { name: this.#scene, controls: this.#controls };
-        press({ scene: name });
-        const changes = controls ?? SCENES[name] ?? [];
-        toScene(name, changes.reduce(withChange, EVERYDAY));
-        return done();
-      },
-      cancelSceneChange: () => {
-        const before = this.#beforeScene;
-        if (!before) return Promise.reject(new Error('no scene change is going on'));
-        this.#beforeScene = undefined;
-        toScene(before.name, before.controls);
-        return done();
-      },
-      stayLikeThis: () => {
-        press('stay');
-        warm(60, this.#time + 900 * SAMPLE_RATE);
-        return done();
-      },
-      moveOn: () => {
-        press('moveOn');
-        warm(Math.min(1000, this.#controls.temperature + 420));
-        return done();
-      },
-    };
+  #press(what: Press['what']): void {
+    this.#depart();
+    const pressed = { time: this.#time, what };
+    this.#branch.pressed.push(pressed);
+    if (typeof what === 'object') this.#tell({ sceneMark: sceneMarkOf(pressed.time, what.scene) });
+    else this.#tell({ change: courseOf(pressed.time, what) });
+  }
+
+  #warm(temperature: Temperature): void {
+    this.#temperature = temperature;
+    this.#tell({ temperature });
+  }
+
+  #changeScene({ name, controls }: SceneChoice): void {
+    this.#beforeScene = { name: this.#scene, controls: this.#controls };
+    this.#press({ scene: name });
+    const changes = controls ?? SCENES[name] ?? [];
+    this.#toScene(name, changes.reduce(withChange, EVERYDAY));
+  }
+
+  #cancelSceneChange(): void {
+    const before = this.#beforeScene;
+    if (!before) throw new Error('no scene change is under way');
+    this.#beforeScene = undefined;
+    this.#press({ scene: before.name });
+    this.#toScene(before.name, before.controls);
+  }
+
+  /** Scene changes take no time here, but can be cancelled until the next one. */
+  #toScene(name: string, controls: Controls): void {
+    this.#scene = name;
+    this.#tell({ scene: { name, changing: this.#beforeScene !== undefined } });
+    this.#set(differences(this.#controls, controls));
   }
 }
 
@@ -427,9 +417,29 @@ function createFiles(): Files {
   };
 }
 
-function timelineOf({ end, events, changes, levels }: Branch): Timeline {
-  const logged = changes.map(({ time, change }) => ({ time, change: { set: change } }));
-  return { end, events, changes: logged, levels, scenes: [] };
+function timelineOf({ end, events, changes, levels, pressed }: Branch): Timeline {
+  const logged: LoggedChange[] = changes.map(({ time, change }) => ({
+    time,
+    change: { set: change },
+  }));
+  const scenes: SceneMark[] = [];
+  for (const { time, what } of pressed) {
+    if (typeof what === 'object') scenes.push(sceneMarkOf(time, what.scene));
+    else logged.push(courseOf(time, what));
+  }
+  logged.sort((a, b) => a.time - b.time);
+  return { end, events, changes: logged, levels, scenes };
+}
+
+function sceneMarkOf(time: number, name: string): SceneMark {
+  return { time, name };
+}
+
+/** The page shows when a button was pressed, but not what the music was like then. */
+function courseOf(time: number, what: 'stay' | 'moveOn'): LoggedChange {
+  const chord = { root: 2, tones: [2, 5, 9, 0] };
+  const moment: Moment = { time, key: 2, mode: 'dorian', chord, instruments: [] };
+  return { time, change: { course: what === 'stay' ? { stay: moment } : { moveOn: moment } } };
 }
 
 /** The changes that lead from one set of values to another. */

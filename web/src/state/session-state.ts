@@ -1,12 +1,18 @@
-import type { ControlChange, Offer, Reach, SeekProgress, Update } from '../../audio/messages';
-import type { ExtraUpdate, Temperature } from '../session/sound';
+import type {
+  ControlChange,
+  Offer,
+  Reach,
+  SceneState,
+  SeekProgress,
+  Temperature,
+  Update,
+} from '../../audio/messages';
 import { type ControlName, type Controls, controlName, controlsFrom, withChange } from './controls';
 import { followTimeline, type KnownTimeline, NOTHING_YET } from './timeline';
 
 /** Something that changes what the page shows. */
 export type News =
   | Update
-  | ExtraUpdate
   /** The session has dealt with the command of this number. */
   | { answered: number };
 
@@ -29,7 +35,7 @@ export interface SessionState {
   offer: Offer | undefined;
   reach: Reach | undefined;
   temperature: Temperature | undefined;
-  scene: string | undefined;
+  scene: SceneState | undefined;
 }
 
 export const SILENCE: SessionState = {
@@ -57,7 +63,7 @@ export function follow(state: SessionState, news: News): SessionState {
   if ('seek' in news) return { ...state, seek: news.seek ?? undefined };
   if ('offer' in news) return { ...state, offer: news.offer ?? undefined };
   if ('temperature' in news) return { ...state, temperature: news.temperature };
-  if ('scene' in news) return { ...state, scene: news.scene.name ?? undefined };
+  if ('scene' in news) return { ...state, scene: news.scene };
   const reach = 'reach' in news ? news.reach : state.reach;
   return { ...state, reach, timeline: followTimeline(state.timeline, news) };
 }

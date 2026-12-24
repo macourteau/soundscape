@@ -1,7 +1,5 @@
 import type {
-  Amount,
   Command,
-  ControlChange,
   Opening,
   SampleTime,
   StretchRequest,
@@ -26,14 +24,12 @@ export interface Sound {
   /** Frames of audio that were heard, wherever on the timeline. */
   readonly playedFrames: number;
   readonly files: Files;
-  /** Missing while the session cannot do any of it. The page then disables those controls. */
-  readonly extras?: Extras;
 }
 
 /** What the page wants to hear about. */
 export interface SoundListener {
   /** Things that happened, about 200 ms before they are heard. */
-  onUpdates(updates: (Update | ExtraUpdate)[]): void;
+  onUpdates(updates: Update[]): void;
   /** The session is ready to play. */
   onStart(opening: Opening): void;
   /** The timeline is not saved, or no longer, for this reason. */
@@ -64,38 +60,4 @@ export interface Files {
     onProgress: (percent: number) => void,
   ): Promise<string | undefined>;
   cancelSaving(): Promise<void>;
-}
-
-/** What the listener can ask for that the session has no command for. Each may be refused. */
-export interface Extras {
-  /** Glides to the values of a scene. */
-  changeScene(scene: SceneChoice): Promise<void>;
-  /** Glides back from the scene change that is going on. */
-  cancelSceneChange(): Promise<void>;
-  stayLikeThis(): Promise<void>;
-  moveOn(): Promise<void>;
-}
-
-/** A scene of the engine by its name, or one of the listener's own with all its values. */
-export interface SceneChoice {
-  name: string;
-  controls?: ControlChange[];
-}
-
-/** What the page has to show that the session has no update for. */
-export type ExtraUpdate =
-  | { temperature: Temperature }
-  /** A button that belongs in the row of changes on the timeline. */
-  | { pressed: Press };
-
-export interface Temperature {
-  /** The current value. */
-  now: Amount;
-  /** Until when "Stay like this" holds. */
-  holdsUntil?: SampleTime;
-}
-
-export interface Press {
-  time: SampleTime;
-  what: 'stay' | 'moveOn' | { scene: string };
 }

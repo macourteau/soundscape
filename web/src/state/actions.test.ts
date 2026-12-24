@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { Extras } from '../session/sound';
 import { at, FakeSound, noteOff, noteOn, stubBrowser } from '../testing/fakes';
 import { Adjusting } from './adjusting';
 import { Keeping } from './keeping';
@@ -10,17 +9,11 @@ import { SoundModel } from './sound-model';
 let sound: FakeSound;
 let model: SoundModel;
 let said: NoticePlace;
-let extras: { [Name in keyof Extras]: ReturnType<typeof vi.fn<Extras[Name]>> };
 
 beforeEach(() => {
   vi.useFakeTimers();
   stubBrowser();
-  const done = () => vi.fn(() => Promise.resolve());
-  extras = {
-    ...{ changeScene: done(), cancelSceneChange: done(), stayLikeThis: done(), moveOn: done() },
-  };
   sound = new FakeSound();
-  sound.extras = extras;
   model = new SoundModel(sound.start);
   said = new NoticePlace();
   sound.begin(1000);
@@ -181,22 +174,30 @@ describe('less of that', () => {
 });
 
 describe('a scene change', () => {
-  test('can be cancelled for a while', () => {
+  test('can be cancelled until it has arrived', () => {
     sound.tell({ scene: { name: 'Everyday', changing: false } });
     play(1);
     const adjusting = new Adjusting(model, said);
     adjusting.changeScene({ name: 'Still' });
-    expect(extras.changeScene).toHaveBeenCalledWith({ name: 'Still' });
+    sound.tell({ scene: { name: 'Still', changing: true } });
+    play(1);
     expect(adjusting.isChangingScene).toBe(true);
 
     press('Cancel');
-    expect(extras.cancelSceneChange).toHaveBeenCalledOnce();
-    expect(adjusting.isChangingScene).toBe(false);
+    expect(sound.sent).toEqual([{ changeScene: { name: 'Still' } }, 'cancelSceneChange']);
     expect(text()).toBe('Staying with Everyday.');
 
-    adjusting.changeScene({ name: 'Still' });
-    vi.advanceTimersByTime(60_000);
+    sound.tell({ scene: { name: 'Everyday', changing: false } });
+    play(1);
     expect(adjusting.isChangingScene).toBe(false);
+  });
+
+  test('that is refused says why', async () => {
+    const adjusting = new Adjusting(model, said);
+    sound.refusal = 'there is no scene of this name';
+    adjusting.changeScene({ name: 'Still' });
+    await settle();
+    expect(text()).toBe('There is no scene of this name.');
   });
 });
 

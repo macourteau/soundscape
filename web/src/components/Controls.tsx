@@ -27,7 +27,6 @@ export function Controls({ room, isOpen, isInert, onOpen, onDown }: Props) {
   const page = usePage();
   const { model, seeking, adjusting, said, kept } = page;
   const hasBegun = useHasBegun();
-  const canAsk = hasBegun && model.extras !== undefined;
   const canReturn = useStore(model.session, ({ offer }) => offer !== undefined);
   const lessButton = useRef<HTMLButtonElement>(null);
   const recordButton = useRef<HTMLButtonElement>(null);
@@ -120,7 +119,7 @@ export function Controls({ room, isOpen, isInert, onOpen, onDown }: Props) {
       <div className="lower-right">
         <button
           className="tint stay"
-          disabled={!canAsk}
+          disabled={!hasBegun}
           onClick={() => {
             adjusting.stayLikeThis();
           }}
@@ -129,7 +128,7 @@ export function Controls({ room, isOpen, isInert, onOpen, onDown }: Props) {
         </button>
         <button
           className="tint move"
-          disabled={!canAsk}
+          disabled={!hasBegun}
           onClick={() => {
             adjusting.moveOn();
           }}

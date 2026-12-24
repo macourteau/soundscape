@@ -8,7 +8,6 @@ import type {
   TimedEvent,
 } from '../../audio/messages';
 import {
-  type Extras,
   type Files,
   SAMPLE_RATE,
   type Sound,
@@ -72,7 +71,6 @@ function fakeFiles() {
 /** A sound that only does what a test tells it to. */
 export class FakeSound implements Sound {
   readonly #head = new Playhead();
-  extras?: Extras;
   readonly files = fakeFiles();
   readonly sent: Command[] = [];
   readonly play = vi.fn(() => Promise.resolve());

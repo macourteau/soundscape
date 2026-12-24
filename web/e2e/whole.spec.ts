@@ -62,6 +62,27 @@ test('plays, asks about a change that was made since, and returns', async ({ pag
   await expectNoGaps(page);
 });
 
+test('stays, moves on, and goes to a scene and back', async ({ page }) => {
+  await page.goto(REAL_PAGE);
+  const temperature = page.locator('.temperature .value');
+  await expect(button(page, 'Stay like this')).toBeDisabled();
+  await button(page, 'Play').click();
+  await played(page, 1);
+  await button(page, 'Stay like this').click();
+  await expect(temperature).toHaveText('set 42, now 6, 15 min left', { timeout: 15_000 });
+  await button(page, 'Move on').click();
+  await expect(temperature).toHaveText(/^set 42, now [78]\d$/, { timeout: 20_000 });
+
+  await tempo(page).fill('90');
+  await button(page, 'Everyday').click();
+  await expect(tempo(page)).toHaveValue('60');
+  await expect(status(page)).toHaveText('Crossfading to Everyday.');
+  await button(page, 'Cancel').click();
+  await expect(tempo(page)).toHaveValue('90');
+  await expect(status(page)).toHaveText('Staying with Everyday.');
+  await expectNoGaps(page);
+});
+
 test('goes on from the last visit, and reaches back into it', async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
@@ -130,6 +151,7 @@ test('says so when only the settings could be kept', async ({ page }) => {
 
   await expect(status(page)).toHaveText(/could not go on, so a new one begins with your settings/);
   await expect(tempo(page)).toHaveValue('90');
+  await expect(button(page, 'Everyday')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: 'Press play to begin' })).toBeVisible();
 });
 
