@@ -41,7 +41,7 @@ pub(super) const ROUND: Definition = Definition {
 pub(super) const RUBBER: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0895,
+        level: 0.0798,
         attack: 0.02,
         decay: 1.6,
         sustain: 0.0,
