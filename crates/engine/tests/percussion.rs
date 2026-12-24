@@ -182,6 +182,7 @@ fn low_drum_marks_the_bars_and_goes_with_the_bass() {
         let strokes = by_bar(&strokes, &controls);
         let bass: Vec<_> = desk.transcript().of(Element::Bass).copied().collect();
         let bass = by_bar(&bass, &controls);
+        let (mut uneven_patterns, mut echoing) = (HashSet::new(), HashSet::new());
         for (bar, strokes) in strokes {
             let notes = bass.get(&bar).map_or(&[][..], Vec::as_slice);
             let has_note = |beat| notes.iter().any(|&(_, note)| is_near(note, beat));
@@ -197,13 +198,19 @@ fn low_drum_marks_the_bars_and_goes_with_the_bass() {
                 .any(|&(_, note)| !is_near(note * 2.0, (note * 2.0).round()))
             {
                 uneven += 1;
+                uneven_patterns.insert(bar / 2);
                 assert!(
                     strokes
                         .iter()
                         .all(|&(_, beat)| beat < 0.01 || has_note(beat))
                 );
             }
+            if strokes.iter().any(|&(key, _)| key == ECHOING_HAT) {
+                echoing.insert(bar / 2);
+            }
         }
+        // The repeats of an echo would play against uneven notes.
+        assert!(uneven_patterns.is_disjoint(&echoing), "{seed}");
     }
     let share = |part: usize, whole: usize| part as f64 / whole as f64;
     println!(

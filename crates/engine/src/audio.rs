@@ -105,15 +105,6 @@ impl Gain {
             to: self.to * other.to,
         }
     }
-
-    /// This gain multiplied by a fixed factor.
-    #[must_use]
-    pub fn scaled(self, factor: f32) -> Self {
-        Self {
-            from: self.from * factor,
-            to: self.to * factor,
-        }
-    }
 }
 
 /// Replaces values far below hearing with zero.
