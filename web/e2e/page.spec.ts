@@ -2,12 +2,12 @@ import { samplesOf } from '../audio/memory-folder';
 import { PAGE } from '../playwright.config';
 import { download } from './downloads';
 import { expectNoGaps, listenIn, played } from './reports';
-import { expect, type Page, testWithFiles as test } from './test';
+import { expect, GATE, type Page, testWithFiles as test } from './test';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const tempo = (page: Page) => page.getByRole('slider', { name: 'Tempo' });
 
-test('the published page plays, seeks, saves and goes on after a reload', async ({ page }) => {
+test('the published page plays, seeks, saves and goes on after a reload', GATE, async ({ page }) => {
   const outside: string[] = [];
   const problems: string[] = [];
   page.on('request', (request) => {

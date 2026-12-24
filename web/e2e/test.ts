@@ -5,6 +5,9 @@ export { expect, type Page } from '@playwright/test';
 /** For tests whose outcome does not depend on the browser: only Chromium runs them. */
 export const ONE_BROWSER = { tag: '@one-browser' };
 
+/** For tests in real time that CI runs too, before it publishes the page. */
+export const GATE = { tag: '@gate' };
+
 /** Playwright's test, without sound from the speakers. Playwright itself only mutes Chromium. */
 export const test = base.extend({
   context: async ({ context, browserName }, use) => {

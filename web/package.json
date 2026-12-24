@@ -14,7 +14,9 @@
     "prebuild": "npm run wasm",
     "build": "vite build",
     "pree2e": "npm run build && vite build --mode dev-page",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "pree2e:ci": "npm run pree2e",
+    "e2e:ci": "playwright test --config playwright.ci.config.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

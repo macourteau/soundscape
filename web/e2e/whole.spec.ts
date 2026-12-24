@@ -1,7 +1,7 @@
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { expectNoGaps, listenIn, played } from './reports';
 import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
-import { expect, ONE_BROWSER, type Page, test } from './test';
+import { expect, GATE, ONE_BROWSER, type Page, test } from './test';
 
 /** The page with the real session and player, from the first play to a visit another day. */
 
@@ -95,7 +95,7 @@ test('stays, moves on, and goes to a scene and back', ONE_BROWSER, async ({ page
   await expectNoGaps(page);
 });
 
-test('goes on from the last visit, and reaches back into it', async ({ page }) => {
+test('goes on from the last visit, and reaches back into it', GATE, async ({ page }) => {
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
