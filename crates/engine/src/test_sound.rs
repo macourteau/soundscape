@@ -268,6 +268,21 @@ impl Recording {
             .fold(0.0, f64::max)
     }
 
+    /// The [`tremble`](Self::tremble) of what lies above about 800 Hz. The ear hears it apart from
+    /// the lows, which are so strong that they hide it from the other measurement.
+    pub(crate) fn flutter(&self) -> f64 {
+        let mut filters = [Biquad::high_pass(800.0), Biquad::high_pass(800.0)];
+        let upper = self.left.iter().map(|&sample| {
+            let filters = filters.iter_mut();
+            filters.fold(f64::from(sample), |sample, filter| filter.next(sample)) as f32
+        });
+        Self {
+            left: upper.collect(),
+            right: Vec::new(),
+        }
+        .tremble()
+    }
+
     /// Amplitude of one frequency on the left, averaged over the whole recording.
     pub(crate) fn amplitude(&self, hertz: f64) -> f32 {
         amplitude(&self.left, hertz) as f32

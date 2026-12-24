@@ -940,6 +940,31 @@ mod tests {
     }
 
     #[test]
+    fn upper_harmonics_of_a_chord_do_not_flutter() {
+        // Harmonics of different notes that nearly meet, as those of a fifth do, beat against each
+        // other. High notes and an open filter bring that out.
+        let chords = every(is_held).flat_map(|id| {
+            let chords: &[&[u8]] = match id.definition().element {
+                Element::Pads => &[&[50, 55, 64, 69], &[50, 59, 64, 69]],
+                Element::Drone => &[&[59, 66]],
+                _ => &[],
+            };
+            chords.iter().map(move |chord| (id, *chord))
+        });
+        each(chords, |(id, chord)| {
+            let mut player = Player::new(id);
+            player.profile.brightness = 0.8;
+            for &pitch in chord {
+                player.press(pitch);
+            }
+            player.play(player.profile.attack * 2.5);
+            let depth = player.play(20.0).flutter();
+            println!("{id:?} {chord:?}: {depth:.3}");
+            assert!(depth < 0.03, "{id:?} {chord:?}: {depth}");
+        });
+    }
+
+    #[test]
     fn restored_instrument_continues_exactly_and_is_small() {
         // Halfway to another one, a noise plays both of its kinds of bands.
         let halfway = InstrumentId::ALL.into_iter().filter_map(|id| {
