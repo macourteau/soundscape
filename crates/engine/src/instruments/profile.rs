@@ -109,6 +109,7 @@ impl Profile {
             motion: self.motion + moved(limits.motion, "motion", 100),
             motion_time: self.motion_time * factor(limits.motion_time, "motion time", 150),
             tide: self.tide + moved(limits.tide, "tide", 110),
+            echo_send: self.echo_send * factor(limits.echo_send, "echo send", 190),
             ..*self
         }
     }
@@ -191,6 +192,8 @@ pub struct Drift {
     pub motion_time: f32,
     /// In the unit of [`Profile::tide`].
     pub tide: f32,
+    /// Octaves: 1 lets the echoes get half and twice as much.
+    pub echo_send: f32,
 }
 
 impl Drift {
@@ -203,6 +206,7 @@ impl Drift {
         motion: 0.0,
         motion_time: 0.0,
         tide: 0.0,
+        echo_send: 0.0,
     };
 }
 
@@ -253,6 +257,7 @@ mod tests {
         let steady = Profile {
             motion: 0.5,
             tide: 0.4,
+            echo_send: 0.2,
             ..Profile::PLAIN
         };
         let limits = Drift {
@@ -263,6 +268,7 @@ mod tests {
             motion: 0.25,
             motion_time: 1.0,
             tide: 0.25,
+            echo_send: 1.0,
         };
         let most = steady.drifted(&limits, |_, _| 1.0);
         let expected = Profile {
@@ -273,6 +279,7 @@ mod tests {
             motion: 0.75,
             motion_time: 60.0,
             tide: 0.65,
+            echo_send: 0.4,
             ..steady
         };
         assert_eq!(most, expected);

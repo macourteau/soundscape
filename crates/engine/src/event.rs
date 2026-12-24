@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    echo::{LongEcho, ShortEcho},
     element::Element,
     harmony::{HarmonicPlan, Pitch},
     instruments::InstrumentId,
@@ -48,6 +49,10 @@ pub enum Event {
         /// The note to release.
         id: NoteId,
     },
+    /// The sends fade to another short echo.
+    ShortEcho(ShortEcho),
+    /// The long echo opens for a phrase, closes or ends.
+    LongEcho(LongEcho),
 }
 
 /// A note as it starts.

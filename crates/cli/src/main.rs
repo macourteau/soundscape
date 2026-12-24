@@ -68,7 +68,7 @@ struct RenderArgs {
     /// Write the mix, in mix.wav. This is the default
     #[arg(long)]
     mix: bool,
-    /// Write one audio file per element, and one each for the reverb and the echo
+    /// Write one audio file per element, and one each for the reverb and the echoes
     #[arg(long)]
     stems: bool,
     /// Write the notes, in notes.mid

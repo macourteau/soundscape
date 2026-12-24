@@ -100,7 +100,10 @@ impl MidiFile {
                 });
             }
             Event::NoteOff { id, .. } => self.release(tick, |held| held.id == id),
-            Event::Harmony(_) | Event::Instrument { .. } => {}
+            Event::Harmony(_)
+            | Event::Instrument { .. }
+            | Event::ShortEcho(_)
+            | Event::LongEcho(_) => {}
         }
     }
 

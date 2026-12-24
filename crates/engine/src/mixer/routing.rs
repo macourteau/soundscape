@@ -17,17 +17,21 @@ pub enum BusId {
     Element(Element),
     /// The shared reverb.
     Reverb,
-    /// The shared echo.
+    /// The shared echo, with repeats on the beat.
     Echo,
+    /// The shared echo whose repeats alternate between left and right.
+    PingPongEcho,
+    /// The shared echo that repeats single phrases bars later.
+    LongEcho,
 }
 
 impl BusId {
-    const COUNT: usize = Element::ALL.len() + 2;
+    const COUNT: usize = Element::ALL.len() + 4;
 
     /// Every bus.
     pub fn all() -> impl Iterator<Item = Self> {
         let elements = Element::ALL.into_iter().map(Self::Element);
-        elements.chain([Self::Reverb, Self::Echo])
+        elements.chain([Self::Reverb, Self::Echo, Self::PingPongEcho, Self::LongEcho])
     }
 
     /// The place of the bus in [`all`](Self::all).
@@ -36,6 +40,8 @@ impl BusId {
             Self::Element(element) => element as usize,
             Self::Reverb => Element::ALL.len(),
             Self::Echo => Element::ALL.len() + 1,
+            Self::PingPongEcho => Element::ALL.len() + 2,
+            Self::LongEcho => Element::ALL.len() + 3,
         }
     }
 }
@@ -147,7 +153,7 @@ mod tests {
             DRONE => route(Destination::Bus(PADS), &[(BusId::Reverb, 1.0)]),
             BusId::Reverb => route(Destination::Bus(BusId::Echo), &[]),
             BusId::Echo => route(Destination::Master, &[(DRONE, 1.0)]),
-            BusId::Element(_) => route(Destination::Master, &[]),
+            _ => route(Destination::Master, &[]),
         });
         assert!(
             routing.order().is_err(),

@@ -36,6 +36,8 @@ pub(super) struct Track {
     effects: EffectChain,
     /// Makes the track as late as the latest one.
     align: StereoDelay,
+    /// Whether the long echo gets its notes.
+    pub(super) feeds_long_echo: bool,
     /// Blocks that remain of a quick fade, once one has begun.
     fade: Option<u16>,
     /// The settings at this moment of their drift. Computed again after a snapshot.
@@ -90,18 +92,36 @@ impl Track {
             instrument: id.build(),
             effects: EffectChain::new(effects),
             align: StereoDelay::new(latency - total_latency(effects)),
+            feeds_long_echo: false,
             fade: None,
             tuned: Tuned::default(),
             out: StereoBlock::SILENCE,
         }
     }
 
+    /// A silent track that plays on for this one, on the same instrument.
+    pub(super) fn successor(&self) -> Self {
+        let mut track = Self::with_effects(self.id, self.id.definition().effects, Self::latency());
+        track.morph = self.morph;
+        track.tuned = self.tuned.clone();
+        track
+    }
+
     /// Buses that get a copy of the track, and at what level.
-    pub(super) const fn sends(&self) -> [(BusId, f32); 2] {
+    pub(super) const fn sends(&self) -> [(BusId, f32); 4] {
         let profile = &self.tuned.profile;
         [
             (BusId::Reverb, profile.reverb_send),
             (BusId::Echo, profile.echo_send),
+            (BusId::PingPongEcho, profile.echo_send),
+            (
+                BusId::LongEcho,
+                if self.feeds_long_echo {
+                    profile.echo_send
+                } else {
+                    0.0
+                },
+            ),
         ]
     }
 
@@ -258,6 +278,18 @@ mod tests {
         let motions: Vec<_> = drone.iter().map(|p| p.motion).collect();
         check(&motions, 0.4..0.7);
         assert!(drone.iter().all(|p| (p.cutoff - 700.0).abs() < 1e-3));
+
+        // Sometimes the bells echo more than usual and sometimes the leads.
+        let [bells, leads] = [InstrumentId::SmallGlass, InstrumentId::SoftPluck].map(|id| {
+            let usual = id.definition().profile.echo_send;
+            let sends: Vec<_> = settings(id).iter().map(|p| p.echo_send / usual).collect();
+            check(&sends, longer(-0.7)..longer(0.7));
+            sends
+        });
+        for (more, less) in [(&bells, &leads), (&leads, &bells)] {
+            let mut pairs = more.iter().zip(less);
+            assert!(pairs.any(|(more, less)| more / less > 1.2));
+        }
     }
 
     #[test]

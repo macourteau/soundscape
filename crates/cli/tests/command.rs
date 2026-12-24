@@ -66,7 +66,7 @@ fn same_command_gives_the_same_files() {
     for manner in ["heard", "finished-piece"] {
         let arguments = format!("{render} --as {manner} --changes changes.json --out out");
         let first = files(&folder, &arguments);
-        assert_eq!(first.len(), 12);
+        assert_eq!(first.len(), 14);
         assert!(first == files(&folder, &arguments), "{manner}");
 
         let length = seconds(&first[0].1);

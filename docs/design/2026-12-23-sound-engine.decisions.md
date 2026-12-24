@@ -78,7 +78,7 @@
 | 74 | The noise wanders in level only within the listener's range, without separate swells | implement, step 5 | The range is a promise |
 | 75 | Long repeats come from a second echo that the composer opens for single phrases of bells or leads | owner's request for echoes of 1, 2 or 4 bars | Always open, it would repeat notes into chords they clash with, and blur everything |
 | 76 | The long echo holds 32 seconds, which is 4 bars at the slowest tempo, and snapshots may take 1.5 MB | owner | Memory and storage have room for it; size and timings are measured |
-| 77 | The short echo changes its note value and its width over time; at its widest, repeats alternate slightly between left and right | owner's request for a ping-pong variant | The echo control still only sets how much is heard |
+| 77 | There are two short echoes, one with repeats on the beat and one whose quicker repeats lean slightly to the left and right in turn. The sends of all tracks fade from one to the other every 4 to 8 minutes, and how much an element sends drifts | owner's idea for a ping-pong variant and for sends that vary | The echo control still only sets how much is heard |
 | 78 | A replay file starts at the beginning of the timeline, so the control log is kept whole, not for one hour | owner's idea | Everything before a stretch, tails included, is computed again; a log is tiny next to a snapshot |
 | 79 | The command line warns when a replay file comes from another version of the engine, and renders it anyway | with the replay file | The music may then differ, which is better than nothing |
 | 80 | Exports and recordings are written to the browser's private files and downloaded from there | implement, step 8 | An hour is about 1 GB, which does not fit in memory. Private windows without such files get an explanation |
@@ -86,3 +86,8 @@
 | 82 | A recording leaves out the fade around a pause and has a 20 ms join where playback jumped while paused | implement, step 8 | It holds the music without gaps or clicks |
 | 83 | Record asks "Keep the last one?" while a recording is neither downloaded nor discarded | implement, step 8 | Hours of sound must not be lost to one press |
 | 84 | Whether a scene change is under way comes from the session, not from a clock on the page | with step 8 | A refused or cancelled change is then never shown as going on |
+| 85 | A phrase for the long echo plays on a track of its own, whose send is open | implement, step 9b | Older notes that still ring stay out of it, without a gate |
+| 86 | One phrase in six asks for the long echo, which gives about 16 an hour in Everyday; it repeats up to three times, without feedback | implement, step 9b | Rare enough to be noticed, and it ends in silence |
+| 87 | If the harmony changes so that a coming repeat no longer fits, the long echo fades out within 2 seconds | implement, step 9b | New chords are at least 15 seconds away, so it is silent before it could clash |
+| 88 | Echo memories hold 16 bits per sample | implement, step 9b | Half the size, and too quiet a difference to hear |
+| 89 | The command line and the page render exports with the same function. This replaces decision 61 | implement, step 8 | One path instead of two |

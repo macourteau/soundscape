@@ -27,6 +27,7 @@ pub(super) const SOFT_PLUCK: Definition = Definition {
     drift: Drift {
         attack: 0.4,
         cutoff: 0.4,
+        echo_send: 0.7,
         ..Drift::NONE
     },
     effects: &[],
@@ -52,6 +53,7 @@ pub(super) const GLIDING_SINE: Definition = Definition {
     drift: Drift {
         attack: 0.3,
         cutoff: 0.3,
+        echo_send: 0.7,
         ..Drift::NONE
     },
     effects: &[],
