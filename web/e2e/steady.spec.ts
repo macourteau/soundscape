@@ -1,5 +1,5 @@
-import { expect, type Page, test } from '@playwright/test';
 import { openScripted, SIZES, usableSliders, waitForStillness } from './scripted';
+import { expect, type Page, test } from './test';
 
 /**
  * Nothing on the page moves because something else changed: the rule of `docs/ux-design.md`, and
