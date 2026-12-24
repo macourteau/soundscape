@@ -1,18 +1,28 @@
-import type { BrowserFolder, FileStorage } from './files';
 import type { FinishedFile } from './messages';
-import { LiveRecording } from './wasm/soundscape_wasm';
+import { type Folder, LiveRecording } from './wasm/soundscape_wasm';
+
+/** What a recorder needs of `FileStorage`. */
+interface Files {
+  createFolder: () => Promise<Place>;
+}
+
+/** Where one recording is written. */
+interface Place extends Folder {
+  finish: () => Promise<FinishedFile[]>;
+  remove: () => Promise<void>;
+}
 
 /** Records what the player has played. Playback goes on whatever happens here. */
 export class Recorder {
-  readonly #files: Promise<FileStorage>;
+  readonly #files: Promise<Files>;
   readonly #onBroken: (reason: unknown, files: FinishedFile[]) => void;
   /** The place of the current recording, or of the last one until it is discarded. */
-  #folder: BrowserFolder | undefined;
+  #folder: Place | undefined;
   #recording: LiveRecording | undefined;
 
   /** `onBroken` receives what there is of a recording that had to end by itself. */
   constructor(
-    files: Promise<FileStorage>,
+    files: Promise<Files>,
     onBroken: (reason: unknown, files: FinishedFile[]) => void,
   ) {
     this.#files = files;
