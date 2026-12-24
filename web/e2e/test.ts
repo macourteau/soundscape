@@ -10,6 +10,21 @@ export const test = base.extend({
   },
 });
 
+/** The same for pages that write files. WebKit has private files only in a profile on disk. */
+export const testWithFiles = test.extend({
+  context: async ({ context, browserName, playwright, viewport }, use, testInfo) => {
+    if (browserName !== 'webkit') {
+      await use(context);
+      return;
+    }
+    const folder = testInfo.outputPath('profile');
+    const onDisk = await playwright.webkit.launchPersistentContext(folder, { viewport });
+    await onDisk.addInitScript(muteSpeakers);
+    await use(onDisk);
+    await onDisk.close();
+  },
+});
+
 /** Runs in the page: what goes to the speakers passes through a gain of 0. */
 export function muteSpeakers(): void {
   const mutes = new WeakMap<BaseAudioContext, GainNode>();

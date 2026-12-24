@@ -192,6 +192,24 @@ impl LiveSession {
     pub fn replay(&self) -> Result<JsValue, JsError> {
         to_js(&self.session.replay())
     }
+
+    /// The same recipe with the changes that wait to be played. The host keeps it for the case that
+    /// the engine fails, because nothing can be asked of the engine after that.
+    ///
+    /// # Errors
+    ///
+    /// When the timeline is too long for a JavaScript number, after thousands of years.
+    #[wasm_bindgen(js_name = replayAhead, unchecked_return_type = "Replay")]
+    pub fn replay_ahead(&self) -> Result<JsValue, JsError> {
+        to_js(&self.session.replay_ahead())
+    }
+
+    /// The moment that the next chunk starts at, in samples.
+    #[wasm_bindgen(getter)]
+    #[must_use]
+    pub fn time(&self) -> f64 {
+        self.session.time().0 as f64
+    }
 }
 
 #[wasm_bindgen]

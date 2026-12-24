@@ -110,7 +110,8 @@ Listeners can save their own scenes.
   - **As a finished piece:** starts from silence and builds up. Long notes already sounding start again with their normal attack; earlier bells, leads and percussion are left out. At the end no new notes begin, held notes are released, noise fades, and the effects ring out until nearly silent. The file is therefore longer than the selection.
 - **Separate tracks:** the command-line renderer can also write one audio file per sound element, plus one each for the reverb and the three echoes. Together they add up to the mix before the master's effects and limiter. An element that changes instrument stays in one file. The page may offer this in a later version.
 - **Replay file:** the page can save the recipe of the whole timeline, usually a few kilobytes: its seed, settings and every change the listener made. The command-line renderer turns it into audio, separate tracks or MIDI, in full or for a stretch. The same version of the engine is needed for the same music.
-- Long recordings are written to browser storage as they go, not held in memory.
+- **If the engine fails,** the page offers to reload, to save a replay file that leads to the fault, and to start a new piece with the listener's settings. The file says nothing about the listener or the browser.
+- Long recordings are written to browser storage as they go, not held in memory. One is kept until the listener discards it.
 
 ## Running in the background
 

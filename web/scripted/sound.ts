@@ -177,6 +177,18 @@ export class ScriptedSound implements Sound {
     });
   }
 
+  forget(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  /** Stops working, with a report or without. */
+  fail(canReport: boolean): void {
+    this.#since = undefined;
+    const reason = 'the script says so';
+    const saveReport = () => Promise.resolve('soundscape-2026-01-05-0907.json');
+    this.#listener.onFailure(canReport ? { reason, saveReport } : { reason });
+  }
+
   /** What a media key does while the tab is hidden, from a moment in seconds. */
   seekWhileHidden(seconds: number): void {
     this.#ask(seconds * SAMPLE_RATE, true);

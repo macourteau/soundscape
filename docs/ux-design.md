@@ -12,6 +12,10 @@ The next 15 seconds show planned notes for bells, leads, bass and percussion onl
 
 "Save a stretch" offers one choice besides the format: "As heard" (default) or "As a finished piece". The prototype does not show it.
 
+After "Download", a recording stays on offer with the question "Did the file arrive?" until it is discarded, because the browser does not say whether a download was cancelled or blocked. Another recording cannot begin before that.
+
+If the engine fails, a panel over the lower controls, where the seek question also appears, offers "Reload", "Save a report" and "Start a new piece". An unsaved recording is offered first. The report is a replay file with the moment and the reason of the failure.
+
 Considered and dropped: the woven cloth, lines linking rows to controls, and an idle mode that hides the controls.
 
 ## Rules

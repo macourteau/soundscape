@@ -1,7 +1,7 @@
 import type { SeekChoice, SoundElement } from '../../audio/messages';
 import { keepsNotes } from '../state/controls';
 import type { LevelCurve } from '../state/levels';
-import type { ChangeMark } from '../state/marks';
+import { type ChangeMark, marksBetween } from '../state/marks';
 import type { Score } from '../state/score';
 import { fillShapes } from './fill';
 import { ROWS, type Rows } from './layout';
@@ -50,7 +50,7 @@ export function previewOfChoice(
 ): Preview {
   const { score, levels } = known;
   if (choice === 'replayChanges') return { score, levels, from, to, manner: 'exact' };
-  const marks = known.marks.filter(({ start }) => start >= from && start <= to);
+  const marks = marksBetween(known.marks, from, to);
   const changes = marks.flatMap(({ changes }) => changes);
   const changed = new Set(
     changes.flatMap((change) => ('level' in change ? [change.level.element] : [])),

@@ -7,7 +7,7 @@ use std::{
 };
 
 use soundscape_engine::{scenes::Scene, time::SampleTime};
-use soundscape_session::{Command as Request, Replay, Session};
+use soundscape_session::{Command as Request, Failure, Replay, Session};
 
 /// An empty folder for one test.
 fn folder(name: &str) -> PathBuf {
@@ -197,6 +197,26 @@ fn replay_file_of_another_engine_is_rendered_with_a_warning() {
     let mix = |name: &str| fs::read(folder.join(name).join("mix.wav")).expect("the mix");
     assert!((seconds(&mix("same")) - 8.0).abs() < 0.003);
     assert!(mix("same") == mix("older"), "the same music");
+}
+
+#[test]
+fn replay_file_of_a_failure_goes_on_past_it() {
+    let folder = folder("failure");
+    let mut replay = played();
+    replay.failure = Some(Failure {
+        time: SampleTime(9 * 48_000),
+        reason: "too loud".to_owned(),
+    });
+    save(&replay, folder.join("failure.json"));
+    let output = soundscape(&folder, "render --midi --mix --replay failure.json");
+    assert!(output.status.success(), "{output:?}");
+    let report = String::from_utf8(output.stderr).expect("a text");
+    assert!(
+        report.contains("Playback failed after 0:09: too loud"),
+        "{report}"
+    );
+    let mix = fs::read(folder.join("failure/mix.wav")).expect("the mix");
+    assert!((seconds(&mix) - 29.0).abs() < 0.003);
 }
 
 #[test]

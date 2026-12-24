@@ -23,8 +23,15 @@ interface TimelineRecord {
 
 /** A timeline as it was saved last. */
 export interface SavedTimeline extends TimelineRecord {
-  /** The snapshot at its position. */
-  snapshot: Uint8Array;
+  /** The snapshot at its position, unless it is missing. */
+  snapshot: Uint8Array | undefined;
+}
+
+/** The settings that a new timeline begins with. */
+export interface Settings {
+  controls: ControlChange[];
+  /** The name of the scene they belong to, if it is known. */
+  scene?: string | undefined;
 }
 
 /**
@@ -56,7 +63,6 @@ export class TimelineStorage {
     if (!timeline) return undefined;
     const snapshots = transaction.objectStore(SNAPSHOTS);
     const snapshot = await get<Uint8Array>(snapshots, timeline.position);
-    if (!snapshot) throw new Error('the saved timeline has no snapshot');
     return { ...timeline, snapshot };
   }
 
@@ -69,6 +75,38 @@ export class TimelineStorage {
    * same step.
    */
   async write(build: string, save: SaveRecord, replace: boolean): Promise<void> {
+    const [transaction, done] = this.#begin();
+    const { history, position, settings, scene, snapshot } = save;
+    const snapshots = transaction.objectStore(SNAPSHOTS);
+    if (replace) snapshots.clear();
+    if (snapshot) snapshots.put(snapshot, position);
+    for (const id of save.removed) snapshots.delete(id);
+    const timeline: TimelineRecord = { build, settings, scene, history, position };
+    transaction.objectStore(TIMELINE).put(timeline, 0);
+    await done;
+  }
+
+  /**
+   * Forgets the timeline, so that the next visit begins another one with these settings, or with
+   * those that were saved.
+   */
+  async forget(settings?: Settings): Promise<void> {
+    const [transaction, done] = this.#begin();
+    const timelines = transaction.objectStore(TIMELINE);
+    const saved = await get<TimelineRecord>(timelines, 0);
+    transaction.objectStore(SNAPSHOTS).clear();
+    const kept = settings ?? { controls: saved?.settings ?? [], scene: saved?.scene };
+    // No engine wrote it, so none goes on from it.
+    const timeline: TimelineRecord = {
+      ...{ build: '', settings: kept.controls, scene: kept.scene },
+      ...{ history: new Uint8Array(), position: 0 },
+    };
+    timelines.put(timeline, 0);
+    await done;
+  }
+
+  /** Begins to write. The promise settles once everything is written, or nothing. */
+  #begin(): [IDBTransaction, Promise<void>] {
     const transaction = this.#database.transaction([TIMELINE, SNAPSHOTS], 'readwrite');
     const done = new Promise<void>((resolve, reject) => {
       transaction.oncomplete = () => {
@@ -78,14 +116,7 @@ export class TimelineStorage {
         reject(transaction.error ?? new Error('the browser gave up saving'));
       };
     });
-    const { history, position, settings, scene, snapshot } = save;
-    const snapshots = transaction.objectStore(SNAPSHOTS);
-    if (replace) snapshots.clear();
-    if (snapshot) snapshots.put(snapshot, position);
-    for (const id of save.removed) snapshots.delete(id);
-    const timeline: TimelineRecord = { build, settings, scene, history, position };
-    transaction.objectStore(TIMELINE).put(timeline, 0);
-    await done;
+    return [transaction, done];
   }
 }
 

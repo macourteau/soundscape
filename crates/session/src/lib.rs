@@ -25,5 +25,5 @@ pub use message::{
     Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState, SeekChoice,
     SeekProgress, Timeline, Update,
 };
-pub use replay::{ENGINE_VERSION, Replay};
+pub use replay::{ENGINE_VERSION, Failure, Replay};
 pub use session::{OpenError, Session, Work};

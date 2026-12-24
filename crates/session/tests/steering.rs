@@ -254,6 +254,66 @@ fn scene_chosen_again_takes_back_what_was_changed_since() {
     assert_eq!(marks(&host), begun, "nothing was left to change");
 }
 
+fn is_asking(host: &Host) -> bool {
+    host.last(|update| match update {
+        Update::Seek(seek) => Some(seek.is_some_and(|seek| seek.asking)),
+        _ => None,
+    })
+}
+
+#[test]
+fn what_was_set_at_the_target_itself_is_in_force_there() {
+    for target in [0, 3] {
+        // Keeping the settings of another scene logs them at the target.
+        let mut host = Host::new(sparse());
+        host.play(5);
+        host.tell(change_scene());
+        host.play(2);
+        let mut host = sought(host, target, SeekChoice::KeepCurrent);
+        host.play(1);
+        let kept = at_once(target, mine());
+
+        host.seek(target);
+        assert!(!is_asking(&host), "nothing changed since");
+        host.play(FADED);
+        host.assert_sounds_like(sparse(), &kept, 2);
+        assert_eq!(scene(&host), ("Mine".to_owned(), false));
+
+        host.set(tempo(90));
+        host.play(1);
+        host.seek(target);
+        assert!(is_asking(&host));
+        host.choose(SeekChoice::RestoreEarlier);
+        host.play(FADED);
+        host.assert_sounds_like(sparse(), &kept, 4);
+        assert_eq!(scene(&host), ("Mine".to_owned(), false));
+
+        // A hidden tab cannot be asked, and offers the same settings later.
+        host.set(tempo(90));
+        host.play(1);
+        host.seek_hidden(target);
+        host.play(1);
+        host.choose(SeekChoice::RestoreEarlier);
+        host.play(FADED);
+        host.assert_sounds_like(sparse(), &kept, 6);
+        assert_eq!(scene(&host), ("Mine".to_owned(), false));
+    }
+}
+
+#[test]
+fn timeline_remembers_the_scene_it_began_in() {
+    let mut host = Host::new(sparse());
+    host.tell(change_scene());
+    host.tell(Command::CancelSceneChange);
+    assert_eq!(scene(&host), (SPARSE.to_owned(), false));
+    host.play(5);
+    host.tell(change_scene());
+    host.play(1);
+    let host = sought(host, 0, SeekChoice::KeepCurrent);
+    let begun = [(0, SPARSE.to_owned()), (0, "Mine".to_owned())];
+    assert_eq!(marks(&host), begun);
+}
+
 /// The listener stays with the moment at 10 seconds, and playback has come to 20.
 fn while_staying() -> (Host, Moment) {
     let mut host = Host::new(sparse());
@@ -323,6 +383,16 @@ fn moving_on_is_replayed_but_not_taken_elsewhere() {
     replayed.assert_sounds_like(sparse(), &course(10, move_on), 10);
     let mut kept = sought(start(), 5, SeekChoice::KeepCurrent);
     kept.assert_sounds_like(sparse(), UNCHANGED, 10);
+
+    // Nor when the settings are only chosen later.
+    let mut late = start();
+    late.seek_hidden(5);
+    late.play(FADED);
+    late.choose(SeekChoice::KeepCurrent);
+    late.assert_sounds_like(sparse(), UNCHANGED, 10);
+    for host in [&kept, &late] {
+        assert_eq!(temperature(host).now, sparse().temperature);
+    }
 }
 
 #[test]

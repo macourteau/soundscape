@@ -1,8 +1,14 @@
 import type { Command, ControlChange, Opening, Update } from '../../audio/messages';
-import { type Files, SAMPLE_RATE, type Sound, type StartSound } from '../session/sound';
+import {
+  type Failure,
+  type Files,
+  SAMPLE_RATE,
+  type Sound,
+  type StartSound,
+} from '../session/sound';
 import { readStored, store } from '../storage';
 import { ControlSender } from './command-sender';
-import { controlName, type Controls, middle } from './controls';
+import { allChanges, controlName, type Controls, middle } from './controls';
 import { Hearing } from './heard';
 import { type LevelCurve, levelCurve } from './levels';
 import { type ChangeMark, changeMarks } from './marks';
@@ -24,7 +30,7 @@ export class SoundModel {
   readonly hasBegun = new Store(false);
   readonly volume = new Store(readStored('volume', isVolume) ?? DEFAULT_VOLUME);
   /** Why the sound stopped working. */
-  readonly failure = new Store<string | undefined>(undefined);
+  readonly failure = new Store<Failure | undefined>(undefined);
   /** Where the timeline comes from, once the session has started. */
   readonly opening = new Store<Opening | undefined>(undefined);
   /** Why the timeline is not saved. */
@@ -53,9 +59,8 @@ export class SoundModel {
       onNotSaving: (reason) => {
         this.notSaving.set(reason);
       },
-      onFailure: (reason) => {
-        this.playing.set(false);
-        this.failure.set(reason);
+      onFailure: (failure) => {
+        this.#fail(failure);
       },
     });
     this.#sound.setVolume(this.volume.value);
@@ -130,6 +135,14 @@ export class SoundModel {
     return this.#deliver(++this.#lastCommand, command);
   }
 
+  /** Forgets the timeline. The page begins another one with the same settings when it is reloaded. */
+  async forget(): Promise<void> {
+    const { controls, scene } = this.session.value;
+    await this.#sound.forget(
+      controls && { controls: allChanges(controls), scene: scene?.name ?? undefined },
+    );
+  }
+
   /** Brings the state up to what is heard now. */
   catchUp(): void {
     const heard = this.#hearing.take(this.#sound.playedFrames, this.playing.value);
@@ -175,9 +188,14 @@ export class SoundModel {
   }
 
   readonly #reportFailure = (error: unknown): void => {
-    this.playing.set(false);
-    this.failure.set(error instanceof Error ? error.message : String(error));
+    this.#fail({ reason: error instanceof Error ? error.message : String(error) });
   };
+
+  /** Keeps the first failure. Those that follow come from it. */
+  #fail(failure: Failure): void {
+    this.playing.set(false);
+    this.failure.update((first) => first ?? failure);
+  }
 }
 
 /** What is derived from one state of the timeline, each part when it is first needed. */

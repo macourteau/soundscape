@@ -4,7 +4,7 @@ mod common;
 
 use common::{Host, SECOND, SEED, brightness, level, play_block, sparse, tempo};
 use soundscape_engine::{Engine, element::Element, event::TimedEvent, scenes::Scene};
-use soundscape_session::{Command, Reach, Replay, SceneMark, SeekChoice, Update};
+use soundscape_session::{Command, LoggedChange, Reach, Replay, SceneMark, SeekChoice, Update};
 
 fn change_scene(name: &str) -> Command {
     Command::ChangeScene {
@@ -110,6 +110,12 @@ fn replay_leaves_out_what_was_not_played() {
         name: Some("Sparse".to_owned()),
     };
     assert_eq!(replay.scenes, [first]);
+
+    // They lead on to what comes next.
+    let ahead = host.session.replay_ahead();
+    assert_eq!((ahead.length, ahead.scenes.len()), (replay.length, 2));
+    let waiting = |logged: &LoggedChange| logged.time == replay.length;
+    assert!(ahead.changes.len() > 1 && ahead.changes.iter().all(waiting));
 
     // Changes that wait to be replayed after a seek are still to come.
     host.play(5);

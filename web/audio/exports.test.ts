@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { MemoryFolder, samplesOf } from './memory-folder';
 import type { Command, ControlChange } from './messages';
-import { replayText } from './replay-file';
+import { failureReport, replayText } from './replay-file';
 import {
   initSync,
   LiveRecording,
@@ -213,6 +213,26 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
   expectSame(first, 0, 2 * SECOND, 12 * SECOND);
   const reopened = length - last.length * CHUNK;
   expectSame(last, reopened, reopened, length - 2 * SECOND);
+});
+
+test('the report of a failure leads the command line past it', { timeout: 60_000 }, async () => {
+  const session = new LiveSession(SEED, [], false);
+  play(session, 4);
+  // This may be what the engine fails at.
+  session.execute({ setControl: { tempo: 97_000 } });
+  const { time } = session;
+  const { file } = failureReport(session.replayAhead(), time, 'too loud');
+
+  const { files, said } = render('replay', await file.text(), []);
+  expect(said).toContain('Playback failed after 0:04: too loud');
+  // The cause can lie in notes that were planned ahead.
+  const frames = samplesOf(files.get('mix.wav') ?? new Uint8Array()).length / 2;
+  expect(frames).toBe(time + 20 * SECOND);
+
+  // The change counts, as it would have in the page.
+  play(session, 25);
+  const page = save(session, [0, time + 20 * SECOND], 'midi', 'asHeard').folder;
+  expect([...(files.get('notes.mid') ?? [])]).toEqual([...page.read('notes.mid')]);
 });
 
 test('a stretch as heard holds what the listener heard', () => {
