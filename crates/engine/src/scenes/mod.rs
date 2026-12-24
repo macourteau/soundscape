@@ -3,6 +3,7 @@
 mod controls;
 mod course;
 mod steering;
+mod values;
 
 pub use controls::{
     Amount, AmountOutOfRange, BassStyle, ControlChange, ControlError, Controls, LevelRange,
@@ -12,29 +13,44 @@ pub use course::{Course, Moment, Temperature};
 pub(crate) use course::{HARMONY_LEAVES, INSTRUMENTS_LEAVE, Pull};
 pub use steering::{Change, Setting, Steering};
 
-use crate::{
-    element::{Element, PerElement},
-    harmony::{Mode, PitchClass},
-    instruments::InstrumentSet,
-    time::Tempo,
-};
-
 /// A named value for every control, with the instruments each element may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scene {
     /// The default: mostly texture, with a loose pulse and few events.
     Everyday,
+    /// Drone, pads and tuned noise, with very few events.
+    Still,
+    /// A clear pulse, a plucked bass, and percussion in stretches.
+    Pulse,
+    /// Bells and glassy leads over a light bass.
+    Glass,
+    /// Dark, low and slow, with long bass notes.
+    Deep,
+    /// Stronger noise, few events and no leads.
+    Cover,
 }
 
 impl Scene {
     /// Every scene.
-    pub const ALL: [Self; 1] = [Self::Everyday];
+    pub const ALL: [Self; 6] = [
+        Self::Everyday,
+        Self::Still,
+        Self::Pulse,
+        Self::Glass,
+        Self::Deep,
+        Self::Cover,
+    ];
 
     /// What the listener knows it by.
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
             Self::Everyday => "Everyday",
+            Self::Still => "Still",
+            Self::Pulse => "Pulse",
+            Self::Glass => "Glass",
+            Self::Deep => "Deep",
+            Self::Cover => "Cover",
         }
     }
 
@@ -48,31 +64,26 @@ impl Scene {
     #[must_use]
     pub fn controls(self) -> Controls {
         match self {
-            Self::Everyday => Controls {
-                levels: PerElement::from_fn(|element| match element {
-                    Element::Noise => LevelRange::between(150, 340),
-                    Element::TunedNoise => LevelRange::between(200, 450),
-                    Element::Drone => LevelRange::between(450, 680),
-                    Element::Bass => LevelRange::between(600, 600),
-                    Element::Pads => LevelRange::between(550, 800),
-                    Element::Bells => LevelRange::between(450, 700),
-                    Element::Leads => LevelRange::between(350, 600),
-                    Element::Percussion => LevelRange::between(0, 0),
-                }),
-                instruments: PerElement::from_fn(InstrumentSet::all_for),
-                brightness: Amount::permille(460),
-                tempo: Tempo::from_bpm(60),
-                eventfulness: Amount::permille(460),
-                temperature: Amount::permille(420),
-                pulse: Amount::permille(300),
-                bass_style: BassStyle::Long,
-                key: PitchClass::D,
-                mode: Mode::Dorian,
-                key_may_change: false,
-                mode_may_change: true,
-                reverb: Amount::permille(600),
-                echo: Amount::permille(350),
-            },
+            Self::Everyday => values::everyday(),
+            Self::Still => values::still(),
+            Self::Pulse => values::pulse(),
+            Self::Glass => values::glass(),
+            Self::Deep => values::deep(),
+            Self::Cover => values::cover(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_scene_is_found_by_the_name_that_the_page_sends() {
+        let names = ["Everyday", "Still", "Pulse", "Glass", "Deep", "Cover"];
+        assert_eq!(Scene::ALL.map(Scene::name), names);
+        assert_eq!(names.map(Scene::named), Scene::ALL.map(Some));
+        assert_eq!(Scene::named("everyday"), None);
+        assert_eq!(Scene::named(""), None);
     }
 }

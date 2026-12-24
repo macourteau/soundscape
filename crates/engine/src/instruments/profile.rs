@@ -163,12 +163,17 @@ impl Profile {
         -self.tide * (transport.phase(BARS) * TAU).cos() as f32
     }
 
-    /// The filter as far open as the brightness says, and by some octaves more.
-    pub(super) fn filter(&self, octaves: f32) -> LowPassResponse {
+    /// The cutoff of the filter as far open as the brightness says, and by some octaves more.
+    pub(super) fn open_cutoff(&self, octaves: f32) -> f32 {
         /// Octaves that the filter opens while the brightness goes from 0 to 1.
         const BRIGHTNESS_RANGE: f32 = 3.0;
         let octaves = octaves + (self.brightness - 0.5) * BRIGHTNESS_RANGE;
-        LowPassResponse::new(self.cutoff * octaves.exp2(), self.resonance)
+        self.cutoff * octaves.exp2()
+    }
+
+    /// The filter with its [`open_cutoff`](Self::open_cutoff).
+    pub(super) fn filter(&self, octaves: f32) -> LowPassResponse {
+        LowPassResponse::new(self.open_cutoff(octaves), self.resonance)
     }
 }
 

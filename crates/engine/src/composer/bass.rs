@@ -21,14 +21,15 @@ use crate::{
     transport::Transport,
 };
 
-/// Patterns are two bars long.
-const PATTERN: u64 = 2 * Transport::BAR;
+/// Patterns are two bars long. The percussion shares this and the next two, so that both move on
+/// together.
+pub(super) const PATTERN: u64 = 2 * Transport::BAR;
 
 /// Repeats before another pattern is chosen: about four minutes at the default tempo.
-const SECTION: u64 = 32;
+pub(super) const SECTION: u64 = 32;
 
 /// Repeats before the small change to the pattern is chosen again.
-const VARIATION: u64 = 4;
+pub(super) const VARIATION: u64 = 4;
 
 /// One repeat in this many rests after its first note.
 const REST_ONE_IN: u32 = 6;

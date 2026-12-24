@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::stage::{Held, Stage};
 use crate::{
-    element::Element, event::Velocity, harmony::Pitch, time::SampleTime, transport::Transport,
+    element::Element, event::Velocity, harmony::Pitch, instruments::Drum, time::SampleTime,
+    transport::Transport,
 };
 
 /// The unit of note values: a twelfth of a beat, which divides eighths and triplets alike.
@@ -26,7 +27,7 @@ pub(super) struct Planned {
     pub(super) tone: Tone,
 }
 
-/// Which pitch a note takes from the harmony.
+/// Which pitch a note takes, mostly from the harmony.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) enum Tone {
     /// The root of the chord.
@@ -41,6 +42,8 @@ pub(super) enum Tone {
     Anywhere(u8),
     /// This many notes of the chord above the note before.
     Steps(i8),
+    /// The note of a drum, whatever the harmony.
+    Drum(Drum),
 }
 
 /// What is known about a note when its pitch is chosen.
@@ -161,7 +164,10 @@ impl Line {
             .change_in(stage.now)
             .filter(|step| {
                 let class = sounding.note.pitch.class();
-                class != step.voicing.root && !step.voicing.open_tones().contains(class)
+                // The notes of percussion are names of drums, not pitches.
+                element != Element::Percussion
+                    && class != step.voicing.root
+                    && !step.voicing.open_tones().contains(class)
             })
             .map(|step| step.start);
         let end = stage.now.due(sounding.end);

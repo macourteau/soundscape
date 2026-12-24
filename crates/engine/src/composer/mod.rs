@@ -9,6 +9,7 @@ mod cast;
 mod echoes;
 mod held;
 mod line;
+mod percussion;
 mod plan;
 mod stage;
 mod tonality;
@@ -28,6 +29,7 @@ use bass::Bass;
 use cast::{Cast, Turn};
 use echoes::Echoes;
 use held::HeldParts;
+use percussion::Percussion;
 use plan::{Harmony, Wishes};
 use stage::Stage;
 use turns::Turns;
@@ -47,6 +49,7 @@ pub struct Composer {
     held: HeldParts,
     bass: Bass,
     turns: Turns,
+    percussion: Percussion,
     echoes: Echoes,
 }
 
@@ -70,6 +73,7 @@ impl Composer {
             held: HeldParts::default(),
             bass: Bass::default(),
             turns: Turns::default(),
+            percussion: Percussion::default(),
             echoes: Echoes::default(),
         }
     }
@@ -135,6 +139,7 @@ impl Composer {
         self.held.play(&mut stage);
         self.bass.play(&mut stage);
         self.turns.play(&mut stage, &mut self.echoes);
+        self.percussion.play(&mut stage);
 
         harmony.advance(now, chance);
         self.score = Some(Score { tempo, harmony });

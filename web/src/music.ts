@@ -28,6 +28,8 @@ const INSTRUMENTS: Record<InstrumentId, readonly [SoundElement, string]> = {
   bronze: ['bells', 'Bronze'],
   softPluck: ['leads', 'Soft pluck'],
   glidingSine: ['leads', 'Gliding sine'],
+  feltDrums: ['percussion', 'Felt drums'],
+  handDrums: ['percussion', 'Hand drums'],
 };
 
 export function instrumentName(instrument: InstrumentId): string {

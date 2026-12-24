@@ -7,6 +7,7 @@
 mod bass;
 mod bells;
 mod drone;
+mod drums;
 mod gliding;
 mod harmonic;
 mod held_note;
@@ -30,6 +31,8 @@ use crate::{
     event::{Note, NoteId},
     music::Music,
 };
+pub(crate) use drums::Drum;
+use drums::Drums;
 use gliding::Gliding;
 use harmonic::Harmonic;
 use noise::Noise;
@@ -105,11 +108,15 @@ pub enum InstrumentId {
     SoftPluck,
     /// A sine that glides from note to note.
     GlidingSine,
+    /// Felt mallets on a large drum, muted wood and a slow brush.
+    FeltDrums,
+    /// Fingers on a small drum, and a quicker brush.
+    HandDrums,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -124,6 +131,8 @@ impl InstrumentId {
         Self::Bronze,
         Self::SoftPluck,
         Self::GlidingSine,
+        Self::FeltDrums,
+        Self::HandDrums,
     ];
 
     /// What the instrument is made of.
@@ -144,6 +153,8 @@ impl InstrumentId {
             Self::Bronze => &bells::BRONZE,
             Self::SoftPluck => &leads::SOFT_PLUCK,
             Self::GlidingSine => &leads::GLIDING_SINE,
+            Self::FeltDrums => &drums::FELT_DRUMS,
+            Self::HandDrums => &drums::HAND_DRUMS,
         }
     }
 
@@ -182,6 +193,7 @@ impl InstrumentId {
                 AnyInstrument::Struck(Struck::default())
             }
             Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
+            Self::FeltDrums | Self::HandDrums => AnyInstrument::Drums(Drums::default()),
         }
     }
 }
@@ -205,6 +217,8 @@ pub enum AnyInstrument {
     Struck(Struck),
     /// One tone that glides from note to note.
     Gliding(Gliding),
+    /// Struck drums and a brush.
+    Drums(Drums),
 }
 
 impl AnyInstrument {
@@ -217,6 +231,7 @@ impl AnyInstrument {
             Self::Harmonic(harmonic) => harmonic,
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
+            Self::Drums(drums) => drums,
         }
     }
 
@@ -228,6 +243,7 @@ impl AnyInstrument {
             Self::Harmonic(harmonic) => harmonic,
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
+            Self::Drums(drums) => drums,
         }
     }
 }
