@@ -33,12 +33,21 @@ pub(crate) struct Split {
     pub(crate) high: [f32; 2],
 }
 
+/// The cutoff, given in hertz, as the equations of the filter need it. It makes up for the way in
+/// which a digital filter squeezes all frequencies into half the sample rate.
+pub(crate) fn warped(cutoff: f32) -> f64 {
+    (PI * f64::from(cutoff) / f64::from(SAMPLE_RATE)).tan()
+}
+
 impl StateVariable {
     /// A silent filter. `cutoff` is in hertz, from 10 to 20000. `q` is the height of the peak there,
     /// from 0.5 to 20.
     pub(crate) fn new(cutoff: f32, q: f32) -> Self {
-        let warped = (PI * f64::from(cutoff) / f64::from(SAMPLE_RATE)).tan();
-        let damping = 1.0 / f64::from(q);
+        Self::from_prototype(warped(cutoff), 1.0 / f64::from(q))
+    }
+
+    /// A silent filter from a cutoff that is already [`warped`], and the damping, which is 1 / Q.
+    pub(crate) fn from_prototype(warped: f64, damping: f64) -> Self {
         let first = 1.0 / (1.0 + warped * (warped + damping));
         Self {
             damping,
@@ -56,16 +65,23 @@ impl StateVariable {
         };
         for c in 0..2 {
             let input = f64::from(input[c]);
-            let (first, second) = (self.first[c], self.second[c]);
-            let rest = input - second;
-            let band = self.gains[0] * first + self.gains[1] * rest;
-            let low = second + self.gains[1] * first + self.gains[2] * rest;
-            self.first[c] = 2.0 * band - first;
-            self.second[c] = 2.0 * low - second;
+            let [band, low] = self.step(c, input);
             split.low[c] = low as f32;
             split.high[c] = (input - self.damping * band - low) as f32;
         }
         split
+    }
+
+    /// Moves one channel on by a sample, and returns what lies around the cutoff and what lies
+    /// below it. With the input, they add up to any curve of second order.
+    pub(crate) fn step(&mut self, channel: usize, input: f64) -> [f64; 2] {
+        let (first, second) = (self.first[channel], self.second[channel]);
+        let rest = input - second;
+        let band = self.gains[0] * first + self.gains[1] * rest;
+        let low = second + self.gains[1] * first + self.gains[2] * rest;
+        self.first[channel] = 2.0 * band - first;
+        self.second[channel] = 2.0 * low - second;
+        [band, low]
     }
 
     /// Ends a fade far below hearing. Call it once per block: testing every sample would nearly
