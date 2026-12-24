@@ -73,3 +73,17 @@ impl Scene {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_scene_is_found_by_the_name_that_the_page_sends() {
+        let names = ["Everyday", "Still", "Pulse", "Glass", "Deep", "Cover"];
+        assert_eq!(Scene::ALL.map(Scene::name), names);
+        assert_eq!(names.map(Scene::named), Scene::ALL.map(Some));
+        assert_eq!(Scene::named("everyday"), None);
+        assert_eq!(Scene::named(""), None);
+    }
+}
