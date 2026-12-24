@@ -37,7 +37,7 @@ use drums::Drums;
 use gliding::Gliding;
 use harmonic::Harmonic;
 use noise::Noise;
-pub use profile::{Drift, PARTIALS, Partial, Profile, harmonics};
+pub use profile::{Drift, PARTIALS, Partial, Profile, Waves, harmonics};
 use struck::Struck;
 use tuned_noise::TunedNoise;
 

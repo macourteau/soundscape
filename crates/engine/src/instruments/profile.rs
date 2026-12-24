@@ -30,6 +30,22 @@ pub struct Profile {
     ///
     /// Sound sways or trembles at this rate. Keep it below 1, or for noise far above 10.
     pub detune: f32,
+    /// How much breath surrounds the first partials, next to their own strength, from 0 to 1.
+    pub air: f32,
+    /// How far the partials are those of a pulse wave whose width moves slowly, from 0, not at all,
+    /// to 1.
+    pub narrowing: f32,
+    /// The waveforms that a filtered sound starts from, in place of the partials.
+    pub waves: Waves,
+    /// How hard each voice is driven into a soft curve. At 0 it stays clean. The same drive bends
+    /// every instrument equally, whatever its [`level`](Self::level).
+    pub drive: f32,
+    /// How uneven that curve is, from 0. An uneven one adds even harmonics.
+    pub offset: f32,
+    /// How far the voices differ from each other in pitch and filter, and wander, from 0 to 1.
+    pub tolerance: f32,
+    /// Seconds until a glide from one note to the next has almost arrived.
+    pub glide: f32,
 
     /// Frequency in hertz above which partials get weaker, at medium brightness.
     pub cutoff: f32,
@@ -73,6 +89,13 @@ impl Profile {
         release: 0.5,
         partials: harmonics(&[1.0]),
         detune: 0.0,
+        air: 0.0,
+        narrowing: 0.0,
+        waves: Waves::NONE,
+        drive: 0.0,
+        offset: 0.0,
+        tolerance: 0.0,
+        glide: 0.35,
         cutoff: 20_000.0,
         resonance: 0.7,
         sweep: 0.0,
@@ -141,6 +164,19 @@ impl Profile {
                 }
             }),
             detune: line(from.detune, to.detune),
+            air: line(from.air, to.air),
+            narrowing: line(from.narrowing, to.narrowing),
+            waves: Waves {
+                sawtooth: line(from.waves.sawtooth, to.waves.sawtooth),
+                triangle: line(from.waves.triangle, to.waves.triangle),
+                pulse: line(from.waves.pulse, to.waves.pulse),
+                pulse_width: line(from.waves.pulse_width, to.waves.pulse_width),
+                movement: line(from.waves.movement, to.waves.movement),
+            },
+            drive: line(from.drive, to.drive),
+            offset: line(from.offset, to.offset),
+            tolerance: line(from.tolerance, to.tolerance),
+            glide: ratio(from.glide, to.glide),
             cutoff: ratio(from.cutoff, to.cutoff),
             resonance: line(from.resonance, to.resonance),
             sweep: line(from.sweep, to.sweep),
@@ -212,6 +248,32 @@ impl Drift {
         motion_time: 0.0,
         tide: 0.0,
         echo_send: 0.0,
+    };
+}
+
+/// How strong each waveform is in a filtered sound.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Waves {
+    /// Every harmonic.
+    pub sawtooth: f32,
+    /// Odd harmonics that get weaker quickly.
+    pub triangle: f32,
+    /// The harmonics that its width leaves.
+    pub pulse: f32,
+    /// Share of a cycle that the pulse is high, from 0 to 0.5, which is a square.
+    pub pulse_width: f32,
+    /// How far that share moves by itself to either side.
+    pub movement: f32,
+}
+
+impl Waves {
+    /// Silence.
+    pub const NONE: Self = Self {
+        sawtooth: 0.0,
+        triangle: 0.0,
+        pulse: 0.0,
+        pulse_width: 0.5,
+        movement: 0.0,
     };
 }
 

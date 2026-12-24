@@ -14,9 +14,6 @@ use crate::{
     music::Music,
 };
 
-/// Seconds until a glide has almost reached its note.
-const GLIDE: f32 = 0.35;
-
 /// Below this level, 40 dB below its peak, a phrase is over, and the next note starts at its own
 /// pitch.
 const PHRASE_OVER: f32 = 0.01;
@@ -74,9 +71,9 @@ impl Instrument for Gliding {
         let samples = out.left.len();
         let mut pitch = self.pitch.value();
         let mut gain = self.gain;
-        let target = self.pitch.towards(self.note, GLIDE, samples);
+        let target = self.pitch.towards(self.note, profile.glide, samples);
         self.gain = self.envelope.advance(samples)
-            * self.strength.towards(self.velocity, GLIDE, samples)
+            * self.strength.towards(self.velocity, profile.glide, samples)
             * (MELLOW / target).min(1.0).sqrt();
         let pitch_step = (target - pitch) / samples as f32;
         let gain_step = (self.gain - gain) / samples as f32;
