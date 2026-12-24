@@ -6,8 +6,8 @@
 //! would make its upper partials tremble. The filter is a gain for each partial.
 //!
 //! Voices can differ a little in pitch and filter, and go through a curve one by one. The curve
-//! would turn a chord into tones between its notes. Noise around the first partials, the breath of a
-//! flute, belongs to the voice as well and goes the same way.
+//! would turn a chord into tones between its notes. Noise around the first partials, the breath of
+//! a flute, belongs to the voice as well and goes the same way.
 
 use std::{
     array,
@@ -47,11 +47,12 @@ const OCTAVES_APART: f32 = 0.12;
 const WANDERING: f32 = 12.0;
 
 /// Width in hertz of the breath around a partial. Narrower bands flutter more.
-const WIDTH: f32 = 200.0;
+const BREATH_WIDTH: f32 = 200.0;
 
-/// The first of the noises from [`white`] that breath is made of. Notes take turns with the 128 from
-/// here on, so that those that sound together, in whatever element, have a breath of their own.
-const SOURCES: u8 = 128;
+/// The first of the noises from [`white`] that breath is made of. Notes take turns with the 128
+/// from here on, so that those that sound together, in whatever element, have a breath of their
+/// own.
+const FIRST_SOURCE: u8 = 128;
 
 /// The instrument.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -185,7 +186,7 @@ fn pulse(swell: f32, narrowing: f32) -> impl Fn(f32) -> f32 {
     }
 }
 
-/// Keeps breath out of the lowest range, where a band as wide as [`WIDTH`] is a rumble.
+/// Keeps breath out of the lowest range, where a band as wide as [`BREATH_WIDTH`] is a rumble.
 fn above_rumble(hertz: f32) -> f32 {
     (1.0 + (150.0 / hertz).powi(4)).recip()
 }
@@ -207,7 +208,7 @@ impl Voice {
         // A voice that still sounds keeps its phases, so that taking it over cannot click.
         let fresh = self.note.is_silent();
         self.note.start(note, profile);
-        self.breath.source = SOURCES + (note.id.0 % 128) as u8;
+        self.breath.source = FIRST_SOURCE + (note.id.0 % 128) as u8;
         self.sweep = 1.0;
         let chance = Chance::new(note.id.0);
         let random = |partial: usize, purpose| {
@@ -294,7 +295,7 @@ impl Breath {
         }
         let shares = hertz.map(|hertz| AS_LOUD * above_rumble(hertz));
         let gains = gains.map(|row| array::from_fn(|band| row[band] * shares[band]));
-        let tuning = Tuning::new(hertz.map(f64::from), WIDTH);
+        let tuning = Tuning::new(hertz.map(f64::from), BREATH_WIDTH);
         self.bands.render(&noise[..samples], &tuning, gains, tones);
     }
 }
