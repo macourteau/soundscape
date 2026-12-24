@@ -191,6 +191,26 @@ fn percussion_starts_soon_after_it_is_switched_on_and_stops_at_once() {
 }
 
 #[test]
+fn percussion_switched_on_between_two_beats_still_starts_on_the_beat() {
+    let on = Scene::Pulse.controls();
+    let mut controls = on;
+    controls.levels[Element::Percussion] = Scene::Everyday.controls().levels[Element::Percussion];
+    let half_beat = on.tempo.samples_per_beat() / 2.0;
+    for seconds in 20..32 {
+        let mut desk = Desk::new(3, controls);
+        desk.play(seconds);
+        desk.apply(level(Element::Percussion, 600)).play(20);
+        let strokes = strokes(&desk);
+        assert_ne!(strokes, []);
+        for stroke in strokes {
+            let beats = stroke.start as f64 / half_beat;
+            let from_grid = (beats - beats.round()).abs() * half_beat;
+            assert!(from_grid <= 1.0, "on at {seconds} s: {stroke:?}");
+        }
+    }
+}
+
+#[test]
 fn stretch_begins_and_ends_sparsely() {
     let controls = Scene::Pulse.controls();
     let pattern = pattern(&controls);

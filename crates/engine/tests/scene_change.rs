@@ -2,8 +2,6 @@
 
 mod common;
 
-use std::thread;
-
 use common::{SECOND, Transcript, amount, everything, listener};
 use soundscape_engine::{
     Engine,
@@ -209,7 +207,8 @@ fn glide_to(engine: &mut Engine, controls: &Controls) {
     }
 }
 
-/// Goes to a scene and cancels that, goes there again, and returns.
+/// Goes to a scene and cancels that, goes there again, and returns. Each scene has its own test, so
+/// that they run side by side.
 fn visit(scene: Scene) {
     let everyday = Scene::Everyday.controls();
     let there = scene.controls();
@@ -250,14 +249,28 @@ fn visit(scene: Scene) {
 }
 
 #[test]
-fn every_scene_can_be_visited_cancelled_and_left() {
-    thread::scope(|scope| {
-        for scene in Scene::ALL {
-            if scene != Scene::Everyday {
-                scope.spawn(move || visit(scene));
-            }
-        }
-    });
+fn still_can_be_visited_cancelled_and_left() {
+    visit(Scene::Still);
+}
+
+#[test]
+fn pulse_can_be_visited_cancelled_and_left() {
+    visit(Scene::Pulse);
+}
+
+#[test]
+fn glass_can_be_visited_cancelled_and_left() {
+    visit(Scene::Glass);
+}
+
+#[test]
+fn deep_can_be_visited_cancelled_and_left() {
+    visit(Scene::Deep);
+}
+
+#[test]
+fn cover_can_be_visited_cancelled_and_left() {
+    visit(Scene::Cover);
 }
 
 #[test]

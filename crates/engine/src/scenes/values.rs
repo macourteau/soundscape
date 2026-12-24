@@ -245,7 +245,7 @@ pub(super) fn cover() -> Controls {
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
+    use std::sync::OnceLock;
 
     use super::*;
     use crate::{
@@ -271,18 +271,44 @@ mod tests {
         (heard.between(20.0, SECONDS as f32).loudness(), peak)
     }
 
+    /// Each scene has its own test, so that they run side by side.
+    fn assert_is_like_everyday(scene: Scene) {
+        static EVERYDAY: OnceLock<(f32, f32)> = OnceLock::new();
+        let (everyday, _) = *EVERYDAY.get_or_init(|| measure(Scene::Everyday));
+        let (loudness, peak) = measure(scene);
+        println!("{scene:?}: {loudness:.1} LUFS, peak {peak:.2}; Everyday: {everyday:.1} LUFS");
+        assert!((loudness - everyday).abs() < 2.0, "{loudness} {everyday}");
+        assert!(peak < 0.5, "{peak}");
+    }
+
     #[test]
-    fn scenes_are_about_as_loud_as_everyday_and_far_from_clipping() {
-        let measured = thread::scope(|scope| {
-            let running = Scene::ALL.map(|scene| scope.spawn(move || measure(scene)));
-            running.map(|scene| scene.join().expect("a measured scene"))
-        });
-        let (everyday, _) = measured[0];
-        for (scene, (loudness, peak)) in Scene::ALL.into_iter().zip(measured) {
-            println!("{scene:?}: {loudness:.1} LUFS, peak {peak:.2}");
-            assert!((loudness - everyday).abs() < 2.0, "{scene:?}: {loudness}");
-            assert!(peak < 0.5, "{scene:?}: {peak}");
-        }
+    fn everyday_is_far_from_clipping() {
+        assert_is_like_everyday(Scene::Everyday);
+    }
+
+    #[test]
+    fn still_is_about_as_loud_as_everyday() {
+        assert_is_like_everyday(Scene::Still);
+    }
+
+    #[test]
+    fn pulse_is_about_as_loud_as_everyday() {
+        assert_is_like_everyday(Scene::Pulse);
+    }
+
+    #[test]
+    fn glass_is_about_as_loud_as_everyday() {
+        assert_is_like_everyday(Scene::Glass);
+    }
+
+    #[test]
+    fn deep_is_about_as_loud_as_everyday() {
+        assert_is_like_everyday(Scene::Deep);
+    }
+
+    #[test]
+    fn cover_is_about_as_loud_as_everyday() {
+        assert_is_like_everyday(Scene::Cover);
     }
 
     #[test]
