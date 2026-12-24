@@ -114,3 +114,4 @@
 | 110 | A bell or a plucked lead counts as heard until it is 20 dB below its strike, the same time for every pitch | review | Counting half a second let 73 notes in 72 hours ring into a chord that they do not belong to. Waiting for silence would make bells rare |
 | 111 | A phrase that comes while the long echo still fades is not repeated | review | Simpler than a second memory of 32 seconds, and without a click |
 | 112 | The drums change their pattern as soon as the bass changes its style | review | Otherwise they follow the old bass for up to two bars, against decision 99 |
+| 113 | WebKit for Linux is left out of the check for gaps. The check holds for it on macOS, and for Chromium and Firefox on both | first run on Linux | The reserve there runs out for 3 to 32 ms under load, but never falls below 149 ms in the others and 176 ms in WebKit for macOS. Safari uses the macOS build |

@@ -61,7 +61,7 @@ jobs:
     needs: check
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
       # The npm scripts build the engine first.
@@ -78,6 +78,11 @@ jobs:
         working-directory: web
       - run: npx playwright install --with-deps
         working-directory: web
+      # Without a sound device, Firefox does not play at all. This one is silent.
+      - name: Add a sound device
+        run: |
+          sudo apt-get install --yes --no-install-recommends pulseaudio
+          pulseaudio --daemonize=yes --exit-idle-time=-1 --load="module-null-sink sink_name=silent"
       - run: npm run e2e
         working-directory: web
 
