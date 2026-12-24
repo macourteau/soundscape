@@ -84,7 +84,7 @@
 | 80 | Exports and recordings are written to the browser's private files and downloaded from there | implement, step 8 | An hour is about 1 GB, which does not fit in memory. Private windows without such files get an explanation |
 | 81 | Exports run in slices in the session's Worker, after playback and seeks | implement, step 8 | One hour takes under a minute, and no second engine host is needed |
 | 82 | A recording leaves out the fade around a pause and has a 20 ms join where playback jumped while paused | implement, step 8 | It holds the music without gaps or clicks |
-| 83 | Record asks "Keep the last one?" while a recording is neither downloaded nor discarded | implement, step 8 | Hours of sound must not be lost to one press |
+| 83 | Record asks "Keep the last one?" until the last recording is discarded, also after a download | implement, step 8 | Hours of sound must not be lost to one press |
 | 84 | Whether a scene change is under way comes from the session, not from a clock on the page | with step 8 | A refused or cancelled change is then never shown as going on |
 | 85 | A phrase for the long echo plays on a track of its own, whose send is open | implement, step 9b | Older notes that still ring stay out of it, without a gate |
 | 86 | One phrase in six asks for the long echo, which gives about 16 an hour in Everyday; it repeats up to three times, without feedback | implement, step 9b | Rare enough to be noticed, and it ends in silence |
@@ -106,3 +106,8 @@
 | 102 | Some hats open the send to the short echoes for themselves, in patterns with few strokes | owner's notes on the scenes | The repeats become part of the rhythm and need room |
 | 103 | The drones of Still, Pulse and Glass are instruments of their own that come and go by about 10 dB | owner's notes on the scenes | Everyday, Deep and Cover share the steady ones and stay as they are |
 | 104 | In MIDI the reverse crash is key 88, which General MIDI leaves unused | tuning | Other programs leave it out instead of playing a crash too early |
+| 105 | What was set at exactly the moment that a seek goes to is in force there, for the controls as for the scene | review | Two rules for the same moment gave one scene's sound under another's name |
+| 106 | After a failure of the engine the page offers a report and a new piece, next to reloading | owner | Reloading opens the same timeline and could fail at the same moment again |
+| 107 | The report is a replay file, still format 1, with an optional moment and reason, and with the changes that were still to come. The page keeps the recipe outside the engine, and the command line plays 20 s past the failure | review, owner's idea | A failed engine cannot be asked for anything, and it plans 15 s ahead |
+| 108 | The tests fail below 16 times real time, or when the slowest seek takes over 3.75 s; the fastest of three runs counts | review | Finds a real regression on any runner. To be tightened once the numbers of CI are known |
+| 109 | A recording, an export and a seek at once can leave a gap in Firefox when other programs take nearly every core | review | Seen once in two runs beside a render on 18 of 24 cores, never in six runs after it |
