@@ -106,14 +106,32 @@ impl Voicing {
     /// A chord that differs by one pad voice, and sometimes also by its root. `draw` picks one of
     /// the possible chords, where smoother ones are likelier. None when there is no such chord.
     pub(super) fn next(&self, aim: Aim, draw: u64) -> Option<Self> {
-        let total: u64 = self.successors(aim).map(|(_, weight)| weight).sum();
+        self.next_towards(aim, &[], draw)
+    }
+
+    /// Like [`Self::next`], but only a chord from which the harmony can go on with each of the
+    /// aims in `onward` in turn.
+    pub(super) fn next_towards(&self, aim: Aim, onward: &[Aim], draw: u64) -> Option<Self> {
+        let chords = || {
+            let chords = self.successors(aim);
+            chords.filter(|(next, _)| next.can_follow(onward))
+        };
+        let total: u64 = chords().map(|(_, weight)| weight).sum();
         let mut target = ((u128::from(draw) * u128::from(total)) >> 64) as u64;
-        self.successors(aim).find_map(|(next, weight)| {
+        chords().find_map(|(next, weight)| {
             if target < weight {
                 return Some(next);
             }
             target -= weight;
             None
+        })
+    }
+
+    /// Whether there are chords after this one that meet these aims in turn.
+    fn can_follow(&self, aims: &[Aim]) -> bool {
+        aims.split_first().is_none_or(|(&aim, later)| {
+            let mut chords = self.successors(aim);
+            chords.any(|(next, _)| next.can_follow(later))
         })
     }
 
