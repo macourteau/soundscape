@@ -3,6 +3,7 @@ name = "soundscape-cli"
 description = "Renders music to files from the command line"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [[bin]]

@@ -3,6 +3,7 @@ name = "soundscape-export"
 description = "Saves a stretch of a timeline as WAV files, stems and MIDI"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [dependencies]

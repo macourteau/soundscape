@@ -3,6 +3,7 @@ name = "soundscape-session"
 description = "Plays the engine and carries out the listener's commands"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]

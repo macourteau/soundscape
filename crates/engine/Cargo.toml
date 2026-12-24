@@ -3,6 +3,7 @@ name = "soundscape-engine"
 description = "Generates ambient music as blocks of audio and the events behind them"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [features]
