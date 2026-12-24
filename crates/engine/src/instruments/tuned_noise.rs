@@ -68,7 +68,7 @@ pub(super) const GLASSY: Definition = Definition {
 pub(super) const NIGHT_AIR: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
-        level: 0.1397,
+        level: 0.15,
         attack: 6.0,
         release: 7.0,
         partials: bands([(1.0, 1.0), (2.0, 0.5), (4.0, 0.2), (0.5, 0.8)], NO_BANDS),
@@ -87,13 +87,13 @@ pub(super) const NIGHT_AIR: Definition = Definition {
 pub(super) const AEOLIAN: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
-        level: 0.1133,
+        level: 0.125,
         attack: 6.0,
         release: 7.0,
         partials: bands(NO_BANDS, [(1.0, 0.7), (2.0, 1.0), (4.0, 0.4), (3.0, 0.6)]),
         cutoff: 1600.0,
-        motion: 0.6,
-        motion_time: 20.0,
+        motion: 0.75,
+        motion_time: 36.0,
         width: 1.0,
         reverb_send: 0.5,
         ..Profile::PLAIN
@@ -110,12 +110,12 @@ pub(super) const AEOLIAN: Definition = Definition {
 pub(super) const FROST: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
-        level: 0.1157,
+        level: 0.101,
         attack: 6.0,
         release: 7.0,
-        partials: bands(NO_BANDS, [(1.0, 0.08), (2.0, 0.5), (4.0, 1.0), (8.0, 0.5)]),
+        partials: bands(NO_BANDS, [(1.0, 0.05), (2.0, 0.3), (4.0, 1.0), (8.0, 0.5)]),
         cutoff: 3500.0,
-        motion: 0.5,
+        motion: 0.4,
         motion_time: 24.0,
         width: 1.0,
         reverb_send: 0.55,
