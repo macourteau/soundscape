@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{Definition, Drift, Instrument, Profile, held_note::HeldNote};
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
-    dsp::{spread, white},
+    dsp::{Swells, spread, white},
     element::Element,
     event::{Note, NoteId},
     music::Music,
@@ -35,11 +35,13 @@ pub(super) const BROWN: Definition = Definition {
 /// Corner frequencies of the low-pass stages whose sum is the noise. They run side by side.
 const CORNERS: [f32; 6] = [50.0, 150.0, 450.0, 1350.0, 4050.0, 12_150.0];
 
-/// The slope tilts the noise around this frequency, so that another color is as loud.
-const PIVOT: f32 = 165.0;
+/// How loud each stage is to the ear, next to the third one at the same gain, with the low-pass at
+/// [`DARK`] and without the rumble. All stages filter the same noise, so together they are about as
+/// loud as the plain sum, not that of the squares.
+const HEARD: [f32; CORNERS.len()] = [0.3, 0.7, 1.0, 1.2, 1.2, 1.2];
 
-/// Level of the noise at [`PIVOT`].
-const LEVEL: f32 = 0.611;
+/// That sum, for noise of any color.
+const LOUDNESS: f32 = 1.4;
 
 /// Corner of a further low-pass that all of the noise goes through, because the stages alone are
 /// too bright to listen to for hours. The brightness does not move it, or it would act as a volume
@@ -55,10 +57,11 @@ const RUMBLE: f32 = 45.0;
 /// Picks the noise that [`white`] returns.
 const SOURCE: u8 = 1;
 
-/// The instrument. It ignores the partials of the profile.
+/// The instrument. It ignores the partials of the profile, and its stages swell instead.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Noise {
     note: HeldNote,
+    swells: Swells,
     /// Gain at the last sample rendered.
     gain: f32,
     /// The stages, for what both sides share and for what sets them apart.
@@ -72,6 +75,22 @@ pub struct Noise {
 /// Share of the remaining distance that a low-pass stage covers per sample.
 pub(super) fn step(corner: f32) -> f32 {
     1.0 - (-TAU * corner / SAMPLE_RATE as f32).exp()
+}
+
+impl Noise {
+    /// How strong each stage is. The slope, the filter and the swells change the color of the noise
+    /// and not its loudness.
+    fn gains(&self, profile: &Profile, music: &Music) -> [f32; CORNERS.len()] {
+        let filter = profile.filter(profile.tide(music.transport));
+        let gains: [f32; CORNERS.len()] = array::from_fn(|stage| {
+            let corner = CORNERS[stage];
+            let swell = self.swells.gain(stage, profile.motion);
+            corner.powf(-profile.slope) * filter.gain(corner) * swell
+        });
+        let heard = gains.iter().zip(HEARD).map(|(gain, heard)| gain * heard);
+        let loudness: f32 = heard.sum();
+        gains.map(|gain| gain * LOUDNESS / loudness)
+    }
 }
 
 impl Instrument for Noise {
@@ -89,12 +108,11 @@ impl Instrument for Noise {
         }
         let target = self.note.advance(out.left.len());
         let gain_step = (target - self.gain) / out.left.len() as f32;
-        let filter = profile.filter(0.0);
+        self.swells.advance(profile.motion_time, out.left.len());
         let steps = CORNERS.map(step);
         let dark_step = step(DARK);
         let rumble_step = step(RUMBLE);
-        let gains = CORNERS
-            .map(|corner| LEVEL * (corner / PIVOT).powf(-profile.slope) * filter.gain(corner));
+        let gains = self.gains(profile, music);
         let shares = CORNERS.map(|corner| {
             let [near, far] = spread(profile.width * corner / (corner + COMMON));
             // As the sum and the difference of the two sides.
@@ -132,9 +150,11 @@ impl Instrument for Noise {
 
 #[cfg(test)]
 mod tests {
+    use super::BROWN;
     use crate::{
-        instruments::{InstrumentId, testing::Player},
-        test_sound::Recording,
+        audio::SAMPLE_RATE,
+        instruments::{InstrumentId, Profile, testing::Player},
+        test_sound::{Recording, spectrum},
     };
 
     fn play(brightness: f32) -> Recording {
@@ -183,5 +203,66 @@ mod tests {
         let apart = |hertz| level(&difference, hertz) - level(&heard, hertz);
         assert!(apart(60.0) < -6.0, "{}", apart(60.0));
         assert!(apart(6000.0) > -0.5, "{}", apart(6000.0));
+    }
+
+    /// Distance between the smallest and the largest of some numbers.
+    fn range(numbers: &[f32]) -> f32 {
+        let largest = numbers.iter().copied().fold(f32::MIN, f32::max);
+        largest - numbers.iter().copied().fold(f32::MAX, f32::min)
+    }
+
+    /// How much stronger the lows are than the highs, in decibels.
+    fn color(heard: &Recording) -> f32 {
+        const LENGTH: usize = 1 << 17;
+        let power = spectrum(&heard.left[..LENGTH]);
+        let bin = |hertz: usize| hertz * LENGTH / SAMPLE_RATE as usize;
+        let band = |low, high| power[bin(low)..bin(high)].iter().sum::<f64>();
+        (10.0 * (band(100, 400) / band(1000, 4000)).log10()) as f32
+    }
+
+    #[test]
+    fn swells_and_tide_move_the_color_but_not_the_loudness() {
+        // Much treble, so that there is something to move.
+        let steady = Profile {
+            cutoff: 1000.0,
+            slope: 0.4,
+            ..BROWN.profile
+        };
+        let swelling = Profile {
+            motion: 0.85,
+            motion_time: 14.0,
+            ..steady
+        };
+        let flowing = Profile {
+            tide: 2.0,
+            ..steady
+        };
+        for profile in [swelling, flowing] {
+            let mut player = Player::new(InstrumentId::Brown);
+            player.profile = profile;
+            player.press(60);
+            player.play(10.0);
+            // Four times the four bars of the tide.
+            let parts: Vec<_> = (0..16).map(|_| player.play(4.0)).collect();
+            // Steady noise already differs by 1.2 dB from part to part.
+            let colors: Vec<_> = parts.iter().map(color).collect();
+            assert!(range(&colors) > 3.0, "{colors:?}");
+            let loudness: Vec<_> = parts.iter().map(Recording::loudness).collect();
+            assert!(range(&loudness) < 1.5, "{loudness:?}");
+        }
+    }
+
+    #[test]
+    fn brightness_is_no_volume_control() {
+        let loudness = [0.0, 0.5, 1.0].map(|brightness| {
+            let mut player = Player::new(InstrumentId::Brown);
+            // So low that the whole range of the brightness closes the filter.
+            player.profile.cutoff = 700.0;
+            player.profile.brightness = brightness;
+            player.press(60);
+            player.play(8.0);
+            player.play(8.0).loudness()
+        });
+        assert!(range(&loudness) < 0.5, "{loudness:?}");
     }
 }
