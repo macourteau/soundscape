@@ -130,6 +130,8 @@ test('a timeline that fails while it is opened makes room for a new piece', asyn
   await provokeFailure(page, 180);
   await page.goto(REAL_PAGE);
   await expect(choice(page, 'Reload')).toBeVisible();
+  // It was opened, but it does not go on.
+  await expect(page.getByText('The sound has stopped working.')).toBeVisible();
   await choice(page, 'Reload').click();
   await expect(choice(page, 'Reload')).toBeVisible();
   const [, text] = await download(page, () => choice(page, 'Save a report').click());

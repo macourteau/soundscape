@@ -3,7 +3,7 @@ import type { Replay } from '../audio/wasm/soundscape_wasm';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { download } from './downloads';
 import { expectNoGaps, listenIn, paused, played } from './reports';
-import { saveTimeline, setHidden } from './saved';
+import { saveTimeline } from './saved';
 import { expect, type Page, testWithFiles as test } from './test';
 
 /** Exports and recordings of the page with the real session, down to the files that are downloaded. */
@@ -123,6 +123,19 @@ test('a recording holds what was heard, across a pause and with a jump', async (
   await expectNoGaps(page);
 });
 
+/** Moves the pointer to a moment on the timeline, given in seconds. */
+async function pointAt(page: Page, second: number): Promise<void> {
+  const timeline = page.getByRole('slider', { name: /^Timeline/ });
+  const box = await timeline.boundingBox();
+  if (!box) throw new Error('there is no timeline');
+  // From the present back to the moment.
+  for (let x = box.x + box.width - 1; x > box.x; x--) {
+    await page.mouse.move(x, box.y + box.height / 2);
+    if (Number(await timeline.getAttribute('aria-valuenow')) === second) return;
+  }
+  throw new Error(`${second} s is not on the timeline`);
+}
+
 test('playback has no gap while a stretch is saved, a recording runs and a seek is prepared', async ({
   page,
 }) => {
@@ -130,14 +143,18 @@ test('playback has no gap while a stretch is saved, a recording runs and a seek 
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
   await button(page, 'Record').click();
-  await played(page, 1);
+  // The last snapshot in storage is at 3 minutes. Just before it, nearly all of the minute since the
+  // one before has to be played, which is the most that any seek needs.
+  await played(page, 3);
   const done = download(page, async () => {
     await saveStretch(page, 'As a finished piece', 'Audio');
     await expect(cancelButton(page)).toBeVisible();
-    // The snapshot for this is in storage, and most of a minute has to be played from there.
-    await setHidden(page, true);
-    await button(page, 'Back 1 minute').click();
-    await setHidden(page, false);
+    await pointAt(page, 179);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.getByText(/^Fading to \d+ s back\.$/)).toBeVisible({ timeout: 30_000 });
+    // The export went on around the seek, and is not done yet.
+    await expect(cancelButton(page)).toBeVisible({ timeout: 100 });
   });
   const [, sound] = await done;
   expect(samplesOf(sound).length / 2 / RATE).toBeGreaterThan(181);
@@ -159,6 +176,38 @@ test('saving can be cancelled, and begun again', async ({ page }) => {
   const [name] = await download(page, () => saveStretch(page, 'As heard', 'MIDI'));
   expect(name).toMatch(/\.mid$/);
 });
+
+test('a recording that is discarded is gone, and another one can begin', async ({ page }) => {
+  await page.goto(REAL_PAGE);
+  await button(page, 'Record').click();
+  await played(page, 2);
+  await page.getByRole('button', { name: /^Stop/ }).click();
+  await expect(button(page, 'Discard')).toBeVisible();
+  expect(await countFiles(page)).toBeGreaterThan(0);
+  await button(page, 'Discard').click();
+  await expect(page.getByText('Recording discarded.')).toBeVisible();
+  await expect.poll(() => countFiles(page)).toBe(0);
+
+  await button(page, 'Record').click();
+  await expect(page.getByText('Recording what you hear.')).toBeVisible();
+  await page.getByRole('button', { name: /^Stop/ }).click();
+  await expect(page.getByText(/^Recorded \d+ s\.$/)).toBeVisible();
+  await expectNoGaps(page);
+});
+
+/** How many private files all pages have together. */
+function countFiles(page: Page): Promise<number> {
+  return page.evaluate(async () => {
+    const count = async (folder: FileSystemDirectoryHandle): Promise<number> => {
+      let files = 0;
+      for await (const entry of folder.values()) {
+        files += entry.kind === 'file' ? 1 : await count(entry);
+      }
+      return files;
+    };
+    return count(await navigator.storage.getDirectory());
+  });
+}
 
 /** The folders that pages have for their files. */
 function folders(page: Page): Promise<string[]> {
