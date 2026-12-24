@@ -378,6 +378,58 @@ fn staying_does_without_an_instrument_that_is_no_longer_allowed() {
     assert_eq!(of(end, Element::Bells), other(Element::Bells));
 }
 
+/// Controls with which only the leads have a choice of instruments.
+fn choice_of_leads(temperature: u16) -> Controls {
+    let mut controls = controls(temperature);
+    for (element, allowed) in controls.instruments.iter_mut() {
+        if element != Element::Leads {
+            *allowed = allowed.iter().take(1).collect();
+        }
+    }
+    controls
+}
+
+#[test]
+fn music_goes_from_one_instrument_to_another_in_small_steps() {
+    let mut music = Music::new(1, choice_of_leads(1000));
+    music.play(8 * HOUR);
+    let leads = music.events.iter().filter_map(|timed| match timed.event {
+        Event::Instrument {
+            element: Element::Leads,
+            instrument,
+            gradual,
+        } => Some((instrument, gradual)),
+        _ => None,
+    });
+    let leads: Vec<_> = leads.collect();
+    let mut steps = HashSet::new();
+    for pair in leads.windows(2) {
+        let [(before, _), (after, gradual)] = [pair[0], pair[1]];
+        assert!(before.leads_to(after), "{before:?} to {after:?}");
+        // Different methods hand over, also across a bridge.
+        assert_eq!(gradual, before.resembles(after), "{before:?} to {after:?}");
+        steps.insert([before, after]);
+    }
+    assert_eq!(steps.len(), 6, "there and back between four in a row");
+}
+
+#[test]
+fn moving_on_brings_an_instrument_that_is_not_near() {
+    for seed in 0..12 {
+        let mut music = Music::new(seed, choice_of_leads(0));
+        music.play(5 * MINUTE);
+        let moment = music.moment(music.end);
+        music
+            .apply(Change::Course(Course::MoveOn(moment)))
+            .play(6 * MINUTE);
+        let leads = InstrumentSet::all_for(Element::Leads).common(moment.instruments);
+        let before = leads.iter().next().expect("a lead");
+        let changes = music.instrument_changes(moment.time.0, u64::MAX);
+        let (_, _, after) = changes[0];
+        assert!(!before.leads_to(after), "{before:?} to {after:?}");
+    }
+}
+
 #[test]
 fn moving_on_leaves_the_harmony_and_three_instruments_behind() {
     let mut familiar = Vec::new();

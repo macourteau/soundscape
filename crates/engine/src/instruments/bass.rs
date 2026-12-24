@@ -2,7 +2,7 @@
 //!
 //! All are in the middle, where low sound belongs, and nearly dry.
 
-use super::{Definition, Drift, Partial, Profile, Waves, harmonics};
+use super::{Definition, Drift, Partial, Profile, Waves, harmonics, profile::sawtooth};
 use crate::element::Element;
 
 /// A soft body for long notes.
@@ -69,6 +69,33 @@ pub(super) const SUB: Definition = Definition {
         release: 2.2,
         partials: harmonics(&[1.0, 0.5, 0.28, 0.1]),
         cutoff: 240.0,
+        ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.8,
+        release: 0.5,
+        cutoff: 0.2,
+        ..Drift::NONE
+    },
+    effects: &[],
+};
+
+/// A dark sawtooth that closes slowly. It sounds nearly like [`VELVET`], which is made in another
+/// way, and so links the two kinds of bass.
+pub(super) const SLOW_ANALOGUE: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.121,
+        attack: 0.1,
+        decay: 2.0,
+        sustain: 0.79,
+        release: 1.2,
+        partials: harmonics(&sawtooth()),
+        cutoff: 195.0,
+        resonance: 0.95,
+        sweep: 1.05,
+        sweep_time: 0.95,
+        reverb_send: 0.05,
         ..Profile::PLAIN
     },
     drift: Drift {

@@ -1,4 +1,4 @@
-//! The ways from one instrument to another through others that resemble each other.
+//! The ways from one instrument to another through others that lie between them.
 
 use crate::instruments::{InstrumentId, InstrumentSet};
 
@@ -6,11 +6,11 @@ use crate::instruments::{InstrumentId, InstrumentSet};
 /// only exist on paper.
 const STEPS: usize = 3;
 
-/// Whether one instrument can turn into another. Outside of tests this is
-/// [`InstrumentId::resembles`]. They need longer ways than there are between real instruments.
+/// Whether the change from one instrument to another is a small one. Outside of tests this is
+/// [`InstrumentId::leads_to`]. They need longer ways than there are between real instruments.
 pub(super) type Alike = fn(InstrumentId, InstrumentId) -> bool;
 
-/// The instruments to turn into first on a shortest way to `goal` that uses only what is `allowed`.
+/// The instruments to change to first on a shortest way to `goal` that uses only what is `allowed`.
 /// None if the goal is too far away or out of reach.
 pub(super) fn first_steps(
     allowed: InstrumentSet,
@@ -34,7 +34,7 @@ pub(super) fn first_steps(
     None
 }
 
-/// Those of `others` that `from` cannot turn into, or all if it can turn into every one.
+/// Those of `others` that `from` does not lead to, or all if it leads to every one.
 pub(super) fn unlike(others: InstrumentSet, from: InstrumentId, alike: Alike) -> InstrumentSet {
     let unlike: InstrumentSet = others.iter().filter(|&id| !alike(id, from)).collect();
     if unlike.is_empty() { others } else { unlike }
@@ -43,7 +43,11 @@ pub(super) fn unlike(others: InstrumentSet, from: InstrumentId, alike: Alike) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{composer::bass, element::Element, scenes::BassStyle};
+    use crate::{
+        composer::bass,
+        element::Element,
+        scenes::{BassStyle, Scene},
+    };
 
     /// Instruments by their place in a row in which each one resembles its neighbours.
     fn row<const N: usize>(places: [usize; N]) -> InstrumentSet {
@@ -75,57 +79,67 @@ mod tests {
         assert_eq!(from(row([0, 2])), row([0, 2]));
     }
 
-    /// The least share of the pairs of an element of which the first instrument can turn into the
-    /// second, as a mean over the elements. It is a floor to raise and not good enough: from 0.8 on,
-    /// most changes that the music makes by itself are gradual. Leads and basses need instruments
-    /// that lie between those of different methods.
-    const FLOOR: f64 = 0.66;
+    /// The least share of the pairs of an element between which there is a way, as a mean over the
+    /// elements. Most changes that the music makes by itself are then small ones.
+    const FLOOR: f64 = 0.8;
 
-    /// Run with `--nocapture` to see the figures.
+    /// The share of the pairs of a group of which the first instrument leads to the second within
+    /// some steps, and those that no other one reaches.
+    fn connected(group: InstrumentSet) -> ([f64; 2], InstrumentSet) {
+        let ids: Vec<_> = group.iter().collect();
+        let reaches = |from, to| {
+            from != to
+                && first_steps(group.without(from), from, to, InstrumentId::leads_to).is_some()
+        };
+        let leads = |from: InstrumentId, to| from != to && from.leads_to(to);
+        let share = |connects: &dyn Fn(InstrumentId, InstrumentId) -> bool| {
+            let count = |&from: &InstrumentId| ids.iter().filter(|&&to| connects(from, to)).count();
+            let connected: usize = ids.iter().map(count).sum();
+            connected as f64 / (ids.len() * (ids.len() - 1)) as f64
+        };
+        let is_outsider = |&to: &InstrumentId| !ids.iter().any(|&from| reaches(from, to));
+        let outsiders = group.iter().filter(is_outsider).collect();
+        ([share(&leads), share(&reaches)], outsiders)
+    }
+
+    /// Run with `--nocapture` to see the figures, for each scene too.
     #[test]
     fn most_instruments_can_turn_into_others_of_their_element() {
-        use Element::{Bass, Bells, Drone, Leads, Noise, Pads, TunedNoise};
+        use Element::{Bass, Percussion};
         // Kits never turn into each other, and a bass changes only within its style.
-        let basses = [BassStyle::Long, BassStyle::Plucked].map(|style| {
-            let every = InstrumentSet::all_for(Bass).iter();
-            let suiting = every.filter(|&id| bass::suits(id, style));
-            (Bass, suiting.collect())
-        });
-        let others = [Noise, TunedNoise, Drone, Pads, Bells, Leads]
-            .map(|element| (element, InstrumentSet::all_for(element)));
+        let every = || Element::ALL.into_iter().filter(|&e| e != Percussion);
+        let in_style = |basses: InstrumentSet, style| -> InstrumentSet {
+            basses.iter().filter(|&id| bass::suits(id, style)).collect()
+        };
+        let several = |(_, group): &(Element, InstrumentSet)| group.iter().count() > 1;
+        for scene in Scene::ALL {
+            let controls = scene.controls();
+            let on = every().filter(|&element| controls.levels[element].is_on());
+            let groups = on.map(|element| match (element, controls.instruments[element]) {
+                (Bass, allowed) => (Bass, in_style(allowed, controls.bass_style)),
+                other => other,
+            });
+            for (element, group) in groups.filter(several) {
+                let ([direct, all], _) = connected(group);
+                println!("{scene:?}, {element:?}: {direct:.2} in one step, {all:.2} in {STEPS}");
+            }
+        }
+
+        let basses = [BassStyle::Long, BassStyle::Plucked]
+            .map(|style| (Bass, in_style(InstrumentSet::all_for(Bass), style)));
+        let others = every().filter(|&element| element != Bass);
+        let others = others.map(|element| (element, InstrumentSet::all_for(element)));
         let mut shares = Vec::new();
-        let mut scattered = Vec::new();
-        for (element, group) in others.into_iter().chain(basses) {
-            let ids: Vec<_> = group.iter().collect();
-            if ids.len() < 2 {
-                continue;
-            }
-            let share = |connects: &dyn Fn(InstrumentId, InstrumentId) -> bool| {
-                let pairs = ids.iter().flat_map(|&a| ids.iter().map(move |&b| (a, b)));
-                let connected = pairs.filter(|&(a, b)| a != b && connects(a, b)).count();
-                connected as f64 / (ids.len() * (ids.len() - 1)) as f64
-            };
-            let reaches = |from, to| {
-                let first = first_steps(group.without(from), from, to, InstrumentId::resembles);
-                first.is_some()
-            };
-            let is_outsider = |&to: &InstrumentId| !ids.iter().any(|&a| a != to && reaches(a, to));
-            let outsiders: Vec<_> = ids.iter().copied().filter(is_outsider).collect();
-            let [direct, all] = [share(&InstrumentId::resembles), share(&reaches)];
-            println!("{ids:?}: {direct:.2} in one step, {all:.2} in {STEPS}, not {outsiders:?}");
+        for (element, group) in others.chain(basses).filter(several) {
+            let ([direct, all], outsiders) = connected(group);
+            let [group, outsiders] = [group, outsiders].map(Vec::from);
+            println!("{group:?}: {direct:.2} in one step, {all:.2} in {STEPS}, not {outsiders:?}");
             shares.push(all);
-            if outsiders.len() > 1 {
-                scattered.push(element);
-            }
+            // An average could hide an element that has fallen apart.
+            assert!(outsiders.len() < 2, "{element:?}: {outsiders:?}");
         }
         let mean = shares.iter().sum::<f64>() / shares.len() as f64;
         println!("mean: {mean:.2}");
         assert!(mean >= FLOOR, "{mean}");
-        // An average could hide an element that has fallen apart. The leads have.
-        assert_eq!(
-            scattered,
-            [Leads],
-            "with more than one that no other reaches"
-        );
     }
 }

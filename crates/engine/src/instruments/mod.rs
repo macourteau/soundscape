@@ -44,6 +44,13 @@ use struck::Struck;
 use subtractive::Subtractive;
 use tuned_noise::TunedNoise;
 
+/// Pairs of instruments that sound nearly the same although different methods make them. One hands
+/// over to the other almost unnoticed, so this links two groups that turn into each other.
+const BRIDGES: [[InstrumentId; 2]; 2] = [
+    [InstrumentId::LongPluck, InstrumentId::SinePluck],
+    [InstrumentId::SlowAnalogue, InstrumentId::Velvet],
+];
+
 /// Time in which one instrument turns into another that it resembles.
 pub(crate) const MORPH: u64 = seconds(3 * 60);
 
@@ -138,11 +145,17 @@ pub enum InstrumentId {
     Reedy,
     /// A dark sawtooth that glides from note to note.
     GlidingString,
+    /// A soft string that is plucked slowly and rings on.
+    LongPluck,
+    /// The long pluck as a single tone, which carries a phrase from note to note.
+    SinePluck,
+    /// A bass from a dark sawtooth that closes slowly.
+    SlowAnalogue,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -166,6 +179,9 @@ impl InstrumentId {
         Self::Velvet,
         Self::Reedy,
         Self::GlidingString,
+        Self::LongPluck,
+        Self::SinePluck,
+        Self::SlowAnalogue,
     ];
 
     /// What the instrument is made of.
@@ -195,6 +211,9 @@ impl InstrumentId {
             Self::Velvet => &bass::VELVET,
             Self::Reedy => &bass::REEDY,
             Self::GlidingString => &leads::GLIDING_STRING,
+            Self::LongPluck => &leads::LONG_PLUCK,
+            Self::SinePluck => &leads::SINE_PLUCK,
+            Self::SlowAnalogue => &bass::SLOW_ANALOGUE,
         }
     }
 
@@ -211,7 +230,9 @@ impl InstrumentId {
 
     /// Whether one of the two can turn into the other while it plays: both work the same way, both
     /// hold their notes or neither does, and a partial that they share goes on while others give
-    /// way to each other. A kit cannot, because there is nothing between a drum and another one.
+    /// way to each other. A gliding tone may also come to hold its notes, because only the style of
+    /// a bass depends on that. A kit cannot, because there is nothing between a drum and another
+    /// one.
     #[must_use]
     pub fn resembles(self, other: Self) -> bool {
         let [a, b] = [self, other].map(Self::definition);
@@ -225,8 +246,19 @@ impl InstrumentId {
             && a.element != Element::Percussion
             // The two kinds of tuned noise can sound together.
             && (share_one || matches!(method, AnyInstrument::TunedNoise(_)))
-            && (a.profile.sustain > 0.0) == (b.profile.sustain > 0.0)
+            && ((a.profile.sustain > 0.0) == (b.profile.sustain > 0.0)
+                || matches!(method, AnyInstrument::Gliding(_)))
             && a.effects == b.effects
+    }
+
+    /// Whether the change from one of the two to the other is a small one: it
+    /// [`resembles`](Self::resembles) the other, or there is a bridge between them.
+    #[must_use]
+    pub fn leads_to(self, other: Self) -> bool {
+        self.resembles(other)
+            || BRIDGES
+                .iter()
+                .any(|&[a, b]| [[a, b], [b, a]].contains(&[self, other]))
     }
 
     /// Creates the instrument, silent.
@@ -243,11 +275,12 @@ impl InstrumentId {
             | Self::Rubber
             | Self::Sub
             | Self::BreathingOrgan
-            | Self::BreathingReed => AnyInstrument::Harmonic(Harmonic::default()),
-            Self::SmallGlass | Self::Bronze | Self::SoftPluck => {
+            | Self::BreathingReed
+            | Self::SlowAnalogue => AnyInstrument::Harmonic(Harmonic::default()),
+            Self::SmallGlass | Self::Bronze | Self::SoftPluck | Self::LongPluck => {
                 AnyInstrument::Struck(Struck::default())
             }
-            Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
+            Self::GlidingSine | Self::SinePluck => AnyInstrument::Gliding(Gliding::default()),
             Self::Velvet | Self::Reedy => AnyInstrument::Subtractive(Subtractive::polyphonic()),
             Self::GlidingString => AnyInstrument::Subtractive(Subtractive::gliding()),
             Self::FeltDrums | Self::HandDrums | Self::PaperDrums | Self::WoodDrums => {
@@ -450,16 +483,19 @@ mod tests {
     #[test]
     fn only_alike_instruments_turn_into_each_other() {
         use InstrumentId::{
-            Airy, BowedMetal, BreathingOrgan, BreathingReed, Bronze, Glassy, Reedy, Round,
-            SlowOrgan, SmallGlass, SoftReed, Sub, Velvet, WarmAnalogue,
+            Airy, BowedMetal, BreathingOrgan, BreathingReed, Bronze, Glassy, GlidingSine,
+            LongPluck, Reedy, Round, SinePluck, SlowAnalogue, SlowOrgan, SmallGlass, SoftPluck,
+            SoftReed, Sub, Velvet, WarmAnalogue,
         };
         let groups = [
             &[SlowOrgan, SoftReed, BreathingOrgan, BreathingReed][..],
             &[Airy, Glassy],
             &[WarmAnalogue, BowedMetal],
-            &[Round, Sub],
+            &[Round, Sub, SlowAnalogue],
             &[SmallGlass, Bronze],
             &[Velvet, Reedy],
+            &[SoftPluck, LongPluck],
+            &[SinePluck, GlidingSine],
         ];
         for a in InstrumentId::ALL {
             for b in InstrumentSet::all_for(a.definition().element).iter() {
@@ -558,6 +594,34 @@ mod tests {
                 "{id:?} to {other:?}"
             );
             assert!(tremble < 0.025, "{id:?} to {other:?}");
+        }
+    }
+
+    #[test]
+    fn two_sides_of_a_bridge_sound_nearly_the_same() {
+        /// Seconds of each stretch that is compared, just enough for [`colors`], and how many follow
+        /// a strike. By then a pluck is about 20 dB quieter.
+        const STRETCH: f32 = 0.342;
+        const STRETCHES: usize = 8;
+        /// Up to E5. The highest leads fade a little differently.
+        const HIGH: u8 = 76;
+        for pair in BRIDGES {
+            let pitches = match pair[0].definition().element {
+                Element::Bass => [31, 35, 38, 43],
+                _ => [60, 67, 76, 79],
+            };
+            for pitch in pitches {
+                let [mut one, mut other] = pair.map(Player::new);
+                one.press(pitch);
+                other.press(pitch);
+                let apart: f64 = (0..STRETCHES)
+                    .map(|_| distance(&colors(&one.play(STRETCH)), &colors(&other.play(STRETCH))))
+                    .sum();
+                let apart = apart / STRETCHES as f64;
+                println!("{pair:?} at {pitch}: {apart:.2}");
+                let limit = if pitch > HIGH { 0.2 } else { 0.15 };
+                assert!(apart < limit, "{pair:?} at {pitch}: {apart}");
+            }
         }
     }
 

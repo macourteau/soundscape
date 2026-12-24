@@ -49,7 +49,7 @@ An instrument profile holds the envelope (ADSR), harmonics or waveforms, filteri
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.
-- On the way to one that is less similar, an element may pass through up to two others that lie between. It takes one step at each change, and uses only instruments that the listener allows. "Stay like this" and "Move on" go straight to the instrument they want.
+- On the way to one that is less similar, an element may pass through up to two others that lie between. It takes one step at each change, and uses only instruments that the listener allows. A step is a morph, or a handover between two instruments that sound nearly the same. "Stay like this" and "Move on" go straight to the instrument they want.
 - Different instruments **hand over**: later notes use the incoming profile while earlier notes finish in the outgoing one. Pads hand over one voice at a time.
 - A note that is held through a morph goes along with it: its harmonics get stronger or weaker, but never change their pitch. A struck note, or one that finishes in an outgoing instrument, keeps its own envelope and harmonics.
 - At most one layer changes instrument, enters or leaves in any 4 minutes. A soft noise swell may cover the change.

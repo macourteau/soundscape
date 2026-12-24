@@ -261,9 +261,12 @@ mod tests {
 
     #[test]
     fn quick_basses_that_can_be_held_suit_both_styles() {
-        use InstrumentId::{Reedy, Round, Rubber, Sub, Velvet};
+        use InstrumentId::{Reedy, Round, Rubber, SlowAnalogue, Sub, Velvet};
         for (style, expected) in [
-            (BassStyle::Long, vec![Round, Sub, Velvet, Reedy]),
+            (
+                BassStyle::Long,
+                vec![Round, Sub, Velvet, Reedy, SlowAnalogue],
+            ),
             (BassStyle::Plucked, vec![Rubber, Velvet, Reedy]),
         ] {
             let basses = InstrumentSet::all_for(Element::Bass).iter();

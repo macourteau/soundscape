@@ -33,6 +33,58 @@ pub(super) const SOFT_PLUCK: Definition = Definition {
     effects: &[],
 };
 
+/// A string that is plucked slowly and rings for longer. With [`SINE_PLUCK`] it lies between the
+/// plucked and the gliding leads.
+pub(super) const LONG_PLUCK: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.175,
+        attack: 0.13,
+        partials: ringing(&[(1.0, 1.0, 1.0), (2.0, 0.3, 1.15), (3.0, 0.2, 1.3)]),
+        detune: 0.3,
+        cutoff: 900.0,
+        width: 0.2,
+        reverb_send: 0.45,
+        echo_send: 0.45,
+        ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        cutoff: 0.3,
+        echo_send: 0.7,
+        ..Drift::NONE
+    },
+    effects: &[],
+};
+
+/// The same, but each note ends the one before, as on a single string.
+pub(super) const SINE_PLUCK: Definition = Definition {
+    element: Element::Leads,
+    profile: Profile {
+        level: 0.11,
+        attack: 0.13,
+        decay: 3.5,
+        sustain: 0.0,
+        release: 2.5,
+        partials: harmonics(&[1.0, 0.22, 0.12]),
+        // Too quick to be heard as a glide.
+        glide: 0.02,
+        detune: 0.19,
+        cutoff: 900.0,
+        width: 0.15,
+        reverb_send: 0.45,
+        echo_send: 0.45,
+        ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        cutoff: 0.3,
+        echo_send: 0.7,
+        ..Drift::NONE
+    },
+    effects: &[],
+};
+
 /// Almost a sine, which connects the notes of a phrase.
 pub(super) const GLIDING_SINE: Definition = Definition {
     element: Element::Leads,

@@ -70,6 +70,9 @@ export const INSTRUMENT_NUMBERS: Readonly<Record<InstrumentId, number>> = {
   velvet: 20,
   reedy: 21,
   glidingString: 22,
+  longPluck: 23,
+  sinePluck: 24,
+  slowAnalogue: 25,
 };
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
