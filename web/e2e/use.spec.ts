@@ -86,6 +86,57 @@ test('a stretch is saved as heard, unless a finished piece is asked for', async 
   await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.mid, 4 min 59 s\.$/);
 });
 
+test('a replay file is offered beside a stretch, for the whole timeline', async ({ page }) => {
+  await openScripted(page, 'playing');
+  await page.getByRole('button', { name: 'Save a stretch' }).click();
+  await page.getByRole('button', { name: 'Replay file The whole timeline' }).click();
+  await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.json, for the whole timeline\.$/);
+});
+
+for (const [room, viewport] of Object.entries(SIZES)) {
+  test(`the ends of the stretch stay in view above the panel on a ${room} page`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await openScripted(page, 'playing');
+    await page.getByRole('button', { name: 'Save a stretch' }).click();
+    const panel = page.getByRole('group', { name: /^Save/ });
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    const top = (await panel.boundingBox())?.y ?? 0;
+    const ends = await page.getByRole('slider', { name: /^Stretch to save/ }).all();
+    expect(ends).toHaveLength(2);
+    for (const end of ends) {
+      const box = await end.boundingBox();
+      expect(box && box.y + box.height).toBeLessThanOrEqual(top);
+    }
+  });
+}
+
+test('the browser asks before a recording is lost with the page', async ({ page }) => {
+  let questions = 0;
+  page.on('dialog', (dialog) => {
+    if (dialog.type() === 'beforeunload') questions++;
+    void dialog.accept();
+  });
+  await openScripted(page, 'playing');
+  const record = page.getByRole('button', { name: /^Record/ });
+  const stop = page.getByRole('button', { name: /^Stop/ });
+  await record.click();
+  await expect(stop).toBeVisible();
+  await page.reload();
+  expect(questions).toBe(1);
+
+  await record.click();
+  await stop.click();
+  await expect(page.getByRole('button', { name: 'Download' })).toBeVisible();
+  await page.reload();
+  expect(questions).toBe(2);
+
+  await record.click();
+  await stop.click();
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await page.reload();
+  expect(questions).toBe(2);
+});
+
 test('a stretch that is being saved can be cancelled in the same place', async ({ page }) => {
   await openScripted(page, 'playing');
   const button = page.getByRole('button', { name: 'Save a stretch' });

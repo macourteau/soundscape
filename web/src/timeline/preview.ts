@@ -68,6 +68,8 @@ export function paintPreview(canvas: HTMLCanvasElement, preview: Preview, palett
   const context = canvas.getContext('2d');
   if (!context) return;
   const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+  // Small pages have no room for some of the pictures.
+  if (width === 0) return;
   const density = Math.min(devicePixelRatio, 2);
   canvas.width = Math.round(width * density);
   canvas.height = Math.round(height * density);

@@ -2,6 +2,7 @@
 
 mod changes;
 mod render;
+mod replay;
 mod speed;
 mod time;
 
@@ -14,14 +15,22 @@ use soundscape_export::{Contents, Manner};
 
 use crate::{render::Job, time::Time};
 
-const CHANGES_HELP: &str = r#"Control changes:
-  The file given with --changes is a JSON list. Times count from the start of the timeline, amounts
-  and levels go from 0 to 1000, and the tempo is in thousandths of a beat per minute:
+const CHANGES_HELP: &str = r#"Changes:
+  The file given with --changes is a JSON list of what a listener does. Times count from the start
+  of the timeline, amounts and levels go from 0 to 1000, and the tempo is in thousandths of a beat
+  per minute:
 
   [
     { "at": "0:30", "set": { "tempo": 72000 } },
-    { "at": "1:00", "set": { "level": { "element": "drone", "range": { "low": 0, "high": 300 } } } }
+    { "at": "1:00", "set": { "level": { "element": "drone", "range": { "low": 0, "high": 300 } } } },
+    { "at": "2:00", "scene": "everyday" },
+    { "at": "2:10", "press": "cancelSceneChange" },
+    { "at": "3:00", "press": "stayLikeThis" },
+    { "at": "9:00", "press": "moveOn" }
   ]"#;
+
+/// The length of a stretch if nothing else is said.
+const USUAL_LENGTH: Time = Time::minutes(5);
 
 /// Renders endless ambient music to files
 #[derive(Parser)]
@@ -50,9 +59,9 @@ struct RenderArgs {
     /// Where the stretch starts: 1:02:03, 2:03 or 3.5 (seconds)
     #[arg(long, value_name = "TIME", default_value = "0")]
     start: Time,
-    /// Length of the stretch
-    #[arg(long, value_name = "TIME", default_value = "5:00")]
-    length: Time,
+    /// Length of the stretch [default: 5:00, or up to the end of the replay file]
+    #[arg(long, value_name = "TIME")]
+    length: Option<Time>,
     /// How the stretch begins and ends
     #[arg(long = "as", value_name = "MANNER", value_enum, default_value_t = SaveAs::Heard)]
     save_as: SaveAs,
@@ -65,10 +74,14 @@ struct RenderArgs {
     /// Write the notes, in notes.mid
     #[arg(long)]
     midi: bool,
-    /// A file with control changes, described below
+    /// A file with changes, described below
     #[arg(long, value_name = "FILE")]
     changes: Option<PathBuf>,
-    /// The folder to write to. Earlier files in it are replaced [default: SCENE-SEED]
+    /// A replay file that the page has saved. It holds the seed, the scene and the changes
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["seed", "scene", "changes"])]
+    replay: Option<PathBuf>,
+    /// The folder to write to. Earlier files in it are replaced [default: SCENE-SEED, or the name
+    /// of the replay file]
     #[arg(long, value_name = "FOLDER")]
     out: Option<PathBuf>,
 }
@@ -109,17 +122,37 @@ fn main() -> Result<()> {
 
 impl RenderArgs {
     fn job(self) -> Result<Job> {
-        ensure!(self.length.0 > 0, "the length must be more than 0");
-        let changes = match self.changes {
-            Some(path) => changes::read(&path, self.scene.controls())?,
-            None => Vec::new(),
+        ensure!(
+            self.length != Some(Time(0)),
+            "the length must be more than 0"
+        );
+        let start = self.start;
+        let (seed, controls, changes, end, name) = if let Some(path) = &self.replay {
+            let recipe = replay::read(path)?;
+            let last = Time(recipe.length.0);
+            ensure!(start < last, "the replay file ends at {last}");
+            let wanted = self.length.map_or(last, |length| start + length);
+            if wanted > last {
+                eprintln!("The stretch ends at {last}, where the replay file does");
+            }
+            let name = path.file_stem().unwrap_or_default().into();
+            let end = wanted.min(last);
+            (recipe.seed, recipe.controls, recipe.changes, end, name)
+        } else {
+            let (seed, scene) = (self.seed, self.scene);
+            let end = start + self.length.unwrap_or(USUAL_LENGTH);
+            let changes = match &self.changes {
+                Some(path) => changes::read(path, seed, scene, end)?,
+                None => Vec::new(),
+            };
+            let name = format!("{}-{seed}", name(scene)).into();
+            (seed, scene.controls(), changes, end, name)
         };
-        let default_folder = || format!("{}-{}", name(self.scene), self.seed).into();
         Ok(Job {
-            scene: self.scene,
-            seed: self.seed,
-            start: self.start,
-            length: self.length,
+            seed,
+            controls,
+            start,
+            end,
             manner: match self.save_as {
                 SaveAs::Heard => Manner::AsHeard,
                 SaveAs::FinishedPiece => Manner::FinishedPiece,
@@ -130,7 +163,7 @@ impl RenderArgs {
                 midi: self.midi,
             },
             changes,
-            folder: self.out.unwrap_or_else(default_folder),
+            folder: self.out.unwrap_or(name),
         })
     }
 }

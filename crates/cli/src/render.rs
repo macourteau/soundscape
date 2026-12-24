@@ -6,25 +6,27 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use soundscape_engine::{Engine, audio::BLOCK, scenes::Scene, time::SampleTime};
+use soundscape_engine::{Engine, audio::BLOCK, scenes::Controls, time::SampleTime};
 use soundscape_export::{Contents, Export, Manner, Storage};
 use soundscape_session::{LoggedChange, play};
 
-use crate::{changes::TimedChange, speed::Speed, time::Time};
+use crate::{speed::Speed, time::Time};
 
 /// How often a long render says where it is.
 const REPORT_EVERY: Duration = Duration::from_secs(5);
 
 /// What to render.
 pub(crate) struct Job {
-    pub(crate) scene: Scene,
     pub(crate) seed: u32,
+    /// At the start of the timeline.
+    pub(crate) controls: Controls,
+    /// The stretch of the timeline.
     pub(crate) start: Time,
-    pub(crate) length: Time,
+    pub(crate) end: Time,
     pub(crate) manner: Manner,
     pub(crate) contents: Contents,
     /// In the order they happen.
-    pub(crate) changes: Vec<TimedChange>,
+    pub(crate) changes: Vec<LoggedChange>,
     pub(crate) folder: PathBuf,
 }
 
@@ -56,30 +58,16 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
     let path = &folder.path;
     fs::create_dir_all(path).with_context(|| format!("cannot create {}", path.display()))?;
 
-    let end = Time(job.start.0 + job.length.0);
-    for late in job.changes.iter().filter(|change| change.at >= end) {
-        eprintln!(
-            "The change at {} has no effect: the stretch ends at {end}",
-            late.at
-        );
-    }
-    // A change takes effect with the first block that starts at its time or later.
-    let changes = job.changes.into_iter().map(|change| LoggedChange {
-        time: SampleTime(change.at.0.next_multiple_of(BLOCK as u64)),
-        change: change.set.into(),
-    });
-    let changes: Vec<_> = changes.collect();
-
-    let mut watch = Watch::new(end);
-    let mut engine = Engine::new(job.seed, job.scene.controls());
+    let mut watch = Watch::new(job.end);
+    let mut engine = Engine::new(job.seed, job.controls);
     // The stretch starts with the block that holds its start, as it does on the page.
     while engine.time() + BLOCK as u64 <= SampleTime(job.start.0) {
-        watch.time(|| play(&mut engine, &changes));
+        watch.time(|| play(&mut engine, &job.changes));
         watch.report(engine.time());
     }
 
-    let end = SampleTime(end.0);
-    let mut export = Export::new(engine, changes, end, job.manner, job.contents, folder)?;
+    let end = SampleTime(job.end.0);
+    let mut export = Export::new(engine, job.changes, end, job.manner, job.contents, folder)?;
     while !export.is_done() {
         watch.time(|| export.render())?;
         watch.report(export.time());

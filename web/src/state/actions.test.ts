@@ -242,6 +242,24 @@ describe('recording', () => {
     expect(keeping.parts).toEqual([]);
   });
 
+  test('would be lost with the page until it is downloaded or discarded', async () => {
+    expect(keeping.isUnsaved).toBe(false);
+    for (const answer of ['Download', 'Discard']) {
+      keeping.toggleRecording();
+      expect(keeping.isUnsaved).toBe(true);
+      await settle();
+      play(10);
+      expect(keeping.isUnsaved).toBe(true);
+      keeping.toggleRecording();
+      expect(keeping.isUnsaved).toBe(true);
+      await settle();
+      expect(keeping.isUnsaved).toBe(true);
+      press(answer);
+      await settle();
+      expect(keeping.isUnsaved).toBe(false);
+    }
+  });
+
   test('starts playback', () => {
     model.toggle();
     keeping.toggleRecording();
@@ -347,6 +365,15 @@ describe('saving a stretch', () => {
     await settle();
     expect(text()).toBe('Nothing was saved.');
     expect(keeping.saving.value).toBeUndefined();
+  });
+
+  test('a replay file is for the whole timeline', async () => {
+    keeping.saveReplay();
+    expect(keeping.stretch.value).toBeUndefined();
+    await settle();
+    expect(sound.files.saveReplay).toHaveBeenCalledOnce();
+    expect(sound.files.saveStretch).not.toHaveBeenCalled();
+    expect(text()).toBe('Saved a.json, for the whole timeline.');
   });
 
   test('says why it failed', async () => {

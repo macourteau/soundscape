@@ -990,6 +990,15 @@ header .volume {
   font-size: 14.5px;
 }
 
+.picks.four {
+  grid-template-columns: 1.3fr repeat(3, 1fr);
+}
+
+/* There is less room for the texts, so the pictures give way. */
+.picks.four .pick canvas {
+  height: 64px;
+}
+
 @media (hover: hover) {
   .pick:hover {
     background: var(--raised);
@@ -1595,6 +1604,33 @@ header .volume {
   .manners {
     gap: 10px;
     height: auto;
+  }
+
+  /* Without pictures, because the ends of the stretch must stay in view above the panel. */
+  .picks.four {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px 8px;
+  }
+
+  .picks.four .manners {
+    grid-column: 1 / -1;
+  }
+
+  .picks.four .pick {
+    display: flex;
+    justify-content: flex-start;
+    height: 100px;
+    margin-top: 0;
+    padding: 7px 0 0 10px;
+  }
+
+  .picks.four .pick canvas {
+    display: none;
+  }
+
+  .picks.four .pick b {
+    align-self: auto;
   }
 
   .manners small {

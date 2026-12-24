@@ -12,6 +12,10 @@ export function mount(start: StartSound): Page {
   if (!root) throw new Error('there is no place for the page');
   const page = createPage(start);
   followMediaKeys(page);
+  window.addEventListener('beforeunload', (event) => {
+    // The browser asks in its own words.
+    if (page.keeping.isUnsaved) event.preventDefault();
+  });
   const show = () => {
     createRoot(root).render(
       <StrictMode>

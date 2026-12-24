@@ -61,6 +61,11 @@ export class Keeping {
     return (end - recording.startedAt) / SAMPLE_RATE;
   }
 
+  /** Whether something recorded would be lost with the page. */
+  get isUnsaved(): boolean {
+    return this.#isTurning || this.recording.value?.isRunning === true || this.#kept.isAsking;
+  }
+
   /** The parts of the timeline that are recorded, up to the present. */
   get parts(): readonly Part[] {
     const recording = this.recording.value;
@@ -112,6 +117,15 @@ export class Keeping {
       } finally {
         this.saving.set(undefined);
       }
+    });
+  }
+
+  /** Saves the recipe of the whole timeline, whatever part is offered. */
+  saveReplay(): void {
+    this.stretch.set(undefined);
+    this.#try(async () => {
+      const name = await this.#model.files.saveReplay();
+      this.#kept.say(`Saved ${name}, for the whole timeline.`);
     });
   }
 

@@ -52,6 +52,8 @@ export type PageRequest =
   /** Answered with the file once it is written, or with none if that was cancelled. */
   | { type: 'save'; stretch: StretchRequest }
   | { type: 'cancelSaving' }
+  /** Answered with a replay file of the whole timeline as shown. */
+  | { type: 'replay' }
   /** Stopping is answered with the files of the recording. */
   | { type: 'record'; action: 'start' | 'stop' | 'discard' };
 

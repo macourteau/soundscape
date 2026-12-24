@@ -45,6 +45,10 @@ export class Downloads implements Files {
   cancelSaving(): Promise<void> {
     return this.#playback.cancelSaving();
   }
+
+  async saveReplay(): Promise<string> {
+    return (await download(await this.#playback.saveReplay())) ?? '';
+  }
 }
 
 /** Hands files to the browser to be saved. Resolves with the name of the first. */

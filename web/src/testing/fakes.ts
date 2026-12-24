@@ -65,6 +65,7 @@ function fakeFiles() {
     discardRecording: vi.fn(done),
     saveStretch: vi.fn<Files['saveStretch']>(() => Promise.resolve('a.wav')),
     cancelSaving: vi.fn(done),
+    saveReplay: vi.fn<Files['saveReplay']>(() => Promise.resolve('a.json')),
   };
 }
 
