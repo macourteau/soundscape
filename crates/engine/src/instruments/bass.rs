@@ -2,7 +2,7 @@
 //!
 //! All are in the middle, where low sound belongs, and nearly dry.
 
-use super::{Definition, Partial, Profile, harmonics};
+use super::{Definition, Drift, Partial, Profile, harmonics};
 use crate::element::Element;
 
 /// A soft body for long notes.
@@ -20,6 +20,12 @@ pub(super) const ROUND: Definition = Definition {
         sweep_time: 1.5,
         reverb_send: 0.05,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.8,
+        release: 0.5,
+        cutoff: 0.2,
+        ..Drift::NONE
     },
     effects: &[],
 };
@@ -45,6 +51,12 @@ pub(super) const RUBBER: Definition = Definition {
         echo_send: 0.08,
         ..Profile::PLAIN
     },
+    drift: Drift {
+        attack: 0.6,
+        release: 0.5,
+        cutoff: 0.2,
+        ..Drift::NONE
+    },
     effects: &[],
 };
 
@@ -58,6 +70,12 @@ pub(super) const SUB: Definition = Definition {
         partials: harmonics(&[1.0, 0.5, 0.28, 0.1]),
         cutoff: 240.0,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.8,
+        release: 0.5,
+        cutoff: 0.2,
+        ..Drift::NONE
     },
     effects: &[],
 };

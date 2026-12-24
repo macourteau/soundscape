@@ -34,7 +34,7 @@ test('a harmony that is planned again with the same result is one chord', () => 
 test('instruments replace each other', () => {
   const instrument = (seconds: number, name: 'bronze' | 'smallGlass') => ({
     time: at(seconds),
-    event: { instrument: { element: 'bells' as const, instrument: name } },
+    event: { instrument: { element: 'bells' as const, instrument: name, gradual: false } },
   });
   const { bells } = scoreOf([instrument(0, 'bronze'), instrument(9, 'smallGlass')]).instruments;
 

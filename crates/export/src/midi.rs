@@ -82,6 +82,7 @@ impl MidiFile {
             Event::Instrument {
                 element,
                 instrument,
+                ..
             } if channel(element).is_some() => {
                 let text = format!("{}: {}", words(element), words(instrument));
                 self.markers.push((tick, text));
@@ -301,6 +302,7 @@ mod tests {
         let change = |element| Event::Instrument {
             element,
             instrument: InstrumentId::ALL[0],
+            gradual: false,
         };
         let events = [(0, change(Element::Noise)), (SECOND, change(Element::Pads))];
         let markers = write(Tempo::MAX, &events, 2 * SECOND).markers;

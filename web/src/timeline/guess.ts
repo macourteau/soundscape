@@ -62,7 +62,7 @@ function firstInstruments({ instruments }: Controls): TimedEvent[] {
   return ELEMENTS.flatMap((element) => {
     const allowed = instruments[element];
     const instrument = instrumentsOf(element).find((instrument) => allowed.includes(instrument));
-    return instrument ? [{ time: 0, event: { instrument: { element, instrument } } }] : [];
+    return instrument ? [{ time: 0, event: { instrument: { element, instrument, gradual: false } } }] : [];
   });
 }
 

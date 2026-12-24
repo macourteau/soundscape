@@ -2,10 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{bass, plan::Harmony};
+use super::{cast::Cast, plan::Harmony};
 use crate::{
     chance::Chance,
-    element::{Element, PerElement},
+    element::Element,
     event::{Event, Note, NoteId, TimedEvent, Velocity},
     harmony::Pitch,
     instruments::InstrumentId,
@@ -22,14 +22,6 @@ pub(super) struct Held {
     pub(super) instrument: InstrumentId,
 }
 
-/// Who plays, and how many notes there have been.
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
-pub(super) struct Players {
-    /// The instrument that was announced last for each element.
-    announced: PerElement<Option<InstrumentId>>,
-    next_note: u32,
-}
-
 /// One block of music while it is written.
 pub(super) struct Stage<'a> {
     /// The start of the block.
@@ -37,7 +29,9 @@ pub(super) struct Stage<'a> {
     pub(super) controls: MusicalControls<'a>,
     pub(super) chance: Chance,
     pub(super) harmony: &'a Harmony,
-    pub(super) players: &'a mut Players,
+    pub(super) cast: &'a Cast,
+    /// The name of the next note.
+    pub(super) next_note: &'a mut u32,
     pub(super) events: &'a mut Vec<TimedEvent>,
 }
 
@@ -45,15 +39,7 @@ impl Stage<'_> {
     /// The instrument that plays an element's next note. None while the element is off or the
     /// engine has no instrument for it.
     pub(super) fn instrument(&self, element: Element) -> Option<InstrumentId> {
-        if !self.controls.is_on(element) {
-            return None;
-        }
-        let allowed = self.controls.instruments(element);
-        let suits = |&id: &InstrumentId| {
-            element != Element::Bass || bass::suits(id, self.controls.bass_style())
-        };
-        // Any allowed instrument is better than none.
-        allowed.iter().find(suits).or_else(|| allowed.iter().next())
+        self.cast.part(element).map(|part| part.instrument)
     }
 
     /// Whether an element can be heard.
@@ -70,15 +56,8 @@ impl Stage<'_> {
         velocity: Velocity,
     ) -> Option<Held> {
         let instrument = self.instrument(element)?;
-        if self.players.announced[element].replace(instrument) != Some(instrument) {
-            let change = Event::Instrument {
-                element,
-                instrument,
-            };
-            self.emit(time, change);
-        }
-        let id = NoteId(self.players.next_note);
-        self.players.next_note += 1;
+        let id = NoteId(*self.next_note);
+        *self.next_note += 1;
         let note = Note {
             id,
             element,

@@ -1,6 +1,12 @@
 import { vi } from 'vitest';
 import { Playhead } from '../../audio/playhead';
-import type { Command, ControlChange, HarmonicPlan, TimedEvent } from '../../audio/messages';
+import type {
+  Command,
+  ControlChange,
+  HarmonicPlan,
+  LoggedChange,
+  TimedEvent,
+} from '../../audio/messages';
 import {
   type Extras,
   SAMPLE_RATE,
@@ -101,7 +107,7 @@ export class FakeSound implements Sound {
   /** The first messages of a session, at a moment in seconds. All of it has been heard. */
   begin(seconds = 0, controls = CONTROLS): void {
     this.tell(
-      { timeline: { end: seconds * SAMPLE_RATE, events: [], changes: [], levels: [] } },
+      { timeline: { end: seconds * SAMPLE_RATE, events: [], changes: [], levels: [], scenes: [] } },
       { controls: allChanges(controls) },
       { moved: { frame: 0, time: seconds * SAMPLE_RATE, dropped: false } },
     );
@@ -145,4 +151,9 @@ export function harmony(seconds: number, plan: Partial<HarmonicPlan> = {}): Time
 
 export function change(seconds: number, change: ControlChange) {
   return { time: at(seconds), change };
+}
+
+/** The same as the session tells it. */
+export function logged(seconds: number, set: ControlChange): LoggedChange {
+  return { time: at(seconds), change: { set } };
 }

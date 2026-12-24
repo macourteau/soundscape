@@ -1,6 +1,7 @@
-import type { Levels, LoggedChange, TimedEvent, Timeline } from '../audio/messages';
+import type { Levels, TimedEvent } from '../audio/messages';
 import { type Press, SAMPLE_RATE } from '../src/session/sound';
 import { type Controls, withChange } from '../src/state/controls';
+import type { TimedChange } from '../src/state/timeline';
 import { guessMusic } from '../src/timeline/guess';
 import type { History } from './states';
 
@@ -8,14 +9,14 @@ import type { History } from './states';
 const PLAN = 15 * SAMPLE_RATE;
 
 /** One line of played time, with the music that is planned after it. */
-export class Branch implements Timeline {
+export class Branch {
   end = 0;
   events: TimedEvent[] = [];
-  changes: LoggedChange[] = [];
+  changes: TimedChange[] = [];
   levels: Levels[] = [];
   pressed: Press[] = [];
   /** Changes from the present on that are waiting to be replayed. */
-  waiting: LoggedChange[] = [];
+  waiting: TimedChange[] = [];
   /** Events after the end. */
   coming: TimedEvent[] = [];
   #composedUntil = 0;

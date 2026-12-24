@@ -4,17 +4,32 @@ use serde::{Deserialize, Serialize};
 use soundscape_engine::{
     element::Element,
     event::TimedEvent,
-    scenes::{ControlChange, ControlError},
+    scenes::{Change, ControlChange, ControlError, Temperature},
     time::SampleTime,
 };
 
 /// Something the listener asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub enum Command {
     /// Sets one control. During a replay, the logged changes of that control are dropped.
     SetControl(ControlChange),
+    /// Goes to another scene in 25 seconds. During a replay, all later logged changes are dropped.
+    ChangeScene {
+        /// The name of the scene.
+        name: String,
+        /// Its controls, if the listener made it. Those that are missing are as in the default
+        /// scene. A scene of the engine needs none.
+        #[serde(default)]
+        controls: Option<Vec<ControlChange>>,
+    },
+    /// Goes back to the scene before, while [`SceneState::changing`] says so.
+    CancelSceneChange,
+    /// Keeps the music near how it is at this moment for 15 minutes.
+    StayLikeThis,
+    /// Goes to a clearly different harmony and other instruments.
+    MoveOn,
     /// Tells the session whether playback is paused. A seek then moves without a fade.
     SetPaused(bool),
     /// Moves playback to another moment of the timeline, or to the closest one that can be
@@ -57,8 +72,10 @@ pub enum Update {
     Cut(SampleTime),
     /// This happened. It was not on the recorded timeline yet.
     Event(TimedEvent),
-    /// This control change took effect. It was not on the recorded timeline yet.
+    /// This change took effect. It was not on the recorded timeline yet.
     Change(LoggedChange),
+    /// The listener went to a scene here. It was not on the recorded timeline yet.
+    SceneMark(SceneMark),
     /// The levels at this moment. They were not on the recorded timeline yet.
     Levels(Levels),
     /// What is going to happen. It replaces all that was planned from `from` on.
@@ -70,6 +87,10 @@ pub enum Update {
     },
     /// These controls have these values from now on.
     Controls(Vec<ControlChange>),
+    /// The scene has changed, or a scene change has ended.
+    Scene(SceneState),
+    /// The temperature that is in force. While it moves, this comes a few times per second.
+    Temperature(Temperature),
     /// Playback continues at another moment.
     Moved {
         /// Frames of audio that were rendered before it.
@@ -98,20 +119,43 @@ pub struct Timeline {
     pub end: SampleTime,
     /// What happened. It begins with what was still in force at the start.
     pub events: Vec<TimedEvent>,
-    /// The control changes.
+    /// The changes the listener made.
     pub changes: Vec<LoggedChange>,
+    /// The scenes that the listener went to. The first one is that of the start.
+    pub scenes: Vec<SceneMark>,
     /// The levels, once a second.
     pub levels: Vec<Levels>,
 }
 
-/// A control change and the moment it takes effect.
+/// The scene that begins at a moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify), tsify(missing_as_null))]
+pub struct SceneMark {
+    /// Start of the first block of the scene change.
+    pub time: SampleTime,
+    /// The name of the scene, if it is known.
+    pub name: Option<String>,
+}
+
+/// The scene at present.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "typescript", derive(tsify::Tsify), tsify(missing_as_null))]
+pub struct SceneState {
+    /// The name of the scene, if it is known. The listener may have changed controls since.
+    pub name: Option<String>,
+    /// Whether playback is still on its way there, so that [`Command::CancelSceneChange`] can go
+    /// back.
+    pub changing: bool,
+}
+
+/// A change the listener made and the moment it takes effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 pub struct LoggedChange {
     /// Start of the first block that uses the new value.
     pub time: SampleTime,
-    /// The new value.
-    pub change: ControlChange,
+    /// The change.
+    pub change: Change,
 }
 
 /// Where the level of every element is within its range.
@@ -163,6 +207,15 @@ pub enum CommandError {
     /// The new value of a control is invalid.
     #[error(transparent)]
     Control(#[from] ControlError),
+    /// The engine has no scene of this name.
+    #[error("there is no scene of this name")]
+    UnknownScene,
+    /// No scene change is under way.
+    #[error("no scene change is under way")]
+    NoSceneChange,
+    /// Nothing has been played yet.
+    #[error("the music has not begun")]
+    NotBegun,
     /// No seek is waiting for a choice, and none can be chosen differently.
     #[error("there is no choice to make")]
     NoChoice,

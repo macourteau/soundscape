@@ -5,7 +5,9 @@ use soundscape_engine::{
     Engine, Snapshot, SnapshotError,
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     element::Element,
-    scenes::{ControlChange, Controls},
+    scenes::{
+        Change, ControlChange, Controls, Course, Moment, Scene, Setting, Steering, Temperature,
+    },
     time::SampleTime,
 };
 
@@ -14,9 +16,12 @@ use crate::{
     branch::{SnapshotId, changes_at, play},
     fade::Fade,
     history::{History, Late, Place, SAVE_EVERY, SNAPSHOT_EVERY, Save},
-    message::{Command, CommandError, Levels, Offer, Reach, SeekChoice, SeekProgress, Update},
+    message::{
+        Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState,
+        SeekChoice, SeekProgress, Update,
+    },
     plan::Plan,
-    settings,
+    settings::{self, Action, Settings},
 };
 
 const SECOND: u64 = SAMPLE_RATE as u64;
@@ -58,8 +63,8 @@ struct Seek {
     choice: Option<SeekChoice>,
     /// Whether the listener could not be asked.
     unasked: bool,
-    /// What the listener has changed since the choice was made.
-    touched: Vec<ControlChange>,
+    /// What the listener has done since the choice was made.
+    touched: Vec<Action>,
     fade: u64,
 }
 
@@ -67,6 +72,8 @@ struct Seek {
 #[derive(Debug)]
 struct Shown {
     controls: Controls,
+    scene: Option<SceneState>,
+    temperature: Option<Temperature>,
     seek: Option<SeekProgress>,
     offer: Option<Offer>,
     reach: Option<Reach>,
@@ -99,11 +106,16 @@ pub enum OpenError {
 }
 
 impl Session {
-    /// A new timeline with these controls. `saving` says whether the host has a place for
-    /// [saves](Self::take_saves).
+    /// A new timeline with these controls, in the scene of this name if it is known. `saving` says
+    /// whether the host has a place for [saves](Self::take_saves).
     #[must_use]
-    pub fn new(seed: u32, controls: Controls, saving: bool) -> Self {
-        let mut session = Self::with(Engine::new(seed, controls), History::default(), saving);
+    pub fn new(seed: u32, controls: Controls, scene: Option<String>, saving: bool) -> Self {
+        let mut history = History::default();
+        history.current.scenes.push(SceneMark {
+            time: SampleTime(0),
+            name: scene,
+        });
+        let mut session = Self::with(Engine::new(seed, controls), history, saving);
         session.keep_history();
         session.tell();
         session
@@ -127,7 +139,7 @@ impl Session {
 
     fn with(engine: Engine, history: History, saving: bool) -> Self {
         let time = engine.time();
-        let controls = *engine.controls();
+        let controls = engine.steering().set().controls;
         let end = history.current.end;
         Self {
             updates: vec![
@@ -150,6 +162,8 @@ impl Session {
             output: StereoBlock::SILENCE,
             shown: Shown {
                 controls,
+                scene: None,
+                temperature: None,
                 seek: None,
                 offer: None,
                 reach: None,
@@ -164,15 +178,28 @@ impl Session {
         self.engine.time()
     }
 
-    /// The controls for the next block.
-    fn controls(&self) -> Controls {
-        with_changes(*self.engine.controls(), self.pending())
+    /// The engine's steering, with the changes that take effect with the next block.
+    fn steering(&self) -> Steering {
+        let time = self.time();
+        let mut steering = self.engine.steering().clone();
+        for logged in changes_at(&self.history.current.log, time) {
+            let applied = steering.apply(logged.change, time);
+            applied.expect("only valid changes are logged");
+        }
+        steering
     }
 
-    /// The changes that take effect with the next block.
-    fn pending(&self) -> impl Iterator<Item = ControlChange> {
-        let logged = changes_at(&self.history.current.log, self.time());
-        logged.iter().map(|logged| logged.change)
+    /// The settings for the next block.
+    fn settings(&self) -> Settings {
+        self.settings_of(self.steering().set())
+    }
+
+    fn settings_of(&self, set: &Setting) -> Settings {
+        let scene = self.history.current.scene_at(self.time());
+        Settings {
+            set: *set,
+            scene: scene.map(str::to_owned),
+        }
     }
 
     /// Carries out a command. A control change takes effect in the next block.
@@ -183,14 +210,28 @@ impl Session {
     pub fn execute(&mut self, command: Command) -> Result<(), CommandError> {
         match command {
             Command::SetControl(change) => {
-                self.controls().apply(change)?;
-                if let Some(seek) = &mut self.seek
-                    && seek.choice.is_some()
-                {
-                    seek.touched.push(change);
-                }
-                self.set(change);
+                self.settings().set.controls.apply(change)?;
+                self.act(Action::Control(change));
             }
+            Command::ChangeScene { name, controls } => {
+                let controls = scene_controls(&name, controls)?;
+                let set = Setting {
+                    controls,
+                    course: Course::Free,
+                };
+                let scene = Some(name);
+                self.act(Action::Scene(Settings { set, scene }));
+            }
+            Command::CancelSceneChange => {
+                let steering = self.steering();
+                let before = steering.before_scene_change();
+                let set = *before.ok_or(CommandError::NoSceneChange)?;
+                let scene = self.history.current.scene_before(self.time());
+                let scene = scene.map(str::to_owned);
+                self.act(Action::Scene(Settings { set, scene }));
+            }
+            Command::StayLikeThis => self.head(Course::Stay)?,
+            Command::MoveOn => self.head(Course::MoveOn)?,
             Command::SetPaused(paused) => self.paused = paused,
             Command::Seek { to, hidden } => self.seek(to, hidden),
             Command::Choose(choice) => self.choose(choice)?,
@@ -201,6 +242,23 @@ impl Session {
         }
         self.tell();
         Ok(())
+    }
+
+    /// Sets where the music goes from how it is now.
+    fn head(&mut self, course: fn(Moment) -> Course) -> Result<(), CommandError> {
+        let moment = self.engine.moment().ok_or(CommandError::NotBegun)?;
+        self.act(Action::Course(course(moment)));
+        Ok(())
+    }
+
+    /// Does something for the listener, and does it again where a seek under way goes to.
+    fn act(&mut self, action: Action) {
+        if let Some(seek) = &mut self.seek
+            && seek.choice.is_some()
+        {
+            seek.touched.push(action.clone());
+        }
+        self.carry_out(action);
     }
 
     /// Produces the next block of live playback.
@@ -214,6 +272,9 @@ impl Session {
             let logged = changes_at(&self.history.current.log, time);
             let changes = logged.iter().copied().map(Update::Change);
             self.updates.extend(changes);
+            let scenes = self.history.current.scenes.iter();
+            let begun = scenes.filter(|mark| mark.time == time).cloned();
+            self.updates.extend(begun.map(Update::SceneMark));
         }
         play(&mut self.engine, &self.history.current.log);
         if is_new {
@@ -264,7 +325,7 @@ impl Session {
             self.history.keep(self.engine.snapshot());
         }
         if self.saving && time.0.is_multiple_of(SAVE_EVERY) {
-            let mut settings = settings::all(&self.controls());
+            let mut settings = settings::all(&self.settings().set.controls);
             // An element without any instrument cannot be given that as a choice.
             settings.retain(|change| {
                 !matches!(change, ControlChange::Instruments { allowed, .. } if allowed.is_empty())
@@ -414,10 +475,10 @@ impl Session {
         let late = origin.late.take().ok_or(CommandError::NoChoice)?;
         let settings = match choice {
             SeekChoice::ReplayChanges => return Ok(()),
-            SeekChoice::KeepCurrent => origin.settings,
+            SeekChoice::KeepCurrent => origin.settings.clone().elsewhere(),
             SeekChoice::RestoreEarlier => late.earlier,
         };
-        self.settle(with_changes(settings, late.touched));
+        self.settle(settings.after(late.touched));
         Ok(())
     }
 
@@ -440,12 +501,12 @@ impl Session {
             // The page goes on showing what comes after the recorded timeline.
             self.renew_plan();
         }
-        let (from, settings) = (self.time(), self.controls());
+        let (from, settings) = (self.time(), self.settings());
         let old = mem::replace(&mut self.engine, engine);
         if !dropped {
             self.fade = Some(Fade::new(Some(Box::new(old)), seek.fade));
         }
-        self.history.go_to(seek.place, from, settings);
+        self.history.go_to(seek.place, from, settings.clone());
         self.plan.invalidate();
         self.updates.push(Update::Moved {
             frame: self.frame,
@@ -458,10 +519,14 @@ impl Session {
             self.updates.push(Update::Timeline(timeline));
         }
 
-        let earlier = *self.engine.controls();
+        let earlier = self.settings_of(self.engine.steering().set());
         match seek.choice {
-            Some(SeekChoice::KeepCurrent) => self.settle(settings),
-            Some(SeekChoice::RestoreEarlier) => self.settle(with_changes(earlier, seek.touched)),
+            Some(SeekChoice::KeepCurrent) => {
+                self.settle(settings.elsewhere());
+            }
+            Some(SeekChoice::RestoreEarlier) => {
+                self.settle(earlier.after(seek.touched));
+            }
             Some(SeekChoice::ReplayChanges) | None => {
                 if seek.unasked
                     && let Some(origin) = &mut self.history.origin
@@ -471,32 +536,71 @@ impl Session {
                         touched: Vec::new(),
                     });
                 }
-                for change in seek.touched {
-                    self.set(change);
+                for action in seek.touched {
+                    self.carry_out(action);
                 }
             }
         }
         self.catch_up();
     }
 
-    /// Changes one control now. Logged changes of the other controls are still replayed.
-    fn set(&mut self, change: ControlChange) {
+    /// Does something now. Logged changes of other things are still replayed, except after a
+    /// change of the scene, which sets everything.
+    fn carry_out(&mut self, action: Action) {
+        let origin = self.history.origin.as_mut();
+        if let Some(late) = origin.and_then(|origin| origin.late.as_mut()) {
+            late.touched.push(action.clone());
+        }
+        match action {
+            Action::Control(change) => self.set(change.into()),
+            Action::Course(course) => self.set(Change::Course(course)),
+            Action::Scene(settings) => self.change_scene(settings),
+        }
+    }
+
+    fn set(&mut self, change: Change) {
         self.depart();
         let time = self.time();
         self.history.current.set(time, change);
-        let origin = self.history.origin.as_mut();
-        if let Some(late) = origin.and_then(|origin| origin.late.as_mut()) {
-            late.touched.push(change);
-        }
         self.plan.invalidate();
     }
 
-    /// Changes every control to these values and replays nothing more.
-    fn settle(&mut self, controls: Controls) {
+    /// Changes everything to these settings at once and replays nothing more.
+    fn settle(&mut self, settings: Settings) {
         self.depart();
         let time = self.time();
-        let changes = settings::between(self.engine.controls(), &controls);
-        self.history.current.settle(time, changes);
+        self.history.current.clear_from(time, |_| false);
+        let changes = settings::changes(self.steering().set(), &settings.set, Change::Set);
+        let is_other_scene = self.history.current.scene_at(time) != settings.scene.as_deref();
+        self.enter(changes, is_other_scene, settings.scene);
+    }
+
+    /// Glides to these settings and replays nothing more.
+    fn change_scene(&mut self, settings: Settings) {
+        self.depart();
+        // While playback is paused, a scene change can replace another one that has not begun. What
+        // the listener has set besides stays, in case this one is cancelled.
+        let keeps = |change: &Change| !matches!(change, Change::Glide(_));
+        self.history.current.clear_from(self.time(), keeps);
+        let changes = settings::changes(self.steering().set(), &settings.set, Change::Glide);
+        // A scene can also change to itself, after the listener has changed some of its controls.
+        let begins = !changes.is_empty()
+            || self.history.current.scene_at(self.time()) != settings.scene.as_deref();
+        self.enter(changes, begins, settings.scene);
+    }
+
+    /// Logs changes for the next block, and the scene if it begins with them. Nothing is logged for
+    /// a later one.
+    fn enter(&mut self, changes: Vec<Change>, begins: bool, scene: Option<String>) {
+        let time = self.time();
+        let branch = &mut self.history.current;
+        let changes = changes.into_iter();
+        branch
+            .log
+            .extend(changes.map(|change| LoggedChange { time, change }));
+        if begins {
+            branch.scenes.push(SceneMark { time, name: scene });
+        }
         self.plan.invalidate();
     }
 
@@ -541,13 +645,39 @@ impl Session {
         }
     }
 
+    /// Whether the page should hear of a temperature. Small steps wait for the next full second.
+    fn is_news(&self, temperature: Temperature) -> bool {
+        /// In thousandths.
+        const STEP: u16 = 10;
+        self.shown.temperature.is_none_or(|shown| {
+            let [before, now] = [shown, temperature].map(|reading| reading.now.thousandths());
+            shown.holds_until != temperature.holds_until
+                || before.abs_diff(now) >= STEP
+                || before != now && self.time().0.is_multiple_of(SECOND)
+        })
+    }
+
     /// Tells the page what is different from what it was told last.
     fn tell(&mut self) {
-        let controls = self.controls();
+        let steering = self.steering();
+        let controls = steering.set().controls;
         let changes = settings::between(&self.shown.controls, &controls);
         if !changes.is_empty() {
             self.shown.controls = controls;
             self.updates.push(Update::Controls(changes));
+        }
+        let scene = SceneState {
+            name: self.settings_of(steering.set()).scene,
+            changing: steering.before_scene_change().is_some(),
+        };
+        if self.shown.scene.as_ref() != Some(&scene) {
+            self.shown.scene = Some(scene.clone());
+            self.updates.push(Update::Scene(scene));
+        }
+        let temperature = steering.temperature(self.time());
+        if self.is_news(temperature) {
+            self.shown.temperature = Some(temperature);
+            self.updates.push(Update::Temperature(temperature));
         }
         let seek = self.seek.as_ref().map(|seek| SeekProgress {
             target: seek.approach.target(),
@@ -578,15 +708,15 @@ impl Session {
     }
 }
 
-/// These controls after some changes.
-fn with_changes(
-    mut controls: Controls,
-    changes: impl IntoIterator<Item = ControlChange>,
-) -> Controls {
+/// The controls of a scene that the listener asks for.
+fn scene_controls(name: &str, own: Option<Vec<ControlChange>>) -> Result<Controls, CommandError> {
+    let Some(changes) = own else {
+        let scene = Scene::named(name).ok_or(CommandError::UnknownScene)?;
+        return Ok(scene.controls());
+    };
+    let mut controls = Scene::Everyday.controls();
     for change in changes {
-        controls
-            .apply(change)
-            .expect("only valid changes are logged");
+        controls.apply(change)?;
     }
-    controls
+    Ok(controls)
 }

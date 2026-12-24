@@ -1,8 +1,23 @@
-import type { SoundEvent, TimedEvent, Timeline, Update } from '../../audio/messages';
+import type {
+  ControlChange,
+  LoggedChange,
+  SampleTime,
+  SoundEvent,
+  TimedEvent,
+  Timeline,
+  Update,
+} from '../../audio/messages';
 import type { ExtraUpdate, Press } from '../session/sound';
 
+/** A control that got another value. */
+export interface TimedChange {
+  time: SampleTime;
+  change: ControlChange;
+}
+
 /** What the page knows of the timeline: the recorded part and what is planned after it. */
-export interface KnownTimeline extends Timeline {
+export interface KnownTimeline extends Omit<Timeline, 'changes' | 'scenes'> {
+  changes: TimedChange[];
   /** What is going to happen after `end`. */
   planned: TimedEvent[];
   /** Buttons that were pressed and belong in the row of changes. */
@@ -25,8 +40,13 @@ export function followTimeline(
 ): KnownTimeline {
   if (update === 'seekFailed') return timeline;
   if ('timeline' in update) {
-    const events = update.timeline.events.filter(isShown);
-    return { ...NOTHING_YET, ...update.timeline, events };
+    const { end, events, changes, levels, scenes } = update.timeline;
+    return {
+      ...{ end, levels, planned: [] },
+      events: events.filter(isShown),
+      changes: changes.flatMap(controlChange),
+      pressed: [...changes.flatMap(coursePress), ...scenes.flatMap(scenePress)],
+    };
   }
   if ('cut' in update) return cut(timeline, update.cut);
   if ('event' in update) {
@@ -36,7 +56,16 @@ export function followTimeline(
   }
   if ('change' in update) {
     const { change } = update;
-    return { ...recordedUntil(timeline, change.time), changes: [...timeline.changes, change] };
+    return {
+      ...recordedUntil(timeline, change.time),
+      changes: [...timeline.changes, ...controlChange(change)],
+      pressed: [...timeline.pressed, ...coursePress(change)],
+    };
+  }
+  if ('sceneMark' in update) {
+    const { sceneMark } = update;
+    const pressed = [...timeline.pressed, ...scenePress(sceneMark)];
+    return { ...recordedUntil(timeline, sceneMark.time), pressed };
   }
   if ('levels' in update) {
     const { levels } = update;
@@ -60,6 +89,25 @@ export function allEvents({ events, planned }: KnownTimeline): TimedEvent[] {
 /** A gliding tempo is a long series of events, and nothing on the page shows them. */
 function isShown({ event }: TimedEvent): boolean {
   return !('tempo' in event);
+}
+
+function controlChange({ time, change }: LoggedChange): TimedChange[] {
+  if ('course' in change) return [];
+  return [{ time, change: 'set' in change ? change.set : change.glide }];
+}
+
+/** "Stay like this" and "Move on" are changes that set no control. */
+function coursePress({ time, change }: LoggedChange): Press[] {
+  if (!('course' in change) || change.course === 'free') return [];
+  return [{ time, what: 'stay' in change.course ? 'stay' : 'moveOn' }];
+}
+
+/**
+ * The scene at the very start is what the timeline began with, not a choice made on it. Gliding back
+ * to controls that no scene is known for has no name to show.
+ */
+function scenePress({ time, name }: Timeline['scenes'][number]): Press[] {
+  return time === 0 || name === null ? [] : [{ time, what: { scene: name } }];
 }
 
 /** What was planned up to this moment has now happened, or never will. */

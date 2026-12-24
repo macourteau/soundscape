@@ -32,7 +32,7 @@ test('the engine moving to another mode by itself is no pick', () => {
 });
 
 test('the instruments are those that play at the moment', () => {
-  const event = { instrument: { element: 'bells', instrument: 'bronze' } } as const;
+  const event = { instrument: { element: 'bells', instrument: 'bronze', gradual: false } } as const;
   const score = scoreOf([harmony(0), { time: at(3), event }]);
 
   const before = momentAt(score, [], CONTROLS, 2);

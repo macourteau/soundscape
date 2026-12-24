@@ -119,7 +119,7 @@ export class ScriptedSound implements Sound {
         { moved: { frame: 0, time: this.#time, dropped: false } },
         { planned: { from: this.#time, events: this.#branch.coming } },
         { reach: { earliest: Math.max(0, this.#time - 3600 * SAMPLE_RATE), saved: true } },
-        { scene: this.#scene },
+        { scene: { name: this.#scene, changing: false } },
         { temperature: this.#temperature },
       );
       this.#produce();
@@ -193,6 +193,8 @@ export class ScriptedSound implements Sound {
       this.#tell({ seek: null });
     } else if (command === 'return') {
       this.#goHome();
+    } else if (typeof command === 'string') {
+      throw new Error('that is one of the extras here');
     } else if ('setControl' in command) {
       this.#set([command.setControl]);
     } else if ('seek' in command) {
@@ -283,7 +285,7 @@ export class ScriptedSound implements Sound {
     });
     for (const change of changes) {
       this.#branch.changes.push({ time, change });
-      this.#tell({ change: { time, change } });
+      this.#tell({ change: { time, change: { set: change } } });
     }
     this.#show(changes.reduce(withChange, this.#controls));
     this.#branch.replan();
@@ -366,7 +368,7 @@ export class ScriptedSound implements Sound {
     };
     const toScene = (name: string, controls: Controls) => {
       this.#scene = name;
-      this.#tell({ scene: name });
+      this.#tell({ scene: { name, changing: false } });
       this.#set(differences(this.#controls, controls));
     };
     return {
@@ -407,7 +409,8 @@ export class ScriptedSound implements Sound {
 }
 
 function timelineOf({ end, events, changes, levels }: Branch): Timeline {
-  return { end, events, changes, levels };
+  const logged = changes.map(({ time, change }) => ({ time, change: { set: change } }));
+  return { end, events, changes: logged, levels, scenes: [] };
 }
 
 /** The changes that lead from one set of values to another. */

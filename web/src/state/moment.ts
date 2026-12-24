@@ -1,7 +1,8 @@
-import type { ControlChange, InstrumentId, LoggedChange, Mode, SoundElement } from '../../audio/messages';
+import type { ControlChange, InstrumentId, Mode, SoundElement } from '../../audio/messages';
 import { SAMPLE_RATE } from '../session/sound';
 import { type Controls, ELEMENTS } from './controls';
 import { lastAt, type Score } from './score';
+import type { TimedChange } from './timeline';
 
 /** What can be heard at one moment, as far as words and colours tell it. */
 export interface Moment {
@@ -17,7 +18,7 @@ export interface Moment {
 
 export function momentAt(
   score: Score,
-  changes: LoggedChange[],
+  changes: TimedChange[],
   controls: Controls,
   seconds: number,
 ): Moment | undefined {

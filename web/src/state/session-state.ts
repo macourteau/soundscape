@@ -57,7 +57,7 @@ export function follow(state: SessionState, news: News): SessionState {
   if ('seek' in news) return { ...state, seek: news.seek ?? undefined };
   if ('offer' in news) return { ...state, offer: news.offer ?? undefined };
   if ('temperature' in news) return { ...state, temperature: news.temperature };
-  if ('scene' in news) return { ...state, scene: news.scene };
+  if ('scene' in news) return { ...state, scene: news.scene.name ?? undefined };
   const reach = 'reach' in news ? news.reach : state.reach;
   return { ...state, reach, timeline: followTimeline(state.timeline, news) };
 }

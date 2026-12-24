@@ -8,7 +8,7 @@ use std::array;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Definition, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
+use super::{Definition, Drift, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
 use crate::{
     audio::{BLOCK, StereoMut},
     dsp::{BANDS, Glide, Resonators, Swells, Tuning, spread, white},
@@ -34,6 +34,12 @@ pub(super) const AIRY: Definition = Definition {
         reverb_send: 0.25,
         ..Profile::PLAIN
     },
+    drift: Drift {
+        cutoff: 0.4,
+        motion: 0.15,
+        motion_time: 0.4,
+        ..Drift::NONE
+    },
     effects: &[],
 };
 
@@ -52,6 +58,12 @@ pub(super) const GLASSY: Definition = Definition {
         width: 0.9,
         reverb_send: 0.5,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        cutoff: 0.4,
+        motion: 0.15,
+        motion_time: 0.4,
+        ..Drift::NONE
     },
     effects: &[],
 };

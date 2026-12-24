@@ -153,7 +153,7 @@ impl Mixer {
     /// Renders every instrument, applying each event exactly on its sample.
     fn render_tracks(&mut self, now: Transport, events: &[TimedEvent], brightness: f32) {
         for (_, tracks) in self.tracks.iter_mut() {
-            tracks.start_block();
+            tracks.start_block(self.chance, now.time());
         }
         let mut rendered = 0;
         for timed in events {
@@ -187,7 +187,15 @@ impl Mixer {
             Event::Instrument {
                 element,
                 instrument,
-            } => self.tracks[element].start_instrument(instrument),
+                gradual,
+            } => {
+                let now = self.music.transport.time();
+                let tracks = &mut self.tracks[element];
+                match tracks.0.last_mut() {
+                    Some(track) if gradual => track.morph_into(instrument, now),
+                    _ => tracks.start(instrument, self.chance, now),
+                }
+            }
             Event::NoteOn(note) => {
                 if let Some(track) = self.tracks[note.element].0.last_mut() {
                     track.note_on(note, brightness, &self.music);
@@ -223,18 +231,24 @@ impl Tracks {
     /// two that fade out quickly. More need several changes of instrument within half a second.
     const ROOM: usize = 4;
 
-    /// Gives later notes to this instrument. The previous one becomes the outgoing track, and a
-    /// track that was still outgoing has to make room for it.
-    fn start_instrument(&mut self, instrument: InstrumentId) {
+    /// Gives later notes to this instrument. The previous track becomes the outgoing one, and a
+    /// track that was still outgoing has to make room for it. If that one has this instrument, it
+    /// comes back instead, with the notes it still plays.
+    fn start(&mut self, instrument: InstrumentId, chance: Chance, now: SampleTime) {
         if let Some((_, outgoing)) = self.0.split_last_mut() {
+            let returning = |track: &Track| track.id == instrument && !track.is_fading_out();
+            if let Some(index) = outgoing.iter().position(returning) {
+                self.0[index..].rotate_left(1);
+                return;
+            }
             outgoing.iter_mut().for_each(Track::fade_out);
         }
-        self.0.push(Track::new(instrument));
+        self.0.push(Track::new(instrument, chance, now));
     }
 
     /// Removes outgoing tracks that are over, empties the others for a new block and makes room for
     /// new ones, which only the first block of an engine has to do.
-    fn start_block(&mut self) {
+    fn start_block(&mut self, chance: Chance, now: SampleTime) {
         let mut remaining = self.0.len();
         self.0.retain(|track| {
             remaining -= 1;
@@ -242,6 +256,7 @@ impl Tracks {
         });
         for track in &mut self.0 {
             track.out.clear();
+            track.tune(chance, now);
         }
         self.0.reserve(Self::ROOM.saturating_sub(self.0.len()));
     }
@@ -314,6 +329,7 @@ mod tests {
     const INSTRUMENT: Event = Event::Instrument {
         element: Element::Drone,
         instrument: InstrumentId::WarmAnalogue,
+        gradual: false,
     };
 
     const fn note_on(id: u32) -> Event {
@@ -339,6 +355,7 @@ mod tests {
         let instrument = Event::Instrument {
             element: Element::Drone,
             instrument: InstrumentId::Rubber,
+            gradual: false,
         };
         desk.block(&[(0, instrument), (37, note_on(1))]);
         let heard = desk.mixer.stem(DRONE).left;
@@ -350,6 +367,7 @@ mod tests {
         let noise = Event::Instrument {
             element: Element::Noise,
             instrument: InstrumentId::Brown,
+            gradual: false,
         };
         let note = Event::NoteOn(Note {
             id: NoteId(1),
@@ -419,7 +437,8 @@ mod tests {
         let mut desk = Desk::new(1000);
         desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
         let full = desk.listen(2, DRONE);
-        desk.block(&[(5, INSTRUMENT), (5, note_off(1)), (5, note_on(2))]);
+        let other = instrument(InstrumentId::BowedMetal, false);
+        desk.block(&[(5, other), (5, note_off(1)), (5, note_on(2))]);
         let tracks = |desk: &Desk| desk.mixer.tracks[Element::Drone].0.len();
         assert_eq!(tracks(&desk), 2);
         let fading = desk.mixer.stem(DRONE).peak();
@@ -437,6 +456,62 @@ mod tests {
         );
     }
 
+    const fn instrument(instrument: InstrumentId, gradual: bool) -> Event {
+        Event::Instrument {
+            element: Element::Drone,
+            instrument,
+            gradual,
+        }
+    }
+
+    #[test]
+    fn gradual_change_stays_on_its_track_and_takes_minutes() {
+        use InstrumentId::{SlowOrgan, SoftReed};
+        let mut desk = Desk::new(1000);
+        desk.block(&[(0, instrument(SlowOrgan, false)), (0, note_on(1))]);
+        desk.listen(10, DRONE);
+        // What another note would get at that moment.
+        let second_partial = |desk: &Desk| {
+            let tracks = &desk.mixer.tracks[Element::Drone].0;
+            assert_eq!(tracks.len(), 1);
+            tracks[0].profile().partials[1].level
+        };
+        let [from, to] = [SlowOrgan, SoftReed].map(|id| id.definition().profile.partials[1].level);
+        assert_eq!(second_partial(&desk), from);
+        desk.block(&[(5, instrument(SoftReed, true))]);
+        desk.listen(1, DRONE);
+        assert!((second_partial(&desk) - from).abs() < 0.001);
+        desk.listen(89, DRONE);
+        let stored = postcard::to_allocvec(&desk.mixer).expect("a mixer can be stored");
+        let mut copy = postcard::from_bytes::<Mixer>(&stored).expect("a readable mixer");
+        copy.render(desk.now, &[], &desk.controls);
+        desk.mixer.render(desk.now, &[], &desk.controls);
+        assert!(copy.output() == desk.mixer.output(), "the morph goes on");
+        desk.now = desk.now.after_block();
+        assert!((second_partial(&desk) - f32::midpoint(from, to)).abs() < 0.002);
+        desk.listen(91, DRONE);
+        assert_eq!(second_partial(&desk), to);
+        assert!(desk.listen(1, DRONE) > 1e-3, "the held note went along");
+    }
+
+    #[test]
+    fn outgoing_instrument_comes_back_with_its_notes() {
+        let mut desk = Desk::new(1000);
+        let other = instrument(InstrumentId::BowedMetal, false);
+        desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+        let full = desk.listen(8, DRONE);
+        desk.block(&[(5, other), (5, note_on(2))]);
+        desk.listen(8, DRONE);
+        desk.block(&[(5, INSTRUMENT), (5, note_off(2))]);
+        desk.listen(20, DRONE);
+        assert_eq!(desk.mixer.tracks[Element::Drone].0.len(), 1);
+        let after = desk.listen(8, DRONE);
+        assert!((after / full - 1.0).abs() < 0.5, "{full} {after}");
+        desk.block(&[(0, note_off(1))]);
+        desk.listen(20, DRONE);
+        assert!(desk.listen(1, DRONE) < full * 0.01);
+    }
+
     #[test]
     fn third_instrument_fades_the_oldest_quickly() {
         let mut desk = Desk::new(1000);
@@ -449,13 +524,19 @@ mod tests {
             heard
         };
         // Three instruments one after the other, each still holding its note.
-        for id in 1..=2 {
-            desk.block(&[(5, INSTRUMENT), (5, note_on(id))]);
+        for (id, first) in [
+            (1, INSTRUMENT),
+            (2, instrument(InstrumentId::BowedMetal, false)),
+        ] {
+            desk.block(&[(5, first), (5, note_on(id))]);
             desk.listen(8, DRONE);
         }
         let mut heard = record(&mut desk);
         let usual = steepest_step(&heard);
-        desk.block(&[(5, INSTRUMENT), (5, note_on(3))]);
+        desk.block(&[
+            (5, instrument(InstrumentId::SlowOrgan, false)),
+            (5, note_on(3)),
+        ]);
         heard.extend(desk.mixer.stem(DRONE).left);
         let tracks = |desk: &Desk| desk.mixer.tracks[Element::Drone].0.len();
         assert_eq!(tracks(&desk), 3);

@@ -9,7 +9,7 @@ use soundscape_engine::{
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     element::Element,
     event::TimedEvent,
-    scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
+    scenes::{Amount, Change, ControlChange, Controls, LevelRange, Scene},
     time::{SampleTime, Tempo},
 };
 use soundscape_session::{Command, Save, SeekChoice, Session, SnapshotId, Update, Work};
@@ -19,6 +19,9 @@ pub(crate) const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
 
 /// Seconds after a move until nothing of the earlier sound is heard.
 pub(crate) const FADED: usize = 4;
+
+/// No changes at all.
+pub(crate) const UNCHANGED: &[(SampleTime, ControlChange)] = &[];
 
 pub(crate) const SEED: u32 = 5;
 
@@ -89,7 +92,12 @@ pub(crate) struct Host {
 impl Host {
     /// A session that is playing.
     pub(crate) fn new(controls: Controls) -> Self {
-        Self::of(Session::new(SEED, controls, true))
+        Self::of(Session::new(
+            SEED,
+            controls,
+            Some("Sparse".to_owned()),
+            true,
+        ))
     }
 
     pub(crate) fn of(session: Session) -> Self {
@@ -178,7 +186,7 @@ impl Host {
     pub(crate) fn assert_sounds_like(
         &mut self,
         controls: Controls,
-        changes: &[(SampleTime, ControlChange)],
+        changes: &[(SampleTime, impl Into<Change> + Copy)],
         for_seconds: usize,
     ) {
         let now = self.session.time();
@@ -193,7 +201,7 @@ impl Host {
 /// Plays one block with the changes for its moment.
 pub(crate) fn play_block(
     engine: &mut Engine,
-    changes: &[(SampleTime, ControlChange)],
+    changes: &[(SampleTime, impl Into<Change> + Copy)],
 ) -> (StereoBlock, Vec<TimedEvent>) {
     let now = engine.time();
     for (_, change) in changes.iter().filter(|(time, _)| *time == now) {
@@ -206,7 +214,7 @@ pub(crate) fn play_block(
 /// An engine that was driven directly from the start to this moment.
 pub(crate) fn engine_at(
     controls: Controls,
-    changes: &[(SampleTime, ControlChange)],
+    changes: &[(SampleTime, impl Into<Change> + Copy)],
     time: SampleTime,
 ) -> Engine {
     let mut engine = Engine::new(SEED, controls);

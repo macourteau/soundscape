@@ -2,8 +2,8 @@ import { expect, test } from 'vitest';
 import { LEAD } from '../testing/fakes';
 import { Hearing } from './heard';
 
-const NOISE = { change: { time: 0, change: { reverb: 1 } } };
-const LATER = { change: { time: 0, change: { reverb: 2 } } };
+const NOISE = { change: { time: 0, change: { set: { reverb: 1 } } } };
+const LATER = { change: { time: 0, change: { set: { reverb: 2 } } } };
 
 test('an update waits until the sound it arrived with is heard', () => {
   const hearing = new Hearing();

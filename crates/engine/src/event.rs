@@ -28,13 +28,16 @@ pub enum Event {
     Tempo(Tempo),
     /// A new harmonic plan applies.
     Harmony(HarmonicPlan),
-    /// Later notes of the element use this instrument. Notes already sounding finish in the
-    /// previous one. It comes before the element's first note.
+    /// The element gets this instrument. It comes before the element's first note.
     Instrument {
         /// The element that changes.
         element: Element,
         /// Its new instrument.
         instrument: InstrumentId,
+        /// Whether the previous instrument turns into it over a few minutes, together with the
+        /// notes it holds. Otherwise only later notes use the new one, and notes already sounding
+        /// finish in the previous one.
+        gradual: bool,
     },
     /// A note starts.
     NoteOn(Note),

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { at, change, harmony, noteOff, noteOn } from '../testing/fakes';
+import { at, change, harmony, logged, noteOff, noteOn } from '../testing/fakes';
 import { allEvents, followTimeline, type KnownTimeline, NOTHING_YET } from './timeline';
 
 function after(...updates: Parameters<typeof followTimeline>[1][]): KnownTimeline {
@@ -11,7 +11,7 @@ const LEVELS = [0, 0, 0, 0, 0, 0, 0, 0];
 test('what happens is added at the end', () => {
   const timeline = after(
     { event: noteOn(1, 1) },
-    { change: change(2, { echo: 5 }) },
+    { change: logged(2, { echo: 5 }) },
     { levels: { time: at(3), levels: LEVELS } },
   );
 
@@ -40,10 +40,10 @@ test('a plan replaces what was planned after its start', () => {
 test('a cut drops everything from its moment on', () => {
   const timeline = after(
     { event: noteOn(1, 1) },
-    { change: change(2, { echo: 5 }) },
+    { change: logged(2, { echo: 5 }) },
     { pressed: { time: at(2), what: 'stay' } },
     { event: noteOn(4, 2) },
-    { change: change(5, { echo: 6 }) },
+    { change: logged(5, { echo: 6 }) },
     { pressed: { time: at(5), what: 'moveOn' } },
     { levels: { time: at(5), levels: LEVELS } },
     { planned: { from: at(6), events: [noteOn(7, 3)] } },
@@ -64,7 +64,7 @@ test('a whole timeline replaces everything', () => {
   const timeline = after(
     { event: noteOn(1, 1) },
     { planned: { from: at(1), events: [noteOn(2, 2)] } },
-    { timeline: { end: at(9), events: [noteOn(8, 7)], changes: [], levels: [] } },
+    { timeline: { end: at(9), events: [noteOn(8, 7)], changes: [], levels: [], scenes: [] } },
   );
 
   expect(timeline).toEqual({ ...NOTHING_YET, end: at(9), events: [noteOn(8, 7)] });
@@ -72,7 +72,7 @@ test('a whole timeline replaces everything', () => {
 
 test('a gliding tempo leaves no trace, because nothing shows it', () => {
   const tempo = { time: at(1), event: { tempo: 61_000 } };
-  const whole = { end: at(2), events: [tempo], changes: [], levels: [] };
+  const whole = { end: at(2), events: [tempo], changes: [], levels: [], scenes: [] };
 
   expect(after({ event: tempo }, { planned: { from: 0, events: [tempo] } })).toEqual(NOTHING_YET);
   expect(after({ timeline: whole }).events).toEqual([]);
@@ -81,7 +81,7 @@ test('a gliding tempo leaves no trace, because nothing shows it', () => {
 test('the past beyond reach is forgotten, but not what still sounds from then', () => {
   const instrument = (seconds: number, name: 'bronze' | 'smallGlass') => ({
     time: at(seconds),
-    event: { instrument: { element: 'bells' as const, instrument: name } },
+    event: { instrument: { element: 'bells' as const, instrument: name, gradual: false } },
   });
   const timeline = after(
     { event: instrument(0, 'smallGlass') },
@@ -91,11 +91,11 @@ test('the past beyond reach is forgotten, but not what still sounds from then', 
     { event: noteOff(3, 1) },
     { event: instrument(4, 'bronze') },
     { event: harmony(5, { key: 7 }) },
-    { change: change(5, { echo: 5 }) },
+    { change: logged(5, { echo: 5 }) },
     { pressed: { time: at(6), what: 'stay' } },
     { levels: { time: at(6), levels: LEVELS } },
     { event: noteOn(12, 3) },
-    { change: change(12, { echo: 6 }) },
+    { change: logged(12, { echo: 6 }) },
     { reach: { earliest: at(10), saved: true } },
   );
 
@@ -108,4 +108,36 @@ test('the past beyond reach is forgotten, but not what still sounds from then', 
   expect(timeline.changes).toEqual([change(12, { echo: 6 })]);
   expect(timeline.pressed).toEqual([]);
   expect(timeline.levels).toEqual([]);
+});
+
+test('a control that glides has its new value from the start of the glide', () => {
+  const glide = { time: at(2), change: { glide: { echo: 5 } } };
+
+  expect(after({ change: glide }).changes).toEqual([change(2, { echo: 5 })]);
+});
+
+test('buttons are among what was pressed, whether they are told one by one or together', () => {
+  const chord = { root: 2, tones: [2, 5, 9, 0] };
+  const moment = { time: 0, key: 2, mode: 'dorian' as const, chord, instruments: [] };
+  const courses = [{ stay: moment }, 'free' as const, { moveOn: moment }];
+  const changes = courses.map((course, index) => ({ time: at(index), change: { course } }));
+  const scenes = [
+    // The scene that the timeline started with was not pressed.
+    { time: 0, name: 'Everyday' },
+    { time: at(3), name: 'Everyday' },
+    { time: at(4), name: null },
+  ];
+  const pressed = [
+    { time: at(0), what: 'stay' },
+    { time: at(2), what: 'moveOn' },
+    { time: at(3), what: { scene: 'Everyday' } },
+  ];
+
+  const each = after(
+    ...changes.map((change) => ({ change })),
+    ...scenes.map((sceneMark) => ({ sceneMark })),
+  );
+  expect(each).toEqual({ ...NOTHING_YET, end: at(4), pressed });
+  const whole = after({ timeline: { end: at(4), events: [], changes, levels: [], scenes } });
+  expect(whole).toEqual(each);
 });

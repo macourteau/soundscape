@@ -8,7 +8,7 @@ use crate::{
     event::TimedEvent,
     mixer::{BusId, Mixer, wander},
     playing::Playing,
-    scenes::{ControlChange, ControlError, Controls},
+    scenes::{Change, ControlError, Controls, Moment, Steering},
     time::SampleTime,
     transport::Transport,
 };
@@ -19,7 +19,7 @@ pub struct Engine {
     /// The end of the block rendered last.
     transport: Transport,
     chance: Chance,
-    controls: Controls,
+    steering: Steering,
     composer: Composer,
     mixer: Mixer,
     playing: Playing,
@@ -41,7 +41,7 @@ impl Engine {
         Self {
             transport: Transport::start(controls.tempo),
             chance,
-            controls,
+            steering: Steering::new(controls),
             composer: Composer::new(chance),
             mixer: Mixer::new(chance, &controls, SampleTime(0)),
             playing: Playing::default(),
@@ -59,7 +59,11 @@ impl Engine {
     #[must_use]
     pub fn from_silence(&self) -> Self {
         Self {
-            mixer: Mixer::new(self.chance, &self.controls, self.time()),
+            mixer: Mixer::new(
+                self.chance,
+                &self.steering.current(self.time()),
+                self.time(),
+            ),
             playing: Playing::default(),
             opening: Some(self.playing().clone().without_short_notes()),
             ..self.clone()
@@ -87,10 +91,23 @@ impl Engine {
         self.transport
     }
 
-    /// The controls that the next block will use.
+    /// What the listener has set, and how far the music has followed.
     #[must_use]
-    pub const fn controls(&self) -> &Controls {
-        &self.controls
+    pub const fn steering(&self) -> &Steering {
+        &self.steering
+    }
+
+    /// What the music sounds like at the start of the next block. None before the first one.
+    #[must_use]
+    pub fn moment(&self) -> Option<Moment> {
+        let playing = self.playing();
+        playing.harmony().map(|plan| Moment {
+            time: self.time(),
+            key: plan.key,
+            mode: plan.mode,
+            chord: plan.chord,
+            instruments: playing.instruments(),
+        })
     }
 
     /// Where the level of an element is within its range at the start of the next block, from 0
@@ -98,20 +115,20 @@ impl Engine {
     #[must_use]
     pub fn level(&self, element: Element) -> f32 {
         wander(
-            self.controls.levels[element],
+            self.steering.current(self.time()).levels[element],
             element,
             self.chance,
             self.time(),
         )
     }
 
-    /// Changes one control from the next block on.
+    /// Applies a change from the next block on.
     ///
     /// # Errors
     ///
     /// When the change is invalid. Nothing changes then.
-    pub fn apply(&mut self, change: ControlChange) -> Result<(), ControlError> {
-        self.controls.apply(change)
+    pub fn apply(&mut self, change: impl Into<Change>) -> Result<(), ControlError> {
+        self.steering.apply(change.into(), self.time())
     }
 
     /// Produces the next block. Its parts can be read until the next call.
@@ -119,14 +136,16 @@ impl Engine {
     /// Only the first call allocates memory. That includes the first one after an engine was
     /// restored or cloned.
     pub fn render(&mut self) -> &StereoBlock {
-        let now = self.transport.steer(self.controls.tempo);
-        self.compose(now);
-        self.mixer.render(now, &self.events, &self.controls);
+        self.steering.advance(self.time());
+        let controls = self.steering.current(self.time());
+        let now = self.transport.steer(controls.tempo);
+        self.compose(now, &controls);
+        self.mixer.render(now, &self.events, &controls);
         self.transport = now.after_block();
         self.mixer.output()
     }
 
-    fn compose(&mut self, now: Transport) {
+    fn compose(&mut self, now: Transport, controls: &Controls) {
         let time = now.time();
         let at_once = |event| TimedEvent { time, event };
         self.events.clear();
@@ -139,8 +158,8 @@ impl Engine {
         if self.ringing_out {
             self.events.extend(self.playing.releases().map(at_once));
         } else {
-            self.composer
-                .compose(now, self.controls.musical(), &mut self.events);
+            let controls = controls.musical(self.steering.set().course);
+            self.composer.compose(now, controls, &mut self.events);
         }
         // The composer also releases notes that this engine left out.
         self.events
@@ -162,7 +181,7 @@ impl Engine {
     /// Shows the events to come, starting with the next block.
     #[must_use]
     pub fn preview(&self) -> Preview {
-        Preview::new(self.composer.clone(), self.controls, self.transport)
+        Preview::new(self.composer.clone(), self.steering.clone(), self.transport)
     }
 
     /// What is in force at the start of the next block.
@@ -254,8 +273,9 @@ mod tests {
     use super::*;
     use crate::{
         audio::{BLOCK, SAMPLE_RATE},
+        element::Element,
         event::Event,
-        scenes::Scene,
+        scenes::{Amount, Change, ControlChange, LevelRange, Scene},
         time::Tempo,
     };
 
@@ -336,5 +356,51 @@ mod tests {
             assert_eq!(restored.output(), engine.output());
             engine.ring_out();
         }
+    }
+
+    #[test]
+    fn level_wanders_within_its_range_and_glides_with_a_scene_change() {
+        let noise = Element::Noise;
+        let mut engine = part_way();
+        let range = engine.steering().set().controls.levels[noise];
+        let [low, high] = [range.low(), range.high()].map(Amount::fraction);
+        assert!((low..=high).contains(&engine.level(noise)));
+
+        let most = Amount::try_from(1000).expect("a valid amount");
+        let loud = LevelRange::new(most, most).expect("a valid range");
+        let change = ControlChange::Level {
+            element: noise,
+            range: loud,
+        };
+        let before = engine.level(noise);
+        engine.apply(Change::Glide(change)).expect("a valid change");
+        assert!((engine.level(noise) - before).abs() < 0.01);
+        play(&mut engine, 12 * SECOND);
+        assert!((high..0.95).contains(&engine.level(noise)));
+        play(&mut engine, 14 * SECOND);
+        assert!((engine.level(noise) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn moment_describes_what_is_heard() {
+        assert_eq!(Engine::new(5, Scene::Everyday.controls()).moment(), None);
+        let mut engine = Engine::new(5, Scene::Everyday.controls());
+        let events = play(&mut engine, 100 * SECOND);
+        let moment = engine.moment().expect("the music has begun");
+        assert_eq!(moment.time, engine.time());
+        let mut plans = events.iter().filter_map(|timed| match timed.event {
+            Event::Harmony(plan) => Some(plan),
+            _ => None,
+        });
+        let plan = plans.next_back().expect("a plan");
+        assert_eq!((moment.key, moment.mode), (plan.key, plan.mode));
+        assert_eq!(moment.chord, plan.chord);
+        // Nothing has changed its instrument in so short a time.
+        let instruments = events.iter().filter_map(|timed| match timed.event {
+            Event::Instrument { instrument, .. } => Some(instrument),
+            _ => None,
+        });
+        assert_eq!(moment.instruments, instruments.collect());
+        assert_eq!(moment.instruments.iter().count(), 7);
     }
 }

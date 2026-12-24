@@ -4,7 +4,7 @@ use std::{array, f32::consts::TAU};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Definition, Instrument, Profile, held_note::HeldNote};
+use super::{Definition, Drift, Instrument, Profile, held_note::HeldNote};
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
     dsp::{spread, white},
@@ -20,8 +20,14 @@ pub(super) const BROWN: Definition = Definition {
         attack: 4.0,
         release: 5.0,
         cutoff: 6000.0,
+        // The noise falls by 4 to 4.5 dB per octave, about halfway between pink and brown.
+        slope: 0.85,
         width: 1.0,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        slope: 0.2,
+        ..Drift::NONE
     },
     effects: &[],
 };
@@ -29,9 +35,11 @@ pub(super) const BROWN: Definition = Definition {
 /// Corner frequencies of the low-pass stages whose sum is the noise. They run side by side.
 const CORNERS: [f32; 6] = [50.0, 150.0, 450.0, 1350.0, 4050.0, 12_150.0];
 
-/// How fast stages get weaker towards the top. With it the noise falls by 4 to 4.5 dB per
-/// octave, about halfway between pink and brown.
-const SLOPE: f32 = 0.85;
+/// The slope tilts the noise around this frequency, so that another color is as loud.
+const PIVOT: f32 = 290.0;
+
+/// Level of the noise at [`PIVOT`].
+const LEVEL: f32 = 0.224_4;
 
 /// Below about this frequency both sides are the same, as they are for any distant sound.
 const COMMON: f32 = 250.0;
@@ -77,7 +85,8 @@ impl Instrument for Noise {
         let filter = profile.filter(0.0);
         let steps = CORNERS.map(step);
         let rumble_step = step(RUMBLE);
-        let gains = CORNERS.map(|corner| (corner / CORNERS[0]).powf(-SLOPE) * filter.gain(corner));
+        let gains = CORNERS
+            .map(|corner| LEVEL * (corner / PIVOT).powf(-profile.slope) * filter.gain(corner));
         let shares = CORNERS.map(|corner| {
             let [near, far] = spread(profile.width * corner / (corner + COMMON));
             // As the sum and the difference of the two sides.

@@ -1,6 +1,6 @@
 //! Instruments for wide, slow chords.
 
-use super::{Definition, PARTIALS, Partial, Profile, harmonics};
+use super::{Definition, Drift, PARTIALS, Partial, Profile, harmonics};
 use crate::element::Element;
 
 /// A dark sawtooth that opens as it swells.
@@ -21,6 +21,14 @@ pub(super) const WARM_ANALOGUE: Definition = Definition {
         reverb_send: 0.5,
         echo_send: 0.1,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        release: 0.3,
+        cutoff: 0.35,
+        motion: 0.15,
+        motion_time: 0.4,
+        ..Drift::NONE
     },
     effects: &[],
 };
@@ -59,6 +67,14 @@ pub(super) const BOWED_METAL: Definition = Definition {
         reverb_send: 0.6,
         echo_send: 0.15,
         ..Profile::PLAIN
+    },
+    drift: Drift {
+        attack: 0.3,
+        release: 0.3,
+        cutoff: 0.35,
+        motion: 0.15,
+        motion_time: 0.4,
+        ..Drift::NONE
     },
     effects: &[],
 };

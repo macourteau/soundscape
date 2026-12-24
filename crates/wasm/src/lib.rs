@@ -36,15 +36,19 @@ pub struct LiveSession {
 #[wasm_bindgen]
 impl LiveSession {
     /// A new timeline in the default scene with these settings. They may come from another build:
-    /// those that this one does not know are left out. `saving` says whether saves are written.
+    /// those that this one does not know are left out. `saving` says whether saves are written, and
+    /// `scene` which scene the settings belong to. Without settings, that is the default scene.
     #[wasm_bindgen(constructor)]
     #[must_use]
     pub fn new(
         seed: u32,
         #[wasm_bindgen(unchecked_param_type = "ControlChange[]")] settings: Vec<JsValue>,
         saving: bool,
+        scene: Option<String>,
     ) -> Self {
-        let mut controls = Scene::Everyday.controls();
+        let default = Scene::Everyday;
+        let scene = scene.or_else(|| settings.is_empty().then(|| default.name().to_owned()));
+        let mut controls = default.controls();
         for setting in settings {
             let change = serde_wasm_bindgen::from_value::<ControlChange>(setting);
             let applied = change
@@ -54,7 +58,7 @@ impl LiveSession {
                 warn(&format!("A saved setting is left out: {reason}"));
             }
         }
-        Self::with(Session::new(seed, controls, saving))
+        Self::with(Session::new(seed, controls, scene, saving))
     }
 
     /// Continues a timeline from the last [`SaveRecord`] that this very build wrote.
@@ -169,6 +173,7 @@ impl LiveSession {
             snapshot: snapshot.map(|snapshot| Uint8Array::from(snapshot.as_bytes())),
             removed: save.removed.into_iter().map(|id| id.0).collect(),
             settings: to_js(&save.settings)?,
+            scene: save.scene,
         }))
     }
 }
@@ -188,6 +193,9 @@ pub struct SaveRecord {
     /// Snapshots that are no longer needed.
     #[wasm_bindgen(readonly)]
     pub removed: Vec<u32>,
+    /// The name of the scene, for the same purpose as the settings.
+    #[wasm_bindgen(readonly)]
+    pub scene: Option<String>,
     settings: JsValue,
 }
 

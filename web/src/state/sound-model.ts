@@ -1,4 +1,4 @@
-import type { Command, ControlChange, LoggedChange, Opening, Update } from '../../audio/messages';
+import type { Command, ControlChange, Opening, Update } from '../../audio/messages';
 import {
   type Extras,
   type ExtraUpdate,
@@ -16,7 +16,7 @@ import { isSameMoment, type Moment, momentAt } from './moment';
 import { type Score, scoreOf } from './score';
 import { follow, type News, type SessionState, SILENCE, wish } from './session-state';
 import { Store } from './store';
-import { allEvents } from './timeline';
+import { allEvents, type TimedChange } from './timeline';
 
 const DEFAULT_VOLUME = 0.7;
 
@@ -41,7 +41,7 @@ export class SoundModel {
   readonly #sender: ControlSender;
   readonly #listeners = new Set<(news: News) => void>();
   /** Keys and modes that were picked, for as long as the timeline does not show them yet. */
-  #picks: LoggedChange[] = [];
+  #picks: TimedChange[] = [];
   #lastCommand = 0;
   #drawn: Drawn | undefined;
 

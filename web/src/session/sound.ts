@@ -70,8 +70,6 @@ export type SaveManner = 'asHeard' | 'finishedPiece';
 /** What the page has to show that the session has no update for. */
 export type ExtraUpdate =
   | { temperature: Temperature }
-  /** The scene chosen last. */
-  | { scene: string }
   /** A button that belongs in the row of changes on the timeline. */
   | { pressed: Press };
 

@@ -1,4 +1,4 @@
-use std::f64::consts::TAU;
+use std::{array, f64::consts::TAU};
 
 use crate::{Transport, dsp::LowPassResponse};
 
@@ -42,6 +42,10 @@ pub struct Profile {
     /// How far the filter is open, from 0 to 1. The listener's control moves it.
     pub brightness: f32,
 
+    /// How fast noise gets weaker towards the top: its strength falls with this power of the
+    /// frequency.
+    pub slope: f32,
+
     /// How far partials swell and fade, each on its own, from 0 to 1.
     pub motion: f32,
     /// Seconds that such a swell lasts, about.
@@ -74,6 +78,7 @@ impl Profile {
         sweep: 0.0,
         sweep_time: 1.0,
         brightness: 0.5,
+        slope: 0.85,
         motion: 0.0,
         motion_time: 30.0,
         tide: 0.0,
@@ -81,6 +86,74 @@ impl Profile {
         reverb_send: 0.0,
         echo_send: 0.0,
     };
+
+    /// The profile at a moment of its drift. `place` says where a setting is between its limits,
+    /// from -1 to 1, given its name and the seconds it takes from one point to the next.
+    ///
+    /// These times differ, so that no two settings turn around together.
+    #[must_use]
+    pub fn drifted(&self, limits: &Drift, place: impl Fn(&str, u32) -> f32) -> Self {
+        let moved = |limit: f32, name, seconds| {
+            if limit > 0.0 {
+                limit * place(name, seconds)
+            } else {
+                0.0
+            }
+        };
+        let factor = |limit, name, seconds| moved(limit, name, seconds).exp2();
+        Self {
+            attack: self.attack * factor(limits.attack, "attack", 210),
+            release: self.release * factor(limits.release, "release", 170),
+            cutoff: self.cutoff * factor(limits.cutoff, "cutoff", 130),
+            slope: self.slope + moved(limits.slope, "slope", 70),
+            motion: self.motion + moved(limits.motion, "motion", 100),
+            motion_time: self.motion_time * factor(limits.motion_time, "motion time", 150),
+            tide: self.tide + moved(limits.tide, "tide", 110),
+            ..*self
+        }
+    }
+
+    /// A profile on the way from this one, at 0, to another one, at 1. Times and frequencies move
+    /// by equal ratios.
+    #[must_use]
+    pub fn blend(&self, to: &Self, progress: f32) -> Self {
+        let line = |from: f32, to: f32| from + (to - from) * progress;
+        let ratio = |from: f32, to: f32| from * (to / from).powf(progress);
+        let from = self;
+        Self {
+            level: ratio(from.level, to.level),
+            attack: ratio(from.attack, to.attack),
+            decay: ratio(from.decay, to.decay),
+            sustain: line(from.sustain, to.sustain),
+            release: ratio(from.release, to.release),
+            partials: array::from_fn(|index| {
+                let (from, to) = (from.partials[index], to.partials[index]);
+                Partial {
+                    // A partial that one of them lacks has no frequency there.
+                    ratio: if from.level > 0.0 {
+                        from.ratio
+                    } else {
+                        to.ratio
+                    },
+                    level: line(from.level, to.level),
+                    damping: line(from.damping, to.damping),
+                }
+            }),
+            detune: line(from.detune, to.detune),
+            cutoff: ratio(from.cutoff, to.cutoff),
+            resonance: line(from.resonance, to.resonance),
+            sweep: line(from.sweep, to.sweep),
+            sweep_time: ratio(from.sweep_time, to.sweep_time),
+            brightness: line(from.brightness, to.brightness),
+            slope: line(from.slope, to.slope),
+            motion: line(from.motion, to.motion),
+            motion_time: ratio(from.motion_time, to.motion_time),
+            tide: line(from.tide, to.tide),
+            width: line(from.width, to.width),
+            reverb_send: line(from.reverb_send, to.reverb_send),
+            echo_send: line(from.echo_send, to.echo_send),
+        }
+    }
 
     /// Octaves by which the tide opens the filter at a moment.
     pub(super) fn tide(&self, transport: Transport) -> f32 {
@@ -96,6 +169,41 @@ impl Profile {
         let octaves = octaves + (self.brightness - 0.5) * BRIGHTNESS_RANGE;
         LowPassResponse::new(self.cutoff * octaves.exp2(), self.resonance)
     }
+}
+
+/// How far settings of a [`Profile`] move by themselves, to either side of their value.
+///
+/// They take minutes. A setting that moves faster in another way, such as the filter of a drone
+/// with its tide, should not drift as well.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drift {
+    /// Octaves: 1 lets the attack get half and twice as long.
+    pub attack: f32,
+    /// Octaves.
+    pub release: f32,
+    /// Octaves.
+    pub cutoff: f32,
+    /// In the unit of [`Profile::slope`].
+    pub slope: f32,
+    /// In the unit of [`Profile::motion`].
+    pub motion: f32,
+    /// Octaves.
+    pub motion_time: f32,
+    /// In the unit of [`Profile::tide`].
+    pub tide: f32,
+}
+
+impl Drift {
+    /// Nothing moves.
+    pub const NONE: Self = Self {
+        attack: 0.0,
+        release: 0.0,
+        cutoff: 0.0,
+        slope: 0.0,
+        motion: 0.0,
+        motion_time: 0.0,
+        tide: 0.0,
+    };
 }
 
 /// One sine of a sound, or one band of tuned noise.
@@ -134,4 +242,55 @@ pub const fn harmonics(levels: &[f32]) -> [Partial; PARTIALS] {
         index += 1;
     }
     partials
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drift_moves_every_setting_to_the_same_side() {
+        let steady = Profile {
+            motion: 0.5,
+            tide: 0.4,
+            ..Profile::PLAIN
+        };
+        let limits = Drift {
+            attack: 1.0,
+            release: 1.0,
+            cutoff: 1.0,
+            slope: 0.25,
+            motion: 0.25,
+            motion_time: 1.0,
+            tide: 0.25,
+        };
+        let most = steady.drifted(&limits, |_, _| 1.0);
+        let expected = Profile {
+            attack: 0.1,
+            release: 1.0,
+            cutoff: 40_000.0,
+            slope: 1.1,
+            motion: 0.75,
+            motion_time: 60.0,
+            tide: 0.65,
+            ..steady
+        };
+        assert_eq!(most, expected);
+        assert_eq!(steady.drifted(&Drift::NONE, |_, _| 1.0), steady);
+    }
+
+    #[test]
+    fn partial_that_only_one_profile_has_keeps_its_frequency() {
+        let one = Profile {
+            partials: harmonics(&[1.0]),
+            ..Profile::PLAIN
+        };
+        let two = Profile {
+            partials: harmonics(&[1.0, 0.5]),
+            ..Profile::PLAIN
+        };
+        let expected = Partial::steady(2.0, 0.25);
+        assert_eq!(one.blend(&two, 0.5).partials[1], expected);
+        assert_eq!(two.blend(&one, 0.5).partials[1], expected);
+    }
 }

@@ -2,6 +2,8 @@
 
 mod common;
 
+use std::collections::HashSet;
+
 use common::{Desk, Played, SECOND, amount, everyday, level};
 use soundscape_engine::{
     Engine,
@@ -9,7 +11,7 @@ use soundscape_engine::{
     event::{Event, TimedEvent},
     harmony::{HarmonicPlan, Mode, PitchClass},
     instruments::{InstrumentId, InstrumentSet},
-    scenes::{BassStyle, ControlChange},
+    scenes::{BassStyle, ControlChange, Controls, Scene},
     time::{SampleTime, Tempo},
 };
 
@@ -38,13 +40,20 @@ fn tempo_harmony_and_instrument_come_before_the_first_note() {
                 element: Element::Noise,
                 ..
             },
-            Event::NoteOn(_),
             Event::Instrument {
                 element: Element::TunedNoise,
                 ..
             },
+            Event::Instrument {
+                element: Element::Drone,
+                ..
+            },
         ]
     ));
+    let is_note = |event: &Event| matches!(event, Event::NoteOn(_));
+    let first_note = events.iter().position(is_note).expect("a note");
+    let announced = |event: &Event| matches!(event, Event::Instrument { .. });
+    assert!(!events[first_note..].iter().any(announced));
 }
 
 #[test]
@@ -207,6 +216,33 @@ fn chosen_key_and_mode_are_reached_within_two_minutes() {
 }
 
 #[test]
+fn chosen_key_is_reached_from_any_chord() {
+    for seed in 0..40 {
+        let mut controls = everyday();
+        controls.key_may_change = true;
+        let mut desk = Desk::new(seed, controls);
+        desk.play(200 + u64::from(seed) * 13);
+        let start = desk.transport.time().0;
+        let key = PitchClass::D.up(seed as u8);
+        let mode = Mode::ALL[seed as usize % Mode::ALL.len()];
+        desk.apply(ControlChange::Key(key))
+            .apply(ControlChange::Mode(mode))
+            .play(300);
+        let chords = desk.transcript().chords();
+        let there = |plan: &HarmonicPlan| (plan.key, plan.mode) == (key, mode);
+        // Once there, it only moves on when it has an occasion.
+        let arrival = chords
+            .iter()
+            .find(|(time, plan)| *time >= start && there(plan))
+            .map(|(time, _)| (time - start) / SECOND);
+        assert!(
+            arrival.is_some_and(|time| time <= 150),
+            "seed {seed}: {arrival:?}"
+        );
+    }
+}
+
+#[test]
 fn chosen_key_is_reached_even_from_where_the_key_may_be_anyway() {
     let mut controls = everyday();
     controls.key_may_change = true;
@@ -340,6 +376,7 @@ fn bass_instrument_suits_the_style_where_the_listener_allows_it() {
             Event::Instrument {
                 element: Element::Bass,
                 instrument,
+                ..
             } => Some(instrument),
             _ => None,
         });
@@ -439,7 +476,7 @@ fn events_use_every_kind_of_note_value() {
     let music = Desk::new(7, controls).play(3600).transcript();
     // In twelfths of a beat.
     let leads = music.of(Element::Leads);
-    let lengths: std::collections::HashSet<_> = leads
+    let lengths: HashSet<_> = leads
         .map(|note| (note.end - note.start) * 12 / SECOND)
         .collect();
     let [eighth, triplet, quarter, dotted, half, whole] = [6, 8, 12, 18, 24, 48];
@@ -468,34 +505,202 @@ fn another_instrument_is_announced_and_takes_over_held_notes() {
             event: Event::Instrument {
                 element,
                 instrument: other,
+                gradual: false,
             },
         };
         assert!(desk.events.contains(&announced));
     }
     // Pads hand over one voice at a time.
+    let pads = notes(&desk, Element::Pads).into_iter();
+    assert_eq!(pads.filter(|note| note.start >= now).count(), 1);
+}
+
+/// Everyday with every instrument that the engine has.
+fn full_cast() -> Controls {
+    Scene::Everyday.controls()
+}
+
+/// Every change of instrument after the first ones, with its time in seconds.
+fn instrument_changes(desk: &Desk) -> Vec<(u64, Element, InstrumentId, bool)> {
+    let changes = desk.events.iter().filter_map(|timed| match timed.event {
+        Event::Instrument {
+            element,
+            instrument,
+            gradual,
+        } if timed.time.0 > 0 => Some((timed.time.0 / SECOND, element, instrument, gradual)),
+        _ => None,
+    });
+    changes.collect()
+}
+
+#[test]
+fn seeds_start_with_different_instruments() {
+    let first = |seed| {
+        let mut desk = Desk::new(seed, full_cast());
+        desk.play(1);
+        let first = desk.events.iter().filter_map(|timed| match timed.event {
+            Event::Instrument {
+                element,
+                instrument,
+                gradual: false,
+            } => Some((element, instrument)),
+            _ => None,
+        });
+        first.collect::<Vec<_>>()
+    };
+    let mut heard = HashSet::new();
+    for seed in 0..40 {
+        heard.extend(first(seed));
+        assert_eq!(first(seed), first(seed));
+    }
+    for element in Element::ALL {
+        let suiting = full_cast().instruments[element].iter();
+        // A long bass is no short, springy one.
+        for instrument in suiting.filter(|&id| id != InstrumentId::Rubber) {
+            assert!(heard.contains(&(element, instrument)), "{instrument:?}");
+        }
+    }
+    assert!(!heard.contains(&(Element::Bass, InstrumentId::Rubber)));
+}
+
+#[test]
+fn elements_change_their_instrument_one_at_a_time() {
+    let mut per_hour = 0.0;
+    let mut elements = HashSet::new();
+    for seed in 0..6 {
+        let mut desk = Desk::new(seed, full_cast());
+        desk.play(4 * 3600);
+        let changes = instrument_changes(&desk);
+        per_hour += changes.len() as f64 / 24.0;
+        assert!(changes[0].0 >= 240);
+        for pair in changes.windows(2) {
+            assert!(pair[1].0 - pair[0].0 >= 240, "{pair:?}");
+            assert_ne!(pair[1].1, pair[0].1, "another element's turn");
+        }
+        let waits = changes.windows(2).map(|pair| pair[1].0 - pair[0].0);
+        assert!(waits.collect::<HashSet<_>>().len() > changes.len() / 2);
+        for (_, element, instrument, _) in changes {
+            assert!(
+                desk.controls.instruments[element]
+                    .iter()
+                    .any(|id| id == instrument)
+            );
+            assert_ne!(
+                instrument,
+                InstrumentId::Rubber,
+                "it does not suit long notes"
+            );
+            elements.insert(element);
+        }
+    }
+    println!("{per_hour:.1} changes of instrument per hour");
+    assert!((4.5..7.5).contains(&per_hour), "{per_hour}");
+    assert_eq!(elements.len(), 6, "every element with a choice");
+}
+
+#[test]
+fn alike_instruments_turn_into_each_other_without_another_note() {
+    let mut controls = full_cast();
+    for element in Element::ALL {
+        if element != Element::Drone {
+            controls.instruments[element] = controls.instruments[element].iter().take(1).collect();
+        }
+    }
+    let mut desk = Desk::new(1, controls);
+    desk.play(2 * 3600);
+    let changes = instrument_changes(&desk);
+    assert!(changes.len() >= 8);
+    let music = desk.transcript();
+    let chords = music.chords();
+    for (time, element, _, gradual) in changes {
+        assert!(element == Element::Drone && gradual);
+        let started = |note: &&Played| note.start / SECOND == time;
+        let struck = music.of(element).any(|note| started(&note));
+        let chord = chords.iter().any(|(start, _)| start / SECOND == time);
+        assert!(!struck || chord);
+    }
+}
+
+#[test]
+fn pads_hand_over_one_voice_at_a_time() {
+    let mut controls = full_cast();
+    let element = Element::Pads;
+    controls.instruments[element] = [InstrumentId::WarmAnalogue].into_iter().collect();
+    let mut desk = Desk::new(1, controls);
+    desk.play(100);
+    let now = desk.transport.time().0;
+    let allowed = [InstrumentId::BowedMetal].into_iter().collect();
+    desk.apply(ControlChange::Instruments { element, allowed })
+        .play(100);
+    let voices = notes(&desk, element);
+    let held: Vec<_> = voices
+        .iter()
+        .filter(|n| n.start < now && n.end >= now)
+        .collect();
+    assert_eq!(held.len(), 4);
+    let mut ends: Vec<_> = held.iter().map(|note| note.end).collect();
+    ends.sort_unstable();
     assert!(
-        notes(&desk, Element::Pads)
-            .iter()
-            .all(|note| note.start < now)
+        ends[3] <= now + 60 * SECOND + 128,
+        "all have moved after a minute"
     );
+    // Voices that move with a chord may come close to one that is due.
+    let together = ends.windows(2).filter(|pair| pair[1] == pair[0]);
+    assert_eq!(together.count(), 0);
+}
+
+/// The mixer keeps one outgoing instrument and fades out any before it.
+#[test]
+fn pads_wait_on_the_previous_instrument_only() {
+    let element = Element::Pads;
+    let mut desk = Desk::new(1, full_cast());
+    let mut changes = Vec::new();
+    for id in [InstrumentId::Round, InstrumentId::Sub, InstrumentId::Rubber] {
+        desk.controls.instruments[element] = [id].into_iter().collect();
+        changes.push(desk.transport.time().0);
+        desk.play(6);
+    }
+    let voices = notes(&desk, element);
+    let (second, third) = (changes[1], changes[2]);
+    let since_the_first = voices.iter().filter(|note| note.start < second);
+    let still_held = since_the_first.clone().filter(|note| note.end > second);
+    assert_eq!(still_held.count(), 3, "they wait for their turn");
+    assert!(since_the_first.clone().all(|note| note.end <= third));
+}
+
+#[test]
+fn listener_who_switches_elements_holds_back_other_changes() {
+    let mut desk = Desk::new(2, full_cast());
+    for round in 0..40 {
+        let level = level(Element::Bells, if round % 2 == 0 { 0 } else { 300 });
+        desk.play(200).apply(level);
+    }
+    assert_eq!(instrument_changes(&desk), []);
+    desk.play(300);
+    assert_eq!(instrument_changes(&desk).len(), 1);
 }
 
 #[test]
 fn composing_allocates_nothing() {
-    let mut desk = Desk::new(1, everyday());
+    let mut controls = full_cast();
+    controls.temperature = amount(1000);
+    let mut desk = Desk::new(1, controls);
     desk.play(1);
     desk.events.reserve(10_000);
     let allocations = allocation_counter::measure(|| {
         desk.play(600).apply(tempo(90_000)).play(10);
     });
     assert_eq!(allocations.count_total, 0);
+    assert_ne!(instrument_changes(&desk), []);
 }
 
 #[test]
 fn stored_composer_continues_exactly() {
-    let mut desk = Desk::new(8, everyday());
+    let mut controls = full_cast();
+    controls.temperature = amount(1000);
+    let mut desk = Desk::new(8, controls);
     for moment in 0..12 {
-        desk.play(20 + moment);
+        desk.play(60 + moment);
         if moment == 6 {
             desk.apply(tempo(45_000))
                 .apply(ControlChange::Key(PitchClass::C));
@@ -510,4 +715,5 @@ fn stored_composer_continues_exactly() {
         restored.play(120);
         assert!(original.events == restored.events, "moment {moment}");
     }
+    assert!(instrument_changes(&desk).len() > 2);
 }

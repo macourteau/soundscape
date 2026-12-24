@@ -184,7 +184,7 @@ describe('less of that', () => {
 
 describe('a scene change', () => {
   test('can be cancelled for a while', () => {
-    sound.tell({ scene: 'Everyday' });
+    sound.tell({ scene: { name: 'Everyday', changing: false } });
     play(1);
     const adjusting = new Adjusting(model, said);
     adjusting.changeScene({ name: 'Still' });
