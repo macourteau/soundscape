@@ -67,7 +67,9 @@ export function Panel({ kind, palette, fallback }: Props) {
   useLayoutEffect(() => {
     if (!kind) return;
     opener.current = document.activeElement;
-    if (kind === 'seek' || kind === 'failed') root.current?.querySelector<HTMLElement>('.picks button')?.focus();
+    if (kind === 'seek' || kind === 'failed') {
+      root.current?.querySelector<HTMLElement>('.picks button')?.focus();
+    }
     return () => {
       giveFocusBack();
     };

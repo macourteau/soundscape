@@ -48,7 +48,7 @@ export function Failed({ palette }: { palette: Palette }) {
           text={
             isSaved
               ? 'The timeline goes on from its last saved minute.'
-              : 'A new timeline begins. This one was not saved.'
+              : 'What was saved of the timeline goes on, or a new one begins.'
           }
           preview={recent}
           palette={palette}
