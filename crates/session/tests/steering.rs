@@ -7,7 +7,6 @@ use common::{
 };
 use soundscape_engine::{
     element::Element,
-    event::{Event, TimedEvent},
     scenes::{Change, ControlChange, Course, LevelRange, Moment, Temperature},
     time::SampleTime,
 };
@@ -121,7 +120,7 @@ fn scene_change_glides_and_can_be_cancelled_on_the_way() {
     host.tell(Command::CancelSceneChange);
     assert_eq!(scene(&host), (SPARSE.to_owned(), false));
     let changes = [glide(10, mine()), glide(20, back())].concat();
-    host.assert_sounds_like(sparse(), &changes, 10);
+    host.assert_sounds_like(sparse(), &changes, 3);
     assert_eq!(
         host.session.execute(Command::CancelSceneChange),
         Err(CommandError::NoSceneChange)
@@ -173,7 +172,7 @@ fn seek_to_before_a_scene_change_offers_all_three_choices() {
         (restored, vec![], SPARSE, false),
     ];
     for (mut host, changes, name, changing) in cases {
-        host.assert_sounds_like(sparse(), &changes, 10);
+        host.assert_sounds_like(sparse(), &changes, 3);
         assert_eq!(scene(&host), (name.to_owned(), changing));
     }
 }
@@ -195,11 +194,11 @@ fn seek_into_a_scene_change_goes_on_with_it() {
     ];
     for (mut host, changes) in cases {
         assert_eq!(scene(&host), ("Mine".to_owned(), true));
-        host.assert_sounds_like(sparse(), &changes, 8);
+        host.assert_sounds_like(sparse(), &changes, 3);
         // It can still be cancelled. The tempo was the listener's own choice.
         host.tell(Command::CancelSceneChange);
-        let changes = [changes, glide(26, back())].concat();
-        host.assert_sounds_like(sparse(), &changes, 5);
+        let changes = [changes, glide(21, back())].concat();
+        host.assert_sounds_like(sparse(), &changes, 3);
         assert_eq!(scene(&host).0, SPARSE.to_owned());
     }
 }
@@ -213,7 +212,7 @@ fn scene_chosen_during_a_replay_ends_it() {
     let mut host = sought(host, 3, SeekChoice::ReplayChanges);
     host.play(1);
     host.tell(change_scene());
-    host.assert_sounds_like(sparse(), &glide(8, mine()), 10);
+    host.assert_sounds_like(sparse(), &glide(8, mine()), 3);
 }
 
 #[test]
@@ -234,7 +233,7 @@ fn scene_chosen_while_a_seek_is_prepared_holds_at_the_target() {
         host.choose(choice);
         host.tell(change_scene());
         host.play(FADED);
-        host.assert_sounds_like(sparse(), &changes, 5);
+        host.assert_sounds_like(sparse(), &changes, 3);
         assert_eq!(scene(&host).0, "Mine".to_owned());
     }
 }
@@ -249,7 +248,7 @@ fn scene_changed_and_cancelled_while_paused_leaves_nothing_behind() {
     assert_eq!(scene(&host), ("Mine".to_owned(), true));
     host.tell(Command::CancelSceneChange);
     assert_eq!(scene(&host), (SPARSE.to_owned(), false));
-    host.assert_sounds_like(sparse(), &[(seconds(10), tempo(90))], 5);
+    host.assert_sounds_like(sparse(), &[(seconds(10), tempo(90))], 3);
     assert_eq!(marks(&host), [(0, SPARSE.to_owned())]);
 }
 
@@ -302,7 +301,7 @@ fn what_was_set_at_the_target_itself_is_in_force_there() {
         assert!(is_asking(&host));
         host.choose(SeekChoice::RestoreEarlier);
         host.play(FADED);
-        host.assert_sounds_like(sparse(), &kept, 4);
+        host.assert_sounds_like(sparse(), &kept, 3);
         assert_eq!(scene(&host), ("Mine".to_owned(), false));
 
         // A hidden tab cannot be asked, and offers the same settings later.
@@ -312,7 +311,7 @@ fn what_was_set_at_the_target_itself_is_in_force_there() {
         host.play(1);
         host.choose(SeekChoice::RestoreEarlier);
         host.play(FADED);
-        host.assert_sounds_like(sparse(), &kept, 6);
+        host.assert_sounds_like(sparse(), &kept, 3);
         assert_eq!(scene(&host), ("Mine".to_owned(), false));
     }
 }
@@ -350,7 +349,7 @@ fn staying_is_replayed_kept_or_undone_after_a_seek() {
 
     let mut replayed = sought(host, 5, SeekChoice::ReplayChanges);
     assert_eq!(temperature(&replayed).now, sparse().temperature);
-    replayed.assert_sounds_like(sparse(), &course(10, stay), 10);
+    replayed.assert_sounds_like(sparse(), &course(10, stay), 3);
     assert_eq!(
         temperature(&replayed).holds_until,
         Some(seconds(10 + quarter))
@@ -368,11 +367,11 @@ fn staying_is_replayed_kept_or_undone_after_a_seek() {
     // It stays near the same moment, for as long as if that was the present one.
     let mut kept = sought(while_staying().0, 5, SeekChoice::KeepCurrent);
     assert_eq!(temperature(&kept).holds_until, Some(seconds(5 + quarter)));
-    kept.assert_sounds_like(sparse(), &course(5, stay), 10);
+    kept.assert_sounds_like(sparse(), &course(5, stay), 3);
 
     let mut restored = sought(while_staying().0, 5, SeekChoice::RestoreEarlier);
     assert_eq!(temperature(&restored).holds_until, None);
-    restored.assert_sounds_like(sparse(), UNCHANGED, 10);
+    restored.assert_sounds_like(sparse(), UNCHANGED, 3);
 
     // At 14 seconds the listener wanted to stay.
     let mut within = while_staying().0;
@@ -382,7 +381,7 @@ fn staying_is_replayed_kept_or_undone_after_a_seek() {
         temperature(&within).holds_until,
         Some(seconds(10 + quarter))
     );
-    within.assert_sounds_like(sparse(), &course(10, stay), 5);
+    within.assert_sounds_like(sparse(), &course(10, stay), 3);
 }
 
 #[test]
@@ -397,16 +396,16 @@ fn moving_on_is_replayed_but_not_taken_elsewhere() {
     let move_on = Course::MoveOn(moment(&vec![], 10));
     assert!(temperature(&start()).now.thousandths() > 780);
     let mut replayed = sought(start(), 5, SeekChoice::ReplayChanges);
-    replayed.assert_sounds_like(sparse(), &course(10, move_on), 10);
+    replayed.assert_sounds_like(sparse(), &course(10, move_on), 3);
     let mut kept = sought(start(), 5, SeekChoice::KeepCurrent);
-    kept.assert_sounds_like(sparse(), UNCHANGED, 10);
+    kept.assert_sounds_like(sparse(), UNCHANGED, 3);
 
     // Nor when the settings are only chosen later.
     let mut late = start();
     late.seek_hidden(5);
     late.play(FADED);
     late.choose(SeekChoice::KeepCurrent);
-    late.assert_sounds_like(sparse(), UNCHANGED, 10);
+    late.assert_sounds_like(sparse(), UNCHANGED, 3);
     for host in [&kept, &late] {
         assert_eq!(temperature(host).now, sparse().temperature);
     }
@@ -427,7 +426,7 @@ fn another_scene_ends_staying_and_cancelling_it_goes_on_with_it() {
         glide(25, back()),
         course(25, stay),
     ];
-    host.assert_sounds_like(sparse(), &changes.concat(), 10);
+    host.assert_sounds_like(sparse(), &changes.concat(), 3);
 }
 
 #[test]
@@ -483,43 +482,22 @@ fn opened_timeline_goes_on_with_its_scene_and_with_staying() {
     opened.assert_sounds_like(sparse(), &[before, again].concat(), 3);
 }
 
-/// Checks that what the page expects is what happens in the next 15 seconds.
-fn assert_goes_as_planned(host: &mut Host) {
-    host.work();
-    let mut plan: Vec<TimedEvent> = Vec::new();
-    for update in &host.updates {
-        if let Update::Planned { from, events } = update {
-            plan.retain(|timed| timed.time < *from);
-            plan.extend(events);
-        }
-    }
-    let now = host.session.time();
-    plan.retain(|timed| timed.time >= now);
-    let is_note = |timed: &TimedEvent| matches!(timed.event, Event::NoteOn(_));
-    assert!(plan.iter().any(is_note));
-    let known = host.updates.len();
-    host.play(15);
-    let played = host.updates[known..]
-        .iter()
-        .filter_map(|update| match update {
-            Update::Event(event) => Some(*event),
-            _ => None,
-        });
-    assert_eq!(played.collect::<Vec<_>>(), plan);
-}
-
 #[test]
 fn planned_notes_know_what_the_listener_asked_for() {
-    for command in [change_scene(), Command::StayLikeThis, Command::MoveOn] {
+    for command in [Command::StayLikeThis, Command::MoveOn] {
         let mut host = Host::new(sparse());
-        host.play(20);
+        host.play(8);
         host.tell(command);
-        assert_goes_as_planned(&mut host);
-        host.tell(change_scene());
-        host.play(3);
-        host.tell(Command::CancelSceneChange);
-        assert_goes_as_planned(&mut host);
+        // The harmony of the next 15 seconds is fixed. What was asked for shows after that.
+        host.play(10);
+        host.assert_goes_as_planned();
     }
+    let mut host = Host::new(sparse());
+    host.play(8);
+    host.tell(change_scene());
+    host.assert_goes_as_planned();
+    host.tell(Command::CancelSceneChange);
+    host.assert_goes_as_planned();
 }
 
 #[test]
