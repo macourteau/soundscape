@@ -4,6 +4,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
+    sync::LazyLock,
 };
 
 use soundscape_engine::{scenes::Scene, time::SampleTime};
@@ -116,7 +117,7 @@ fn writes_the_mix_to_a_folder_named_after_the_music_by_default() {
 }
 
 /// The recipe of eight seconds that a listener played with.
-fn played() -> Replay {
+static PLAYED: LazyLock<Replay> = LazyLock::new(|| {
     let scene = Scene::Everyday;
     let mut session = Session::new(9, scene.controls(), Some(scene.name().to_owned()), false);
     for (second, request) in [
@@ -139,7 +140,7 @@ fn played() -> Replay {
             .expect("a request that makes sense");
     }
     session.replay()
-}
+});
 
 fn save(replay: &Replay, path: PathBuf) {
     let text = serde_json::to_string(replay).expect("a text");
@@ -149,7 +150,7 @@ fn save(replay: &Replay, path: PathBuf) {
 #[test]
 fn replay_file_and_the_same_changes_give_the_same_files() {
     let folder = folder("replay");
-    save(&played(), folder.join("evening.json"));
+    save(&PLAYED, folder.join("evening.json"));
     let changes = r#"[
         { "at": "0:01", "set": { "tempo": 90000 } },
         { "at": "0:02", "scene": "everyday" },
@@ -181,7 +182,7 @@ fn replay_file_and_the_same_changes_give_the_same_files() {
 #[test]
 fn replay_file_of_another_engine_is_rendered_with_a_warning() {
     let folder = folder("older");
-    let mut replay = played();
+    let mut replay = PLAYED.clone();
     save(&replay, folder.join("same.json"));
     replay.engine = "older".to_owned();
     save(&replay, folder.join("older.json"));
@@ -202,7 +203,7 @@ fn replay_file_of_another_engine_is_rendered_with_a_warning() {
 #[test]
 fn replay_file_of_a_failure_goes_on_past_it() {
     let folder = folder("failure");
-    let mut replay = played();
+    let mut replay = PLAYED.clone();
     replay.failure = Some(Failure {
         time: SampleTime(9 * 48_000),
         reason: "too loud".to_owned(),
@@ -230,7 +231,7 @@ fn lists_the_scenes() {
 fn mistakes_are_explained_before_anything_is_written() {
     let folder = folder("mistakes");
     fs::write(folder.join("bad.json"), "[{").expect("a written file");
-    save(&played(), folder.join("played.json"));
+    save(&PLAYED, folder.join("played.json"));
     for (arguments, expected) in [
         ("render --scene nowhere", "the scenes are everyday"),
         ("render --start later", "a time looks like"),
