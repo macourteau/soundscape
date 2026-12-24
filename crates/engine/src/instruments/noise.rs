@@ -20,7 +20,7 @@ pub(super) const BROWN: Definition = Definition {
         attack: 4.0,
         release: 5.0,
         cutoff: 6000.0,
-        // The noise falls by 4 to 4.5 dB per octave, about halfway between pink and brown.
+        // With the fixed low-pass the noise falls by about 8 dB per octave.
         slope: 0.85,
         width: 1.0,
         ..Profile::PLAIN
@@ -36,16 +36,21 @@ pub(super) const BROWN: Definition = Definition {
 const CORNERS: [f32; 6] = [50.0, 150.0, 450.0, 1350.0, 4050.0, 12_150.0];
 
 /// The slope tilts the noise around this frequency, so that another color is as loud.
-const PIVOT: f32 = 290.0;
+const PIVOT: f32 = 165.0;
 
 /// Level of the noise at [`PIVOT`].
-const LEVEL: f32 = 0.224_4;
+const LEVEL: f32 = 0.611;
+
+/// Corner of a further low-pass that all of the noise goes through, because the stages alone are
+/// too bright to listen to for hours. The brightness does not move it, or it would act as a volume
+/// control.
+const DARK: f32 = 400.0;
 
 /// Below about this frequency both sides are the same, as they are for any distant sound.
 const COMMON: f32 = 250.0;
 
 /// Rumble below this frequency would only use up level.
-const RUMBLE: f32 = 30.0;
+const RUMBLE: f32 = 45.0;
 
 /// Picks the noise that [`white`] returns.
 const SOURCE: u8 = 1;
@@ -58,6 +63,8 @@ pub struct Noise {
     gain: f32,
     /// The stages, for what both sides share and for what sets them apart.
     stages: [[f32; CORNERS.len()]; 2],
+    /// Each side after the low-pass at [`DARK`].
+    dark: [f32; 2],
     /// The rumble that is taken out of each side.
     rumble: [f32; 2],
 }
@@ -84,6 +91,7 @@ impl Instrument for Noise {
         let gain_step = (target - self.gain) / out.left.len() as f32;
         let filter = profile.filter(0.0);
         let steps = CORNERS.map(step);
+        let dark_step = step(DARK);
         let rumble_step = step(RUMBLE);
         let gains = CORNERS
             .map(|corner| LEVEL * (corner / PIVOT).powf(-profile.slope) * filter.gain(corner));
@@ -107,9 +115,11 @@ impl Instrument for Noise {
             }
             self.gain += gain_step;
             let sides = [parts[0] + parts[1], parts[0] - parts[1]];
-            for ((side, rumble), out) in sides.iter().zip(&mut self.rumble).zip([left, right]) {
-                *rumble += (side - *rumble) * rumble_step;
-                *out += (side - *rumble) * self.gain;
+            let filters = self.dark.iter_mut().zip(&mut self.rumble);
+            for ((side, (dark, rumble)), out) in sides.iter().zip(filters).zip([left, right]) {
+                *dark += (side - *dark) * dark_step;
+                *rumble += (*dark - *rumble) * rumble_step;
+                *out += (*dark - *rumble) * self.gain;
             }
         }
         self.gain = target;
@@ -145,14 +155,16 @@ mod tests {
     }
 
     #[test]
-    fn falls_between_pink_and_brown_whatever_the_brightness() {
+    fn falls_steeply_whatever_the_brightness() {
         let slopes = [0.0, 0.5, 1.0].map(|brightness| {
             let heard = play(brightness);
             (level(&heard, 125.0) - level(&heard, 8000.0)) / 6.0
         });
-        assert!((3.5..5.5).contains(&slopes[1]), "{slopes:?}");
+        // In offices people liked noise best whose octaves get weaker by 7 to 9 dB each. That is 10
+        // to 12 dB here, where a wider octave does not count for more. The bed falls a little less,
+        // because a darker bed would hide less of the room.
+        assert!((7.5..9.0).contains(&slopes[1]), "{slopes:?}");
         assert!(slopes[0] > slopes[1] && slopes[1] > slopes[2], "{slopes:?}");
-        // Little, because a darker bed would hide less of the room.
         assert!(slopes[0] - slopes[2] < 1.0, "{slopes:?}");
     }
 
