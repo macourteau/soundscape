@@ -31,6 +31,25 @@ env:
 # Every action is pinned by commit, and nothing comes from a cache: what is built here gets signed.
 # The jobs that name an environment hold credentials. They compile nothing and never run the program.
 jobs:
+  # GitHub starts no workflow for a merge that a workflow has asked for, as for updates of libraries.
+  # CI then runs from here, which also publishes the page, and the next run can release the commit.
+  unchecked:
+    name: Has CI seen the last commit?
+    if: vars.RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start CI
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
+          count="$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main" --jq .total_count)"
+          echo "CI has run $count times for $GITHUB_SHA"
+          [ "$count" -gt 0 ] || gh workflow run ci.yml --ref main
+
   plan:
     name: Is a release due?
     if: vars.RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main'
@@ -57,8 +76,8 @@ jobs:
           else
             version="$(cargo xtask release)"
             runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs"
-            ci="$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
-              --jq '.workflow_runs[0].conclusion // "not finished"')"
+            ci="$(gh api "$runs?head_sha=$GITHUB_SHA&branch=main" --jq \
+              '[.workflow_runs[] | select(.event != "pull_request")][0].conclusion // "not finished"')"
             if [ -z "$version" ]; then
               echo "::notice::The program has not changed since the last release."
             elif [ "$ci" != success ]; then

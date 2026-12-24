@@ -18,9 +18,9 @@ A web page that generates endless ambient music. A Rust engine runs as WASM in t
 - On the page, nothing moves because something else changed. `web/e2e/steady.spec.ts` tests it.
 - The repository and the published page are public. No personal details and no machine paths go into a commit. Only `web/dist` is published as the page.
 
-## Checks before a push
+## Checks before a pull request
 
-Commit and merge locally as work is finished, and push at milestones. Run all of this before a push. CI runs the same, except that it takes a small part of the browser tests, in Chromium only (`npm run e2e:ci`):
+Run all of this first. CI runs the same, except that it takes a small part of the browser tests, in Chromium only (`npm run e2e:ci`):
 
 ```sh
 cargo fmt --all -- --check
@@ -30,6 +30,6 @@ cargo test --workspace --locked
 actionlint
 ```
 
-## Commits
+## Commits and pull requests
 
-Conventional prefixes (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`). Every push to `main` that passes CI publishes the page. The command-line program is released once a day if it has changed, in a version that the prefixes decide, with the subjects as release notes: see `docs/releasing.md`. No AI attribution in commits, code or docs.
+Nothing is committed to `main` directly: every change goes through a pull request, which becomes one commit with the title as its subject and the description as its body. Its title has a conventional prefix (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`). Every merge that passes CI publishes the page. The command-line program is released once a day if it has changed, in a version that the prefixes decide, with the titles as release notes: see `docs/releasing.md`. No AI attribution in commits, pull requests, code or docs.
