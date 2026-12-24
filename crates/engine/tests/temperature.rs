@@ -256,6 +256,34 @@ fn staying_brings_back_what_has_changed_since_the_moment() {
 }
 
 #[test]
+fn staying_brings_back_the_kit_when_the_percussion_enters_again() {
+    let kits = InstrumentSet::all_for(Element::Percussion);
+    for seed in 0..4 {
+        let mut music = Music::new(seed, Scene::Pulse.controls());
+        // A stretch lasts at most 12 minutes, and the rest after it at least as long.
+        music.play(13 * MINUTE);
+        let now = music.moment(music.end);
+        let current = now.instruments.common(kits).iter().next();
+        for kit in kits.without(current.expect("a kit")).iter() {
+            let mut music = Music::new(seed, Scene::Pulse.controls());
+            music.play(13 * MINUTE);
+            let others = now.instruments.iter().filter(|&id| !kits.contains(id));
+            let then = Moment {
+                instruments: others.chain([kit]).collect(),
+                ..now
+            };
+            music
+                .apply(Change::Course(Course::Stay(then)))
+                .play(15 * MINUTE);
+            let changes = music.instrument_changes(13 * MINUTE, u64::MAX).into_iter();
+            let changes = changes.filter(|change| change.1 == Element::Percussion);
+            let heard: Vec<_> = changes.map(|change| change.2).collect();
+            assert_eq!(heard, [kit], "seed {seed}");
+        }
+    }
+}
+
+#[test]
 fn staying_does_without_an_instrument_that_is_no_longer_allowed() {
     let mut music = Music::new(1, controls(420));
     music.play(5 * MINUTE);
