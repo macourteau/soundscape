@@ -5,8 +5,11 @@ import { Playhead } from './playhead';
 
 export const SAMPLE_RATE = 48_000;
 
-/** Time constant of volume changes and of the fade around a pause, in seconds. */
-const FADE = 0.01;
+/** Time constant of volume changes, in seconds. */
+const VOLUME_GLIDE = 0.01;
+
+/** Time constant of the fades around a pause, in seconds. After five of them nothing is heard. */
+const PAUSE_FADE = 0.15;
 
 /** What the page wants to hear about. */
 export interface PlaybackListener {
@@ -94,7 +97,7 @@ export class Playback {
   async pause(): Promise<void> {
     this.#playing = false;
     this.#fadeTo(0);
-    await new Promise((resolve) => setTimeout(resolve, FADE * 5000));
+    await new Promise((resolve) => setTimeout(resolve, PAUSE_FADE * 5000));
     // Playback may have been resumed during the fade.
     if (!this.playing) await this.#suspend();
   }
@@ -111,7 +114,7 @@ export class Playback {
 
   /** Sets the master volume, from 0 to 1. */
   setVolume(volume: number): void {
-    this.#volume.gain.setTargetAtTime(volume, this.#context.currentTime, FADE);
+    this.#volume.gain.setTargetAtTime(volume, this.#context.currentTime, VOLUME_GLIDE);
   }
 
   /** Sends a command to the session. Rejects with the reason if it is refused. */
@@ -130,7 +133,7 @@ export class Playback {
   }
 
   #fadeTo(gain: number): void {
-    this.#fade.gain.setTargetAtTime(gain, this.#context.currentTime, FADE);
+    this.#fade.gain.setTargetAtTime(gain, this.#context.currentTime, PAUSE_FADE);
   }
 
   /** Reports the first failure. Those that follow come from it. */
