@@ -29,6 +29,8 @@ export class SoundModel {
   /** Whether there is a timeline to look at. */
   readonly hasBegun = new Store(false);
   readonly volume = new Store(readStored('volume', isVolume) ?? DEFAULT_VOLUME);
+  /** Whether the audio device stopped the sound since the listener pressed play. */
+  readonly isStopped = new Store(false);
   /** Why the sound stopped working. */
   readonly failure = new Store<Failure | undefined>(undefined);
   /** Where the timeline comes from, once the session has started. */
@@ -58,6 +60,10 @@ export class SoundModel {
       },
       onNotSaving: (reason) => {
         this.notSaving.set(reason);
+      },
+      onStopped: () => {
+        this.playing.set(false);
+        this.isStopped.set(true);
       },
       onFailure: (failure) => {
         this.#fail(failure);
@@ -107,6 +113,7 @@ export class SoundModel {
       this.#sound.pause().catch(this.#reportFailure);
     } else {
       this.playing.set(true);
+      this.isStopped.set(false);
       this.hasBegun.set(true);
       this.#sound.play().catch(this.#reportFailure);
     }

@@ -1,4 +1,5 @@
 import type { PlayerReport } from './chunk-queue';
+import { ContextKeeper } from './context-keeper';
 import type {
   Command,
   FinishedFile,
@@ -30,6 +31,8 @@ export interface PlaybackListener {
   onStart?(opening: Opening): void;
   /** The timeline is not saved, or no longer. */
   onNotSaving?(reason: string): void;
+  /** The browser stopped the sound, and playback is paused. */
+  onStopped?(): void;
   /** The session stopped working. The report, if there is one, is a replay file that leads there. */
   onFailure(reason: string, report?: FinishedFile): void;
 }
@@ -49,6 +52,7 @@ export class Playback {
   readonly #context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: 'playback' });
   readonly #volume = new GainNode(this.#context);
   readonly #fade = new GainNode(this.#context, { gain: 0 });
+  readonly #keeper: ContextKeeper;
   readonly #worker: Worker;
   readonly #ready: Promise<void>;
   readonly #answers = new Map<number, Answer>();
@@ -56,11 +60,16 @@ export class Playback {
   #onSaving: ((percent: number) => void) | undefined;
   #onRecordingBroken: ((reason: string, files: FinishedFile[]) => void) | undefined;
   #lastId = 0;
-  #playing = false;
   #failed = false;
 
   constructor(seed: number, listener: PlaybackListener, worker = createWorker()) {
     this.#worker = worker;
+    this.#keeper = new ContextKeeper(this.#context, () => {
+      this.#suspend().catch((error: unknown) => {
+        console.warn('Cannot pause after the sound has stopped', error);
+      });
+      listener.onStopped?.();
+    });
     // Where sound needs no click, the browser would start playing at once.
     void this.#context.suspend();
     this.#fade.connect(this.#volume).connect(this.#context.destination);
@@ -81,7 +90,7 @@ export class Playback {
   }
 
   get playing(): boolean {
-    return this.#playing;
+    return this.#keeper.isWanted;
   }
 
   /** The moment of the timeline that is heard, in samples. At most a quarter of a second old. */
@@ -100,9 +109,8 @@ export class Playback {
   }
 
   async play(): Promise<void> {
-    this.#playing = true;
     // Asked for before anything is awaited, while the click still counts.
-    const running = this.#context.resume();
+    const running = this.#keeper.start();
     await this.send({ setPaused: false });
     await this.#ready;
     await running;
@@ -111,7 +119,7 @@ export class Playback {
   }
 
   async pause(): Promise<void> {
-    this.#playing = false;
+    this.#keeper.end();
     this.#fadeTo(0);
     await new Promise((resolve) => setTimeout(resolve, PAUSE_FADE * 5000));
     // Playback may have been resumed during the fade.
@@ -184,9 +192,21 @@ export class Playback {
   }
 
   async #suspend(): Promise<void> {
-    await this.#context.suspend();
+    const isHeard = this.#context.state === 'running';
+    const suspended = this.#context.suspend();
+    if (isHeard) await suspended;
+    else {
+      // During an interruption the browser may never answer.
+      suspended.catch((error: unknown) => {
+        console.warn('Cannot suspend the audio context', error);
+      });
+    }
+    if (this.playing) return;
+    // Time stands still, so a fade would not get there, and the next one has to begin in silence.
+    const { currentTime } = this.#context;
+    this.#fade.gain.cancelScheduledValues(currentTime).setValueAtTime(0, currentTime);
     // Only now can a seek move playback without being heard.
-    if (!this.playing) await this.send({ setPaused: true });
+    await this.send({ setPaused: true });
   }
 
   #fadeTo(gain: number): void {
@@ -202,6 +222,7 @@ export class Playback {
   #fail(reason: string, listener: PlaybackListener, report?: FinishedFile): void {
     if (this.#failed) return;
     this.#failed = true;
+    this.#keeper.end();
     console.error('Playback failed:', reason);
     for (const { reject } of this.#answers.values()) reject(new Error(reason));
     this.#answers.clear();
