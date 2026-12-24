@@ -362,8 +362,13 @@ impl From<InstrumentSet> for Vec<InstrumentId> {
 
 #[cfg(test)]
 mod tests {
+    use std::array;
+
     use super::{testing::Player, *};
-    use crate::audio::{BLOCK, StereoBlock};
+    use crate::{
+        audio::{BLOCK, StereoBlock},
+        test_sound::Recording,
+    };
 
     /// The instruments that hold their notes until they are released.
     fn held() -> impl Iterator<Item = InstrumentId> {
@@ -517,6 +522,39 @@ mod tests {
             player.play(player.profile.attack * 2.5);
             let depth = player.play(20.0).tremble();
             assert!(depth < 0.02, "{id:?}: {depth}");
+        }
+    }
+
+    /// How far the loudness of a minute usually moves within five seconds, in decibels.
+    fn movement(heard: &Recording) -> f32 {
+        const MOMENT: f32 = 0.4;
+        let mut ranges: [f32; 12] = array::from_fn(|stretch| {
+            let start = stretch as f32 * 5.0;
+            let moments = (0..12).map(|moment| {
+                let start = start + moment as f32 * MOMENT;
+                heard.between(start, start + MOMENT).loudness()
+            });
+            let (quietest, loudest) = moments.fold((f32::MAX, f32::MIN), |(low, high), moment| {
+                (low.min(moment), high.max(moment))
+            });
+            loudest - quietest
+        });
+        ranges.sort_by(f32::total_cmp);
+        ranges[ranges.len() / 2]
+    }
+
+    #[test]
+    fn pads_and_drones_are_as_steady_on_one_speaker_as_on_two() {
+        for id in held() {
+            if !matches!(id.definition().element, Element::Pads | Element::Drone) {
+                continue;
+            }
+            let mut player = playing(id);
+            player.play(player.profile.attack * 2.5);
+            let heard = player.play(60.5);
+            let [both, one] = [&heard, &heard.mono()].map(movement);
+            println!("{id:?} moves by {both:.1} dB on two speakers, {one:.1} dB on one");
+            assert!(one < both + 1.0, "{id:?}: {both} {one}");
         }
     }
 

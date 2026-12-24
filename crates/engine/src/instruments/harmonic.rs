@@ -1,10 +1,9 @@
 //! Held sounds made of sines: organs, reeds, pads and basses.
 //!
-//! Each partial is a pair of tones a fraction of a hertz apart, one for each side. A pair detuned
-//! in hertz sways equally slowly in every register, while detuning a whole waveform would make its
-//! upper partials tremble. The filter is a gain for each partial.
-
-use std::array;
+//! Each partial is a pair of tones a fraction of a hertz apart, one in the centre and a weaker one
+//! that is opposite on the two sides, so that the partial leans slowly from one side to the other.
+//! A pair detuned in hertz sways equally slowly in every register, while detuning a whole waveform
+//! would make its upper partials tremble. The filter is a gain for each partial.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +11,7 @@ use super::{Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoMut, flush},
     chance::Chance,
-    dsp::{LANES, SinePairs, Swells, spread},
+    dsp::{LANES, SinePairs, Swells, centre_and_side, width_at},
     event::{Note, NoteId},
     music::Music,
 };
@@ -68,18 +67,18 @@ impl Instrument for Harmonic {
         let samples = out.left.len();
         self.swells.advance(profile.motion_time, samples);
         let tide = profile.tide(music.transport);
-        let mut sides = [[0.0; BLOCK]; 2];
+        let mut tones = [[0.0; BLOCK]; 2];
         for (index, voice) in self.voices.iter_mut().enumerate() {
             if !voice.note.is_silent() {
                 let motion = |partial| self.swells.gain(index * PARTIALS + partial, profile.motion);
-                voice.render(profile, tide, motion, &mut sides, samples);
+                voice.render(profile, tide, motion, &mut tones, samples);
             }
         }
-        let [near, far] = spread(profile.width);
-        for (index, (left, right)) in out.left.iter_mut().zip(out.right).enumerate() {
-            let [a, b] = [sides[0][index], sides[1][index]];
-            *left += a * near + b * far;
-            *right += b * near + a * far;
+        let [centre, side] = tones;
+        let tones = centre.into_iter().zip(side);
+        for ((left, right), (centre, side)) in out.left.iter_mut().zip(out.right).zip(tones) {
+            *left += centre + side;
+            *right += centre - side;
         }
     }
 
@@ -105,14 +104,12 @@ impl Voice {
             let hertz = fundamental * f64::from(partial.ratio);
             group.set(lane, partial, hertz as f32);
 
-            // Every pair sways at its own rate, and starts as far apart as the sound is wide.
+            // Every pair sways at its own rate, from its own place between the sides.
             let sway = f64::from(profile.detune) * (0.6 + 0.8 * random(index, "sway"));
-            let phase = random(index, "phase");
-            let apart = f64::from(profile.width) * (random(index, "apart") - 0.5);
             let sines = &mut group.sines;
             sines.tune(lane, [hertz - sway / 2.0, hertz + sway / 2.0]);
             if fresh {
-                sines.place(lane, [phase - apart / 2.0, phase + apart / 2.0]);
+                sines.place(lane, [random(index, "centre"), random(index, "side")]);
             }
         }
     }
@@ -122,7 +119,7 @@ impl Voice {
         profile: &Profile,
         tide: f32,
         motion: impl Fn(usize) -> f32,
-        sides: &mut [[f32; BLOCK]; 2],
+        tones: &mut [[f32; BLOCK]; 2],
         samples: usize,
     ) {
         let seconds = samples as f32 / SAMPLE_RATE as f32;
@@ -133,12 +130,17 @@ impl Voice {
         let makeup = filter.gain(self.groups[0].hertz[0]).recip();
         let envelope = self.note.advance(samples) * makeup;
         for (index, group) in self.groups.iter_mut().enumerate() {
-            let gain = array::from_fn(|lane| {
-                let partial = index * LANES + lane;
-                group.level[lane] * filter.gain(group.hertz[lane]) * motion(partial) * envelope
-            });
-            let sides = sides.each_mut().map(|side| &mut side[..samples]);
-            group.sines.render(gain, sides);
+            let mut gains = [[0.0; LANES]; 2];
+            for lane in 0..LANES {
+                let hertz = group.hertz[lane];
+                let swell = motion(index * LANES + lane);
+                let gain = group.level[lane] * filter.gain(hertz) * swell * envelope;
+                let [centre, side] = centre_and_side(width_at(hertz, profile.width));
+                gains[0][lane] = gain * centre;
+                gains[1][lane] = gain * side;
+            }
+            let tones = tones.each_mut().map(|tone| &mut tone[..samples]);
+            group.sines.render(gains, tones);
             group.fade(seconds);
         }
     }
@@ -185,7 +187,7 @@ mod tests {
         let strength = 100.0 / 127.0;
         for (hertz, level) in [(440.0, 1.0), (880.0, 0.0), (1320.0, 0.5), (441.0, 0.5)] {
             // The Hann window shows half of a tone that is one cycle off.
-            let level = level * strength * std::f32::consts::SQRT_2;
+            let level = level * strength;
             let amplitude = heard.amplitude(hertz);
             assert!((amplitude - level).abs() < 0.03, "{hertz}: {amplitude}");
         }
@@ -300,26 +302,37 @@ mod tests {
         let heard = player.play(1.0);
         let hertz = |pitch: f64| 440.0 * ((pitch - 69.0) / 12.0).exp2();
         for held in (60..60 + VOICES as u8).filter(|&pitch| pitch != 64) {
-            assert!(heard.amplitude(hertz(held.into())) > 1.0, "{held}");
+            assert!(heard.amplitude(hertz(held.into())) > 0.7, "{held}");
         }
         assert!(heard.amplitude(hertz(64.0)) < 0.1);
     }
 
     #[test]
-    fn width_and_detune_set_the_sides_apart() {
-        let sides = |width| {
+    fn sides_differ_little_in_the_bass_and_more_towards_the_top() {
+        /// The first partial at 110 Hz, and the sixteenth.
+        const HERTZ: [f64; 2] = [110.0, 1760.0];
+        let mut partials = harmonics(&[1.0; PARTIALS]);
+        partials[1..PARTIALS - 1].fill(Partial::NONE);
+        // Strength of what the sides do not share, against what they do.
+        let differences = |width| {
             let mut player = player(&Profile {
+                partials,
                 width,
                 detune: 0.5,
                 ..Profile::PLAIN
             });
-            player.press(69);
+            player.press(45);
             player.play(1.0);
-            let heard = player.play(2.0);
-            let pairs = heard.left.iter().zip(&heard.right);
-            pairs.fold(0.0, |apart: f32, (l, r)| apart.max((l - r).abs()))
+            let heard = player.play(1.0);
+            let mut opposite = heard.clone();
+            for right in &mut opposite.right {
+                *right = -*right;
+            }
+            HERTZ.map(|hertz| opposite.mono().amplitude(hertz) / heard.mono().amplitude(hertz))
         };
-        assert!(sides(0.0) < 1e-6);
-        assert!(sides(1.0) > 0.5);
+        assert!(differences(0.0).iter().all(|&difference| difference < 1e-6));
+        let [low, high] = differences(1.0);
+        assert!((0.1..0.35).contains(&low), "{low}");
+        assert!((0.6..1.0).contains(&high), "{high}");
     }
 }

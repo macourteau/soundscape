@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::{Definition, Drift, Instrument, Profile, held_note::HeldNote};
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
-    dsp::{Swells, spread, white},
+    dsp::{Swells, spread, white, width_at},
     element::Element,
     event::{Note, NoteId},
     music::Music,
@@ -48,9 +48,6 @@ const LOUDNESS: f32 = 1.4;
 /// too bright to listen to for hours. The brightness does not move it, or it would act as a volume
 /// control.
 const DARK: f32 = 400.0;
-
-/// Below about this frequency both sides are the same, as they are for any distant sound.
-const COMMON: f32 = 250.0;
 
 /// Rumble below this frequency would only use up level.
 const RUMBLE: f32 = 45.0;
@@ -115,7 +112,7 @@ impl Instrument for Noise {
         let rumble_step = step(RUMBLE);
         let gains = self.gains(profile, music);
         let shares = CORNERS.map(|corner| {
-            let [near, far] = spread(profile.width * corner / (corner + COMMON));
+            let [near, far] = spread(width_at(corner, profile.width));
             // As the sum and the difference of the two sides.
             [near + far, near - far].map(|share| share * std::f32::consts::FRAC_1_SQRT_2)
         });
