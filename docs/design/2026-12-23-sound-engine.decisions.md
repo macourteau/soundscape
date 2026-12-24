@@ -77,5 +77,7 @@
 | 73 | The temperature does not change how much bass, bells and leads play | implement, step 5 | Those have their own controls |
 | 74 | The noise wanders in level only within the listener's range, without separate swells | implement, step 5 | The range is a promise |
 | 75 | Long repeats come from a second echo that the composer opens for single phrases of bells or leads | owner's request for echoes of 1, 2 or 4 bars | Always open, it would repeat notes into chords they clash with, and blur everything |
-| 76 | The long echo holds 16 seconds. Where 4 bars last longer, below 60 BPM, it uses 2 | implement, step 9b | More would take snapshots over 1 MB |
+| 76 | The long echo holds 32 seconds, which is 4 bars at the slowest tempo, and snapshots may take 1.5 MB | owner | Memory and storage have room for it; size and timings are measured |
 | 77 | The short echo changes its note value and its width over time; at its widest, repeats alternate slightly between left and right | owner's request for a ping-pong variant | The echo control still only sets how much is heard |
+| 78 | A replay file starts at the beginning of the timeline, so the control log is kept whole, not for one hour | owner's idea | Everything before a stretch, tails included, is computed again; a log is tiny next to a snapshot |
+| 79 | The command line warns when a replay file comes from another version of the engine, and renders it anyway | with the replay file | The music may then differ, which is better than nothing |
