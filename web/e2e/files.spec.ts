@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { samplesOf } from '../audio/memory-folder';
+import type { Replay } from '../audio/wasm/soundscape_wasm';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { expectNoGaps, listenIn, paused, played } from './reports';
 import { saveTimeline, setHidden } from './saved';
@@ -82,6 +83,22 @@ test('a stretch is downloaded as sound and as notes', async ({ page }) => {
   const [notesName, notes] = await download(page, ask);
   expect(notesName).toMatch(/\.mid$/);
   expect(notes.subarray(0, 4).toString()).toBe('MThd');
+  await expectNoGaps(page);
+});
+
+test('a replay file tells everything since the start, also after a reload', async ({ page }) => {
+  await page.goto(DEV_PAGE);
+  await saveTimeline(page);
+  await page.goto(REAL_PAGE);
+  await button(page, 'Play').click();
+  await played(page, 1);
+  await button(page, 'Save a stretch').click();
+  const ask = () => page.getByRole('button', { name: /^Replay file/ }).click();
+  const [name, text] = await download(page, ask);
+  expect(name).toMatch(/^soundscape-\d{4}-\d\d-\d\d-\d{4}\.json$/);
+  const replay = JSON.parse(text.toString()) as Replay;
+  expect(replay.length / RATE).toBeGreaterThan(180);
+  expect(replay).toMatchObject({ format: 1, scenes: [{ time: 0, name: 'Everyday' }] });
   await expectNoGaps(page);
 });
 

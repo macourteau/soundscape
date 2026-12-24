@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { usePage } from '../page';
 import type { SaveManner } from '../../audio/messages';
+import { SAMPLE_RATE } from '../session/sound';
 import { useStore } from '../state/store';
 import type { Palette } from '../timeline/palette';
 import type { Preview } from '../timeline/preview';
@@ -19,6 +20,10 @@ export function SaveStretch({ palette }: { palette: Palette }) {
   const stretch = useLast(useStore(keeping.stretch, (stretch) => stretch));
   const manner = useStore(keeping.manner, (manner) => manner);
   const [drawn] = useState(() => model.drawn);
+  const [whole] = useState<Preview>(() => ({
+    ...{ score: drawn.score, levels: drawn.levels, manner: 'exact' },
+    ...{ from: drawn.start, to: drawn.timeline.end / SAMPLE_RATE },
+  }));
   const [previews, setPreviews] = useState<{ audio: Preview; midi: Preview; of: object }>();
   if (stretch && previews?.of !== stretch) {
     const part = { score: drawn.score, levels: drawn.levels, ...stretch };
@@ -39,7 +44,7 @@ export function SaveStretch({ palette }: { palette: Palette }) {
           keeping.stretch.set(undefined);
         }}
       />
-      <div className="picks">
+      <div className="picks four">
         <fieldset className="manners">
           <legend className="hidden">How to save it</legend>
           {(['asHeard', 'finishedPiece'] as const).map((option) => (
@@ -75,6 +80,15 @@ export function SaveStretch({ palette }: { palette: Palette }) {
           palette={palette}
           onPick={() => {
             keeping.save('midi');
+          }}
+        />
+        <Pick
+          title="Replay file"
+          text="The whole timeline, as a recipe for the command line."
+          preview={whole}
+          palette={palette}
+          onPick={() => {
+            keeping.saveReplay();
           }}
         />
       </div>

@@ -14,6 +14,7 @@
     "audio/player-messages.ts",
     "audio/stretch-saver.ts",
     "audio/recorder.ts",
+    "audio/replay-file.ts",
     "audio/background.ts",
     "dev/worker.ts",
     "dev/prepare.ts"

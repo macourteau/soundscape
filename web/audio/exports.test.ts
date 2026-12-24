@@ -1,10 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { MemoryFolder, samplesOf } from './memory-folder';
-import type { ControlChange } from './messages';
+import type { Command, ControlChange } from './messages';
+import { replayText } from './replay-file';
 import {
   initSync,
   LiveRecording,
@@ -44,14 +45,38 @@ function save(
   [from, to]: [number, number],
   format: SaveFormat,
   manner: SaveManner,
+  stored?: Map<number, Uint8Array>,
 ): { folder: MemoryFolder; progress: number[] } {
   const folder = new MemoryFolder();
   const saving = session.exportStretch(from, to, format, manner, folder);
   const progress = [saving.percent];
-  while (saving.work(session) !== 'done') {
+  for (let work; (work = saving.work(session)) !== 'done'; ) {
+    if (typeof work === 'object') saving.supply(work.load, stored?.get(work.load));
     if (saving.percent !== progress.at(-1)) progress.push(saving.percent);
   }
   return { folder, progress };
+}
+
+/** Renders the sound and the notes with the command line. Returns the files and what it says. */
+function render(
+  option: 'changes' | 'replay',
+  text: string,
+  rest: string[],
+): { files: Map<string, Uint8Array>; said: string } {
+  const folder = mkdtempSync(join(tmpdir(), 'soundscape-'));
+  try {
+    const input = join(folder, 'input.json');
+    writeFileSync(input, text);
+    const command = ['run', '--quiet', '--package', 'soundscape-cli', '--', 'render'];
+    const what = [`--${option}`, input, '--mix', '--midi', '--out', folder];
+    const { status, stderr } = spawnSync('cargo', [...command, ...what, ...rest]);
+    const said = stderr.toString();
+    if (status !== 0) throw new Error(said);
+    const names = ['mix.wav', 'notes.mid'];
+    return { files: new Map(names.map((name) => [name, readFileSync(join(folder, name))])), said };
+  } finally {
+    rmSync(folder, { recursive: true });
+  }
 }
 
 describe('the page and the command line give the same files', () => {
@@ -94,23 +119,11 @@ describe('the page and the command line give the same files', () => {
   });
 
   function saveNatively(manner: string): Map<string, Uint8Array> {
-    const folder = mkdtempSync(join(tmpdir(), 'soundscape-'));
-    try {
-      const list = join(folder, 'changes.json');
-      const timed = changes.map(([chunk, set]) => ({ at: String((chunk * CHUNK) / SECOND), set }));
-      writeFileSync(list, JSON.stringify(timed));
-      const [from, to] = stretch;
-      const command = ['run', '--quiet', '--package', 'soundscape-cli', '--', 'render'];
-      const where = ['--start', String(from / SECOND), '--length', String((to - from) / SECOND)];
-      const what = ['--seed', String(SEED), '--as', manner, '--mix', '--midi'];
-      execFileSync('cargo', [...command, ...where, ...what, '--changes', list, '--out', folder], {
-        stdio: 'pipe',
-      });
-      const names = ['mix.wav', 'notes.mid'];
-      return new Map(names.map((name) => [name, readFileSync(join(folder, name))]));
-    } finally {
-      rmSync(folder, { recursive: true });
-    }
+    const timed = changes.map(([chunk, set]) => ({ at: String((chunk * CHUNK) / SECOND), set }));
+    const [from, to] = stretch;
+    const where = ['--start', String(from / SECOND), '--length', String((to - from) / SECOND)];
+    const what = ['--seed', String(SEED), '--as', manner];
+    return render('changes', JSON.stringify(timed), [...where, ...what]).files;
   }
 
   test.each([
@@ -138,6 +151,63 @@ describe('the page and the command line give the same files', () => {
 
     expect(progress).toEqual(Array.from({ length: 101 }, (_, percent) => percent));
   });
+});
+
+test('a replay file gives the whole evening again', { timeout: 120_000 }, () => {
+  const stored = new Map<number, Uint8Array>();
+  let saved: { history: Uint8Array; position: number } | undefined;
+  let session = new LiveSession(SEED, [], true, 'Everyday');
+  const listen = (seconds: number, ...commands: Command[]) => {
+    const heard = play(session, seconds);
+    for (let save; (save = session.takeSave()); ) {
+      if (save.snapshot) stored.set(save.position, save.snapshot);
+      saved = { history: save.history, position: save.position };
+    }
+    for (const command of commands) session.execute(command);
+    return heard;
+  };
+  const slider = (brightness: number): Command => ({ setControl: { brightness } });
+  const own: Command = {
+    changeScene: { name: 'Mine', controls: [{ tempo: 80_000 }, { reverb: 900 }] },
+  };
+  listen(0, { setPaused: false });
+  listen(4, slider(500));
+  for (let step = 1; step < 20; step++) listen(0.05, slider(500 + 10 * step));
+  listen(3, own);
+  listen(4, 'cancelSceneChange');
+  listen(3, 'stayLikeThis');
+  listen(5, 'moveOn');
+  listen(8, { seek: { to: 12 * SECOND, hidden: false } }, { choose: 'replayChanges' });
+  listen(6, { setControl: { level: { element: 'drone', range: { low: 0, high: 200 } } } });
+  listen(50);
+
+  // The page is closed, and opened again.
+  if (!saved) throw new Error('nothing was saved');
+  session = LiveSession.open(saved.history, stored.get(saved.position) ?? new Uint8Array());
+  listen(5, own);
+  const heard = listen(10);
+
+  const { files, said } = render('replay', replayText(session.replay()), []);
+  // Both are built from the same engine, and know it.
+  expect(said).not.toContain('version');
+  const { length } = session.replay();
+  const notes = save(session, [0, length], 'midi', 'asHeard', stored).folder.read('notes.mid');
+  expect(notes.length).toBeGreaterThan(500);
+  expect([...(files.get('notes.mid') ?? [])]).toEqual([...notes]);
+
+  // What was heard last, up to the fade at the end of the file.
+  const mix = samplesOf(files.get('mix.wav') ?? new Uint8Array());
+  expect(mix.length).toBe(2 * length);
+  const latency = 256;
+  const first = length - heard.length * CHUNK - latency;
+  let [loudest, difference] = [0, 0];
+  for (let frame = 0; frame < (heard.length * CHUNK) - 3 * SECOND; frame++) {
+    const sample = heard[Math.floor(frame / CHUNK)]?.[frame % CHUNK] ?? NaN;
+    loudest = Math.max(loudest, Math.abs(sample));
+    difference = Math.max(difference, Math.abs(sample - (mix[2 * (first + frame)] ?? NaN)));
+  }
+  expect(loudest).toBeGreaterThan(0.02);
+  expect(difference).toBeLessThan(INAUDIBLE);
 });
 
 test('a stretch as heard holds what the listener heard', () => {

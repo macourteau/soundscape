@@ -414,6 +414,7 @@ function createFiles(): Files {
       abort.abort();
       return done();
     },
+    saveReplay: () => Promise.resolve('soundscape-2026-01-05-0907.json'),
   };
 }
 
