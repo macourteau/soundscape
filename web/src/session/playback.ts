@@ -1,5 +1,6 @@
 import { createCompanion } from '../../audio/companion';
 import { Playback } from '../../audio/playback';
+import { Downloads } from './downloads';
 import type { Sound, SoundListener } from './sound';
 
 /** Plays the engine: the page's `Sound` on top of the Worker and the player. */
@@ -35,6 +36,7 @@ export function startPlayback(listener: SoundListener): Sound {
       playback.setVolume(volume);
     },
     send: (command) => playback.send(command),
+    files: new Downloads(playback),
     get position() {
       return playback.position;
     },

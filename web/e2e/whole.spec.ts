@@ -1,29 +1,20 @@
 import { expect, type Page, test } from '@playwright/test';
-import type { PlayerReport } from '../audio/chunk-queue';
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
+import { expectNoGaps, listenIn, played } from './reports';
 import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
 
 /** The page with the real session and player, from the first play to a visit another day. */
 
 declare global {
   interface Window {
-    reports?: PlayerReport[];
     mediaActions?: Partial<Record<MediaSessionAction, MediaSessionActionHandler | null>>;
   }
 }
 
 test.beforeEach(async ({ page }) => {
-  // Listens in on what the player reports, and on what the media keys would do.
+  await listenIn(page);
+  // Shows what the media keys would do.
   await page.addInitScript(() => {
-    const reports: PlayerReport[] = (window.reports = []);
-    window.AudioWorkletNode = class extends AudioWorkletNode {
-      constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
-        super(...args);
-        this.port.addEventListener('message', ({ data }: MessageEvent<PlayerReport>) => {
-          reports.push(data);
-        });
-      }
-    };
     const actions: NonNullable<Window['mediaActions']> = (window.mediaActions = {});
     navigator.mediaSession.setActionHandler = (action, handler) => {
       actions[action] = handler;
@@ -35,26 +26,12 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const status = (page: Page) => page.locator('.slot:not(.away) > span');
 const tempo = (page: Page) => page.getByRole('slider', { name: 'Tempo' });
 
-/** Waits until this much was played since the page was opened. */
-async function played(page: Page, seconds: number): Promise<void> {
-  await page.waitForFunction(
-    (frames) => (window.reports?.at(-1)?.playedFrames ?? 0) >= frames,
-    seconds * 48_000,
-  );
-}
-
 /** The moment that is heard, in seconds, as a screen reader is told. */
 async function position(page: Page): Promise<number> {
   const timeline = page.getByRole('slider', { name: /^Timeline/ });
   await timeline.blur();
   await timeline.focus();
   return Number(await timeline.getAttribute('aria-valuenow'));
-}
-
-async function expectNoGaps(page: Page): Promise<void> {
-  const reports = await page.evaluate(() => window.reports ?? []);
-  expect(reports.at(-1)?.gaps).toBe(0);
-  expect(Math.min(...reports.map((report) => report.lowestReserveFrames))).toBeGreaterThan(0);
 }
 
 async function pressMediaKey(page: Page, action: MediaSessionAction): Promise<void> {

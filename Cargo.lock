@@ -550,6 +550,7 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "soundscape-engine",
+ "soundscape-export",
  "soundscape-session",
  "wasm-bindgen",
 ]

@@ -1,4 +1,4 @@
-import type { Command, Update } from './wasm/soundscape_wasm';
+import type { Command, SampleTime, SaveFormat, SaveManner, Update } from './wasm/soundscape_wasm';
 
 // `Element` and `Event` are also names of browser types.
 export type {
@@ -18,12 +18,38 @@ export type {
   Offer,
   Reach,
   SampleTime,
+  SaveFormat,
+  SaveManner,
   SeekChoice,
   SeekProgress,
   TimedEvent,
   Timeline,
   Update,
 } from './wasm/soundscape_wasm';
+
+/** A part of the timeline to save. */
+export interface StretchRequest {
+  from: SampleTime;
+  to: SampleTime;
+  format: SaveFormat;
+  manner: SaveManner;
+}
+
+/** A file in the browser's private storage. Reading it needs no memory for the whole. */
+export interface FinishedFile {
+  /** What the engine calls it, such as `mix.wav`. */
+  name: string;
+  file: File;
+}
+
+/** What the page can ask for. */
+export type PageRequest =
+  | { type: 'command'; command: Command }
+  /** Answered with the file once it is written, or with none if that was cancelled. */
+  | { type: 'save'; stretch: StretchRequest }
+  | { type: 'cancelSaving' }
+  /** Stopping is answered with the files of the recording. */
+  | { type: 'record'; action: 'start' | 'stop' | 'discard' };
 
 /** What the page sends to the session's Worker. */
 export type PageMessage =
@@ -32,12 +58,8 @@ export type PageMessage =
    * other end of the port.
    */
   | { type: 'start'; seed: number; player: MessagePort }
-  /** Asks for something. The answer is a `done` or `refused` with the same id. */
-  | { type: 'command'; id: number; command: Command };
-
-/** What the session's Worker sends to the player: a chunk to play after the others, or chunks to
- * play instead of all that it has not played yet. */
-export type PlayerMessage = Float32Array<ArrayBuffer> | Float32Array<ArrayBuffer>[];
+  /** The answer is a `done` or `refused` with the same id. */
+  | (PageRequest & { id: number });
 
 /**
  * Where a timeline comes from. After an update of the engine, or if the saved one is damaged, a new
@@ -51,9 +73,13 @@ export type SessionMessage =
   | { type: 'started'; opening: Opening }
   /** The timeline is not saved, or no longer. Seeking then reaches back 5 minutes. */
   | { type: 'notSaving'; reason: string }
-  | { type: 'done'; id: number }
+  | { type: 'done'; id: number; files: FinishedFile[] }
   /** The command was invalid and changed nothing. */
   | { type: 'refused'; id: number; reason: string }
   | { type: 'updates'; updates: Update[] }
+  /** How much of a stretch is saved. */
+  | { type: 'saving'; percent: number }
+  /** The recording had to end. The files hold what there is of it. */
+  | { type: 'recordingBroken'; reason: string; files: FinishedFile[] }
   /** The session stopped working. */
   | { type: 'failed'; reason: string };

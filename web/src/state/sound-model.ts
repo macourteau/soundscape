@@ -2,6 +2,7 @@ import type { Command, ControlChange, LoggedChange, Opening, Update } from '../.
 import {
   type Extras,
   type ExtraUpdate,
+  type Files,
   SAMPLE_RATE,
   type Sound,
   type StartSound,
@@ -65,6 +66,10 @@ export class SoundModel {
       },
     });
     this.#sound.setVolume(this.volume.value);
+  }
+
+  get files(): Files {
+    return this.#sound.files;
   }
 
   get extras(): Extras | undefined {

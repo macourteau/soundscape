@@ -1,7 +1,18 @@
 import { runInBackground } from './background';
 import { loadEngineBuild } from './engine-build';
-import type { ControlChange, Opening, PageMessage, PlayerMessage, SessionMessage } from './messages';
+import { FileStorage } from './files';
+import type {
+  ControlChange,
+  FinishedFile,
+  Opening,
+  PageMessage,
+  PageRequest,
+  SessionMessage,
+} from './messages';
+import type { PlayedMessage, PlayerMessage } from './player-messages';
+import { Recorder } from './recorder';
 import { TimelineStorage } from './storage';
+import { StretchSaver } from './stretch-saver';
 import { LiveSession } from './wasm/soundscape_wasm';
 
 /** Frames per chunk of audio: 21 ms. */
@@ -16,6 +27,17 @@ export function serveSession(scope: DedicatedWorkerGlobalScope): void {
   const post = (message: SessionMessage) => {
     scope.postMessage(message);
   };
+  const answer = async (request: PageRequest & { id: number }) => {
+    const { id } = request;
+    try {
+      // What is asked while the engine loads waits for it, in order.
+      const files = (await (await host)?.answer(request)) ?? [];
+      post({ type: 'done', id, files });
+    } catch (error) {
+      console.warn('Refused', request, error);
+      post({ type: 'refused', id, reason: reasonOf(error) });
+    }
+  };
 
   scope.addEventListener('message', ({ data }: MessageEvent<PageMessage>) => {
     switch (data.type) {
@@ -25,25 +47,12 @@ export function serveSession(scope: DedicatedWorkerGlobalScope): void {
           fail(error, post);
         });
         break;
-      case 'command': {
-        const { id, command } = data;
-        // Commands sent while the engine loads wait for it, in order.
-        host?.then(
-          (host) => {
-            try {
-              host.execute(command);
-              post({ type: 'done', id });
-            } catch (error) {
-              console.warn('Refused', command, error);
-              post({ type: 'refused', id, reason: reasonOf(error) });
-            }
-          },
-          () => {
-            post({ type: 'refused', id, reason: 'the session is not running' });
-          },
-        );
+      case 'command':
+      case 'save':
+      case 'cancelSaving':
+      case 'record':
+        void answer(data);
         break;
-      }
     }
   });
 }
@@ -54,6 +63,8 @@ class SessionHost {
   readonly #build: string;
   readonly #player: MessagePort;
   readonly #post: (message: SessionMessage) => void;
+  readonly #saver: StretchSaver;
+  readonly #recorder: Recorder;
   #storage: TimelineStorage | undefined;
   /** Whether the next save starts the storage anew. */
   #replace: boolean;
@@ -92,9 +103,31 @@ class SessionHost {
     this.#post = post;
     this.#storage = storage;
     this.#replace = replace;
+    const files = FileStorage.open();
+    // Nobody needs files yet. Whoever does hears the reason.
+    files.catch(() => undefined);
+    this.#saver = new StretchSaver({
+      session,
+      files,
+      readSnapshot: (id) => this.#readSnapshot(id),
+      wake: () => {
+        this.#keepWorking();
+      },
+      onProgress: (percent) => {
+        post({ type: 'saving', percent });
+      },
+    });
+    this.#recorder = new Recorder(files, (error, files) => {
+      post({ type: 'recordingBroken', reason: reasonOf(error), files });
+    });
     // Every chunk the player has used comes back to be filled again, so consumption alone drives
-    // playback. No timer is involved.
-    player.onmessage = ({ data }: MessageEvent<Float32Array<ArrayBuffer>>) => {
+    // playback. No timer is involved. A recording takes what was heard from the same chunks.
+    player.onmessage = ({ data }: MessageEvent<PlayedMessage>) => {
+      if (data === 'replaced') {
+        this.#recorder.cut();
+        return;
+      }
+      this.#recorder.hear(data);
       this.#guard(() => {
         this.#send(this.#fill(data));
         this.#report();
@@ -104,10 +137,23 @@ class SessionHost {
     this.#report();
   }
 
-  /** Throws the reason if the command is refused. */
-  execute(command: Parameters<LiveSession['execute']>[0]): void {
-    this.#session.execute(command);
-    this.#report();
+  /** Does what the page asks for. Rejects with the reason if that is refused. */
+  async answer(request: PageRequest): Promise<FinishedFile[]> {
+    switch (request.type) {
+      case 'command':
+        this.#session.execute(request.command);
+        this.#report();
+        return [];
+      case 'save':
+        return this.#saver.save(request.stretch);
+      case 'cancelSaving':
+        this.#saver.cancel();
+        return [];
+      case 'record':
+        if (request.action === 'stop') return this.#recorder.stop();
+        await this.#recorder[request.action]();
+        return [];
+    }
   }
 
   #fill(chunk: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> {
@@ -135,7 +181,15 @@ class SessionHost {
     }
     const updates = this.#session.takeUpdates();
     if (updates.length > 0) this.#post({ type: 'updates', updates });
-    if (this.#working || !this.#session.hasWork()) return;
+    this.#keepWorking();
+  }
+
+  get #hasWork(): boolean {
+    return this.#session.hasWork() || this.#saver.hasWork;
+  }
+
+  #keepWorking(): void {
+    if (this.#working || !this.#hasWork) return;
     this.#working = true;
     runInBackground(() => {
       this.#working = this.#guard(() => this.#work()) ?? false;
@@ -143,8 +197,12 @@ class SessionHost {
     });
   }
 
-  /** Does one step of background work. Returns whether there is more. */
+  /** Does one step of background work, for a seek first. Returns whether there is more. */
   #work(): boolean {
+    if (!this.#session.hasWork()) {
+      this.#saver.work();
+      return this.#hasWork;
+    }
     const work = this.#session.work();
     if (work === 'moved') {
       this.#send(Array.from({ length: CHUNKS }, () => this.#fill(newChunk())));
@@ -152,10 +210,19 @@ class SessionHost {
       void this.#load(work.load);
     }
     this.#report();
-    return this.#session.hasWork();
+    return this.#hasWork;
   }
 
   async #load(id: number): Promise<void> {
+    const snapshot = await this.#readSnapshot(id);
+    this.#guard(() => {
+      this.#session.supply(id, snapshot);
+      this.#report();
+    });
+  }
+
+  /** Reads a snapshot from storage. Resolves with nothing if there is none. */
+  async #readSnapshot(id: number): Promise<Uint8Array | undefined> {
     let snapshot: Uint8Array | undefined;
     try {
       snapshot = await this.#storage?.readSnapshot(id);
@@ -163,10 +230,7 @@ class SessionHost {
       console.error('Cannot read snapshot', id, error);
     }
     if (!snapshot) console.warn('Snapshot', id, 'is missing');
-    this.#guard(() => {
-      this.#session.supply(id, snapshot);
-      this.#report();
-    });
+    return snapshot;
   }
 
   #stopSaving(error: unknown): void {
@@ -184,6 +248,7 @@ class SessionHost {
     } catch (error) {
       this.#player.close();
       fail(error, this.#post);
+      this.#recorder.breakOff(error);
       return undefined;
     }
   }

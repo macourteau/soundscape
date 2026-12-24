@@ -25,7 +25,7 @@ const TEMPO = { min: 30, max: 120 };
 /** The controls of the first view, below the timeline. */
 export function Controls({ room, isOpen, isInert, onOpen, onDown }: Props) {
   const page = usePage();
-  const { model, seeking, adjusting, keeping, said, kept } = page;
+  const { model, seeking, adjusting, said, kept } = page;
   const hasBegun = useHasBegun();
   const canAsk = hasBegun && model.extras !== undefined;
   const canReturn = useStore(model.session, ({ offer }) => offer !== undefined);
@@ -64,15 +64,7 @@ export function Controls({ room, isOpen, isInert, onOpen, onDown }: Props) {
         {room === 'wide' && keptSlot}
       </div>
       <div className="upper-right">
-        <button
-          className="tint"
-          disabled={!canAsk}
-          onClick={() => {
-            keeping.selectRecent();
-          }}
-        >
-          Save a stretch
-        </button>
+        <SaveButton />
         <button
           className="tint"
           aria-expanded={isOpen}
@@ -158,6 +150,25 @@ function useCovering(room: Room) {
   return { isSaidCovered: isShared && keptId > saidId, isKeptCovered: isShared && saidId > keptId };
 }
 
+/** Offers a stretch to be saved. While that goes on, it shows how far it is, and cancels it. */
+function SaveButton() {
+  const { keeping } = usePage();
+  const hasBegun = useHasBegun();
+  const saving = useStore(keeping.saving, (percent) => percent);
+  return (
+    <button
+      className="tint"
+      disabled={!hasBegun}
+      onClick={() => {
+        if (saving === undefined) keeping.selectRecent();
+        else keeping.cancelSaving();
+      }}
+    >
+      {saving === undefined ? 'Save a stretch' : `Cancel, ${saving}%`}
+    </button>
+  );
+}
+
 function RecordButton({ ref }: { ref: React.Ref<HTMLButtonElement> }) {
   const { model, keeping } = usePage();
   const isReady = useStore(model.session, ({ controls }) => controls !== undefined);
@@ -166,7 +177,7 @@ function RecordButton({ ref }: { ref: React.Ref<HTMLButtonElement> }) {
     <button
       ref={ref}
       className={`tint record ${isRunning ? 'solid' : ''}`}
-      disabled={!isReady || model.extras === undefined}
+      disabled={!isReady}
       onClick={() => {
         keeping.toggleRecording();
       }}

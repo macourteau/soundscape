@@ -83,7 +83,22 @@ test('a stretch is saved as heard, unless a finished piece is asked for', async 
   await page.getByRole('button', { name: 'MIDI' }).click();
 
   await expect(status(page)).toHaveText(/^Exporting 4 min 59 s as MIDI\.$/);
-  await expect(status(page)).toHaveText(/^Saved soundscape\.mid/);
+  await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.mid, 4 min 59 s\.$/);
+});
+
+test('a stretch that is being saved can be cancelled in the same place', async ({ page }) => {
+  await openScripted(page, 'playing');
+  const button = page.getByRole('button', { name: 'Save a stretch' });
+  const place = await button.boundingBox();
+  await button.click();
+  await page.getByRole('button', { name: 'Audio' }).click();
+  const cancel = page.getByRole('button', { name: /^Cancel, \d+%$/ });
+  await expect(cancel).toBeVisible();
+  expect(await cancel.boundingBox()).toEqual(place);
+  await cancel.click();
+
+  await expect(status(page)).toHaveText('Nothing was saved.');
+  await expect(button).toBeEnabled();
 });
 
 test('a drag over the timeline selects a stretch', async ({ page }) => {

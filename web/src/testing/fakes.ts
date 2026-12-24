@@ -3,6 +3,7 @@ import { Playhead } from '../../audio/playhead';
 import type { Command, ControlChange, HarmonicPlan, TimedEvent } from '../../audio/messages';
 import {
   type Extras,
+  type Files,
   SAMPLE_RATE,
   type Sound,
   type SoundListener,
@@ -49,10 +50,24 @@ export const CONTROLS: Controls = {
   echo: 350,
 };
 
+/** Files that are done at once. */
+function fakeFiles() {
+  const done = () => Promise.resolve();
+  return {
+    startRecording: vi.fn<Files['startRecording']>(done),
+    stopRecording: vi.fn(done),
+    downloadRecording: vi.fn(done),
+    discardRecording: vi.fn(done),
+    saveStretch: vi.fn<Files['saveStretch']>(() => Promise.resolve('a.wav')),
+    cancelSaving: vi.fn(done),
+  };
+}
+
 /** A sound that only does what a test tells it to. */
 export class FakeSound implements Sound {
   readonly #head = new Playhead();
   extras?: Extras;
+  readonly files = fakeFiles();
   readonly sent: Command[] = [];
   readonly play = vi.fn(() => Promise.resolve());
   readonly pause = vi.fn(() => Promise.resolve());

@@ -12,6 +12,7 @@ import type {
 import {
   type Extras,
   type ExtraUpdate,
+  type Files,
   type Press,
   SAMPLE_RATE,
   type SceneChoice,
@@ -83,6 +84,7 @@ interface Origin {
  */
 export class ScriptedSound implements Sound {
   readonly extras: Extras;
+  readonly files: Files = createFiles();
   readonly #listener: SoundListener;
   #controls = EVERYDAY;
   #branch: Branch;
@@ -394,16 +396,33 @@ export class ScriptedSound implements Sound {
         warm(Math.min(1000, this.#controls.temperature + 420));
         return done();
       },
-      startRecording: done,
-      stopRecording: done,
-      downloadRecording: done,
-      discardRecording: done,
-      saveStretch: async (_, format) => {
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        return `soundscape.${format === 'midi' ? 'mid' : 'wav'}`;
-      },
     };
   }
+}
+
+/** Pretends to write files, about as fast as the session does. */
+function createFiles(): Files {
+  const done = () => Promise.resolve();
+  let abort = new AbortController();
+  return {
+    startRecording: done,
+    stopRecording: done,
+    downloadRecording: done,
+    discardRecording: done,
+    saveStretch: async ({ format }, onProgress) => {
+      const { signal } = (abort = new AbortController());
+      for (let percent = 0; percent <= 100; percent += 5) {
+        onProgress(percent);
+        await new Promise((resolve) => setTimeout(resolve, 75));
+        if (signal.aborted) return undefined;
+      }
+      return `soundscape-2026-01-05-0907.${format === 'midi' ? 'mid' : 'wav'}`;
+    },
+    cancelSaving: () => {
+      abort.abort();
+      return done();
+    },
+  };
 }
 
 function timelineOf({ end, events, changes, levels }: Branch): Timeline {
