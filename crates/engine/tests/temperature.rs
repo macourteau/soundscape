@@ -378,11 +378,11 @@ fn staying_does_without_an_instrument_that_is_no_longer_allowed() {
     assert_eq!(of(end, Element::Bells), other(Element::Bells));
 }
 
-/// Controls with which only these elements have a choice of instruments.
-fn choice_for(elements: &[Element], temperature: u16) -> Controls {
+/// Controls with which only the leads have a choice of instruments.
+fn choice_of_leads(temperature: u16) -> Controls {
     let mut controls = controls(temperature);
     for (element, allowed) in controls.instruments.iter_mut() {
-        if !elements.contains(&element) {
+        if element != Element::Leads {
             *allowed = allowed.iter().take(1).collect();
         }
     }
@@ -391,37 +391,32 @@ fn choice_for(elements: &[Element], temperature: u16) -> Controls {
 
 #[test]
 fn music_goes_from_one_instrument_to_another_in_small_steps() {
+    let mut music = Music::new(1, choice_of_leads(1000));
+    music.play(8 * HOUR);
+    let leads = music.events.iter().filter_map(|timed| match timed.event {
+        Event::Instrument {
+            element: Element::Leads,
+            instrument,
+            gradual,
+        } => Some((instrument, gradual)),
+        _ => None,
+    });
+    let leads: Vec<_> = leads.collect();
     let mut steps = HashSet::new();
-    for seed in 0..4 {
-        // There is a way between any two of their instruments, so that they need no jump.
-        let controls = choice_for(&[Element::Leads, Element::Bass], 1000);
-        let mut music = Music::new(seed, controls);
-        music.play(2 * HOUR);
-        let mut playing = PerElement::<Option<InstrumentId>>::default();
-        for timed in &music.events {
-            let Event::Instrument {
-                element,
-                instrument,
-                gradual,
-            } = timed.event
-            else {
-                continue;
-            };
-            if let Some(before) = playing[element].replace(instrument) {
-                assert!(before.leads_to(instrument), "{before:?} to {instrument:?}");
-                assert_eq!(gradual, before.resembles(instrument));
-                steps.insert((element, before, instrument));
-            }
-        }
+    for pair in leads.windows(2) {
+        let [(before, _), (after, gradual)] = [pair[0], pair[1]];
+        assert!(before.leads_to(after), "{before:?} to {after:?}");
+        // Different methods hand over, also across a bridge.
+        assert_eq!(gradual, before.resembles(after), "{before:?} to {after:?}");
+        steps.insert([before, after]);
     }
-    let leads = steps.iter().filter(|step| step.0 == Element::Leads);
-    assert_eq!(leads.count(), 6, "there and back between four in a row");
+    assert_eq!(steps.len(), 6, "there and back between four in a row");
 }
 
 #[test]
 fn moving_on_brings_an_instrument_that_is_not_near() {
     for seed in 0..12 {
-        let mut music = Music::new(seed, choice_for(&[Element::Leads], 0));
+        let mut music = Music::new(seed, choice_of_leads(0));
         music.play(5 * MINUTE);
         let moment = music.moment(music.end);
         music

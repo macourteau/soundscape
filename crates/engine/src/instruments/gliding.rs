@@ -319,9 +319,8 @@ mod tests {
     fn high_notes_are_quieter() {
         let peak = |pitch: u8| {
             let mut player = player();
-            // Without a decay, which is quicker for high notes.
-            player.profile.sustain = 1.0;
             player.strike(pitch, 100);
+            // High notes decay sooner, so only the level that is held can be compared.
             player.play(8.0);
             player.play(1.0).peak()
         };

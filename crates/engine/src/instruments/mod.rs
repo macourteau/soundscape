@@ -230,8 +230,9 @@ impl InstrumentId {
 
     /// Whether one of the two can turn into the other while it plays: both work the same way, both
     /// hold their notes or neither does, and a partial that they share goes on while others give
-    /// way to each other. A gliding tone may also come to hold its notes, because only the style of a
-    /// bass depends on that. A kit cannot, because there is nothing between a drum and another one.
+    /// way to each other. A gliding tone may also come to hold its notes, because only the style of
+    /// a bass depends on that. A kit cannot, because there is nothing between a drum and another
+    /// one.
     #[must_use]
     pub fn resembles(self, other: Self) -> bool {
         let [a, b] = [self, other].map(Self::definition);
@@ -598,8 +599,8 @@ mod tests {
 
     #[test]
     fn two_sides_of_a_bridge_sound_nearly_the_same() {
-        /// Seconds of each stretch that is compared, and how many follow a strike. By then a pluck
-        /// is about 20 dB quieter.
+        /// Seconds of each stretch that is compared, just enough for [`colors`], and how many follow
+        /// a strike. By then a pluck is about 20 dB quieter.
         const STRETCH: f32 = 0.342;
         const STRETCHES: usize = 8;
         /// Up to E5. The highest leads fade a little differently.
