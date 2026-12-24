@@ -2,8 +2,20 @@
 //!
 //! All are in the middle, where low sound belongs, and nearly dry.
 
-use super::{Definition, Drift, Partial, Profile, Waves, harmonics, profile::sawtooth};
+use super::{Definition, Drift, PARTIALS, Partial, Profile, Waves, harmonics, profile::sawtooth};
 use crate::element::Element;
+
+/// How the basses with a slow attack drift, and those with a quick one.
+const SLOW: Drift = Drift {
+    attack: 0.8,
+    release: 0.5,
+    cutoff: 0.2,
+    ..Drift::NONE
+};
+const QUICK: Drift = Drift {
+    attack: 0.6,
+    ..SLOW
+};
 
 /// A soft body for long notes.
 pub(super) const ROUND: Definition = Definition {
@@ -21,12 +33,7 @@ pub(super) const ROUND: Definition = Definition {
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.8,
-        release: 0.5,
-        cutoff: 0.2,
-        ..Drift::NONE
-    },
+    drift: SLOW,
     effects: &[],
 };
 
@@ -39,10 +46,13 @@ pub(super) const RUBBER: Definition = Definition {
         decay: 1.6,
         sustain: 0.0,
         release: 0.8,
-        partials: damped([
-            1.0, 0.62, 0.45, 0.32, 0.25, 0.2, 0.16, 0.13, 0.1, 0.08, 0.06, 0.05, 0.04, 0.03, 0.02,
-            0.02,
-        ]),
+        partials: damped(
+            0.5,
+            &[
+                1.0, 0.62, 0.45, 0.32, 0.25, 0.2, 0.16, 0.13, 0.1, 0.08, 0.06, 0.05, 0.04, 0.03,
+                0.02, 0.02,
+            ],
+        ),
         cutoff: 210.0,
         resonance: 1.6,
         sweep: 1.6,
@@ -51,12 +61,7 @@ pub(super) const RUBBER: Definition = Definition {
         echo_send: 0.08,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.6,
-        release: 0.5,
-        cutoff: 0.2,
-        ..Drift::NONE
-    },
+    drift: QUICK,
     effects: &[],
 };
 
@@ -71,12 +76,7 @@ pub(super) const SUB: Definition = Definition {
         cutoff: 240.0,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.8,
-        release: 0.5,
-        cutoff: 0.2,
-        ..Drift::NONE
-    },
+    drift: SLOW,
     effects: &[],
 };
 
@@ -98,12 +98,7 @@ pub(super) const SLOW_ANALOGUE: Definition = Definition {
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.8,
-        release: 0.5,
-        cutoff: 0.2,
-        ..Drift::NONE
-    },
+    drift: SLOW,
     effects: &[],
 };
 
@@ -127,12 +122,7 @@ pub(super) const VELVET: Definition = Definition {
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.6,
-        release: 0.5,
-        cutoff: 0.2,
-        ..Drift::NONE
-    },
+    drift: QUICK,
     effects: &[],
 };
 
@@ -158,21 +148,17 @@ pub(super) const REEDY: Definition = Definition {
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.6,
-        release: 0.5,
-        cutoff: 0.2,
-        ..Drift::NONE
-    },
+    drift: QUICK,
     effects: &[],
 };
 
-/// Harmonics that fade the sooner the higher they are, as on a plucked string.
-const fn damped(levels: [f32; super::PARTIALS]) -> [Partial; super::PARTIALS] {
-    let mut partials = harmonics(&levels);
+/// Harmonics that fade the sooner the higher they are, as on a plucked string: each has `step` more
+/// damping than the one below it.
+const fn damped(step: f32, levels: &[f32]) -> [Partial; PARTIALS] {
+    let mut partials = harmonics(levels);
     let mut index = 0;
     while index < levels.len() {
-        partials[index].damping = 0.5 * index as f32;
+        partials[index].damping = step * index as f32;
         index += 1;
     }
     partials

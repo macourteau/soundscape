@@ -3,6 +3,16 @@
 use super::{Definition, Drift, Profile, harmonics};
 use crate::element::Element;
 
+/// How the drones drift that do not come and go.
+const STEADY: Drift = Drift {
+    attack: 0.3,
+    release: 0.3,
+    motion: 0.15,
+    motion_time: 0.6,
+    tide: 0.3,
+    ..Drift::NONE
+};
+
 /// Few harmonics, like the stops of a small organ, swelling one after the other.
 pub(super) const SLOW_ORGAN: Definition = Definition {
     element: Element::Drone,
@@ -22,14 +32,7 @@ pub(super) const SLOW_ORGAN: Definition = Definition {
         reverb_send: 0.3,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        release: 0.3,
-        motion: 0.15,
-        motion_time: 0.6,
-        tide: 0.3,
-        ..Drift::NONE
-    },
+    drift: STEADY,
     effects: &[],
 };
 
@@ -53,14 +56,7 @@ pub(super) const SOFT_REED: Definition = Definition {
         reverb_send: 0.3,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        release: 0.3,
-        motion: 0.15,
-        motion_time: 0.6,
-        tide: 0.3,
-        ..Drift::NONE
-    },
+    drift: STEADY,
     effects: &[],
 };
 
@@ -79,7 +75,7 @@ pub(super) const BREATHING_ORGAN: Definition = Definition {
         // More would make it louder and quieter as a whole.
         motion: 0.06,
         tide: 0.6,
-        ..SLOW_ORGAN.drift
+        ..STEADY
     },
     effects: &[],
 };
@@ -97,7 +93,7 @@ pub(super) const BREATHING_REED: Definition = Definition {
     drift: Drift {
         motion: 0.06,
         tide: 0.6,
-        ..SOFT_REED.drift
+        ..STEADY
     },
     effects: &[],
 };

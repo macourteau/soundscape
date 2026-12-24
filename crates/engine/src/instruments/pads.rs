@@ -3,6 +3,16 @@
 use super::{Definition, Drift, Partial, Profile, harmonics, profile::sawtooth};
 use crate::element::Element;
 
+/// How pads drift.
+const DRIFT: Drift = Drift {
+    attack: 0.3,
+    release: 0.3,
+    cutoff: 0.35,
+    motion: 0.15,
+    motion_time: 0.4,
+    ..Drift::NONE
+};
+
 /// A dark sawtooth that opens as it swells.
 pub(super) const WARM_ANALOGUE: Definition = Definition {
     element: Element::Pads,
@@ -21,14 +31,7 @@ pub(super) const WARM_ANALOGUE: Definition = Definition {
         reverb_send: 0.5,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        release: 0.3,
-        cutoff: 0.35,
-        motion: 0.15,
-        motion_time: 0.4,
-        ..Drift::NONE
-    },
+    drift: DRIFT,
     effects: &[],
 };
 
@@ -66,13 +69,6 @@ pub(super) const BOWED_METAL: Definition = Definition {
         reverb_send: 0.6,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        release: 0.3,
-        cutoff: 0.35,
-        motion: 0.15,
-        motion_time: 0.4,
-        ..Drift::NONE
-    },
+    drift: DRIFT,
     effects: &[],
 };

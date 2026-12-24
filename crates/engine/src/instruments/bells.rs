@@ -3,6 +3,14 @@
 use super::{Definition, Drift, Profile, struck::ringing};
 use crate::element::Element;
 
+/// How all bells drift.
+const DRIFT: Drift = Drift {
+    attack: 0.4,
+    cutoff: 0.4,
+    echo_send: 0.7,
+    ..Drift::NONE
+};
+
 /// A struck glass bowl.
 pub(super) const SMALL_GLASS: Definition = Definition {
     element: Element::Bells,
@@ -23,12 +31,7 @@ pub(super) const SMALL_GLASS: Definition = Definition {
         echo_send: 0.45,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.4,
-        cutoff: 0.4,
-        echo_send: 0.7,
-        ..Drift::NONE
-    },
+    drift: DRIFT,
     effects: &[],
 };
 
@@ -57,11 +60,6 @@ pub(super) const BRONZE: Definition = Definition {
         echo_send: 0.35,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.4,
-        cutoff: 0.4,
-        echo_send: 0.7,
-        ..Drift::NONE
-    },
+    drift: DRIFT,
     effects: &[],
 };

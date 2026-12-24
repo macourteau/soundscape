@@ -3,6 +3,19 @@
 use super::{Definition, Drift, Profile, Waves, harmonics, struck::ringing};
 use crate::element::Element;
 
+/// How the leads with a clear strike drift, and those that swell or glide.
+const STRUCK: Drift = Drift {
+    attack: 0.4,
+    cutoff: 0.4,
+    echo_send: 0.7,
+    ..Drift::NONE
+};
+const FLOWING: Drift = Drift {
+    attack: 0.3,
+    cutoff: 0.3,
+    ..STRUCK
+};
+
 /// A string plucked with a soft finger.
 pub(super) const SOFT_PLUCK: Definition = Definition {
     element: Element::Leads,
@@ -24,12 +37,7 @@ pub(super) const SOFT_PLUCK: Definition = Definition {
         echo_send: 0.5,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.4,
-        cutoff: 0.4,
-        echo_send: 0.7,
-        ..Drift::NONE
-    },
+    drift: STRUCK,
     effects: &[],
 };
 
@@ -48,12 +56,7 @@ pub(super) const LONG_PLUCK: Definition = Definition {
         echo_send: 0.45,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        cutoff: 0.3,
-        echo_send: 0.7,
-        ..Drift::NONE
-    },
+    drift: FLOWING,
     effects: &[],
 };
 
@@ -76,12 +79,7 @@ pub(super) const SINE_PLUCK: Definition = Definition {
         echo_send: 0.45,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        cutoff: 0.3,
-        echo_send: 0.7,
-        ..Drift::NONE
-    },
+    drift: FLOWING,
     effects: &[],
 };
 
@@ -102,12 +100,7 @@ pub(super) const GLIDING_SINE: Definition = Definition {
         echo_send: 0.35,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        cutoff: 0.3,
-        echo_send: 0.7,
-        ..Drift::NONE
-    },
+    drift: FLOWING,
     effects: &[],
 };
 
@@ -132,11 +125,6 @@ pub(super) const GLIDING_STRING: Definition = Definition {
         echo_send: 0.35,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        attack: 0.3,
-        cutoff: 0.3,
-        echo_send: 0.7,
-        ..Drift::NONE
-    },
+    drift: FLOWING,
     effects: &[],
 };
