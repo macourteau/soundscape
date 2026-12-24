@@ -33,7 +33,7 @@ pub(crate) use low_rate::{LOW_RATE, LowRate};
 pub(crate) use noise::white;
 pub(crate) use resonators::{BANDS, Resonators, Tuning};
 pub(crate) use sines::{LANES, SinePairs};
-pub(crate) use state_variable::{FLAT, StateVariable};
+pub(crate) use state_variable::{FLAT, StateVariable, warped};
 pub(crate) use stereo::spread;
 pub(crate) use swells::Swells;
 

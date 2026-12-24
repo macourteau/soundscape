@@ -4,7 +4,7 @@
 //! [`EffectSettings`] and [`AnyEffect`]. The compiler points at every place that needs it.
 
 mod echo;
-mod filter;
+mod equalizer;
 mod limiter;
 mod long_echo;
 mod mono_bass;
@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{audio::StereoBlock, dsp::StereoDelay, music::Music};
 pub use echo::{Echo, EchoSettings, NoteValue};
-pub use filter::{Filter, FilterSettings, FilterShape};
+pub use equalizer::{BandSettings, BandShape, Equalizer, EqualizerSettings};
 pub use limiter::{Limiter, LimiterSettings};
 pub use long_echo::{LongEcho, LongEchoSettings};
 pub use mono_bass::MonoBass;
@@ -37,8 +37,8 @@ pub trait Effect {
 pub enum EffectSettings {
     /// Dark repeats in time with the beat.
     Echo(EchoSettings),
-    /// A low-pass or high-pass.
-    Filter(FilterSettings),
+    /// Bells, shelves, low-passes and high-passes, one after the other.
+    Equalizer(EqualizerSettings),
     /// A safety net against overload, for the master.
     Limiter(LimiterSettings),
     /// Repeats of a whole phrase, bars later.
@@ -57,7 +57,7 @@ impl EffectSettings {
     pub fn build(self) -> AnyEffect {
         match self {
             Self::Echo(settings) => AnyEffect::Echo(Echo::new(settings)),
-            Self::Filter(settings) => AnyEffect::Filter(Filter::new(settings)),
+            Self::Equalizer(settings) => AnyEffect::Equalizer(Equalizer::new(settings)),
             Self::Limiter(settings) => AnyEffect::Limiter(Limiter::new(settings)),
             Self::LongEcho(settings) => AnyEffect::LongEcho(LongEcho::new(settings)),
             Self::MonoBass => AnyEffect::MonoBass(MonoBass::default()),
@@ -75,7 +75,7 @@ impl EffectSettings {
         match self {
             Self::Limiter(_) => limiter::LATENCY,
             Self::Echo(_)
-            | Self::Filter(_)
+            | Self::Equalizer(_)
             | Self::LongEcho(_)
             | Self::MonoBass
             | Self::Reverb(_)
@@ -96,8 +96,8 @@ pub(crate) fn total_latency(chain: &[SlotSettings]) -> usize {
 pub enum AnyEffect {
     /// See [`EffectSettings::Echo`].
     Echo(Echo),
-    /// See [`EffectSettings::Filter`].
-    Filter(Filter),
+    /// See [`EffectSettings::Equalizer`].
+    Equalizer(Equalizer),
     /// See [`EffectSettings::Limiter`].
     Limiter(Limiter),
     /// See [`EffectSettings::LongEcho`].
@@ -114,7 +114,7 @@ impl AnyEffect {
     fn get_mut(&mut self) -> &mut dyn Effect {
         match self {
             Self::Echo(echo) => echo,
-            Self::Filter(filter) => filter,
+            Self::Equalizer(equalizer) => equalizer,
             Self::Limiter(limiter) => limiter,
             Self::LongEcho(echo) => echo,
             Self::MonoBass(mono_bass) => mono_bass,
@@ -210,11 +210,20 @@ mod tests {
             feedback: 0.5,
             lean: 0.3,
         }),
-        EffectSettings::Filter(FilterSettings {
-            shape: FilterShape::LowPass,
-            cutoff: 2_000.0,
-            q: 0.7,
-            steep: false,
+        EffectSettings::Equalizer(EqualizerSettings {
+            bands: &[
+                BandSettings {
+                    shape: BandShape::HighPass,
+                    frequency: 30.0,
+                    q: 0.7,
+                },
+                BandSettings {
+                    shape: BandShape::Bell(-3.0),
+                    frequency: 700.0,
+                    q: 0.7,
+                },
+            ],
+            trim: 1.0,
         }),
         EffectSettings::Limiter(LimiterSettings {
             ceiling: 0.5,
@@ -284,12 +293,15 @@ mod tests {
 
     #[test]
     fn slots_apply_in_order_with_their_own_settings() {
-        let low_pass = |cutoff| {
-            SlotSettings::only(EffectSettings::Filter(FilterSettings {
-                shape: FilterShape::LowPass,
-                cutoff,
+        let low_pass = |frequency| {
+            let band = BandSettings {
+                shape: BandShape::LowPass,
+                frequency,
                 q: 0.7,
-                steep: false,
+            };
+            SlotSettings::only(EffectSettings::Equalizer(EqualizerSettings {
+                bands: vec![band].leak(),
+                trim: 0.0,
             }))
         };
         let louder = SlotSettings::only(EffectSettings::Saturation(SaturationSettings {
