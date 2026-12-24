@@ -26,6 +26,11 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      # typescript-eslint supports a major version only some time after its release. Until then the
+      # update cannot be installed, and one that fails marks the whole run as failed.
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
