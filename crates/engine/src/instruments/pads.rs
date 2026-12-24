@@ -74,18 +74,22 @@ pub(super) const BOWED_METAL: Definition = Definition {
 };
 
 /// An old string machine: thin below, silky above and wide.
+///
+/// Its harmonics are so strong that the fifth one would flutter against the second one of the note a
+/// tenth above, so it is nearly missing. A meter counts the lows for more than the ear does at a low
+/// volume, so this sound, which has few of them, is half a decibel below the others.
 pub(super) const SOFT_STRINGS: Definition = Definition {
     element: Element::Pads,
     profile: Profile {
-        level: 0.043,
+        level: 0.0379,
         attack: 2.5,
         release: 5.0,
         partials: harmonics(&[
-            0.6, 0.7, 0.62, 0.52, 0.44, 0.38, 0.33, 0.29, 0.26, 0.23, 0.2, 0.18, 0.16, 0.15, 0.14,
-            0.13,
+            0.8, 0.75, 0.64, 0.52, 0.08, 0.4, 0.34, 0.3, 0.24, 0.17, 0.14, 0.12, 0.1, 0.08, 0.07,
+            0.06,
         ]),
         detune: 0.7,
-        cutoff: 1500.0,
+        cutoff: 1700.0,
         motion: 0.4,
         motion_time: 11.0,
         width: 1.0,
@@ -96,17 +100,18 @@ pub(super) const SOFT_STRINGS: Definition = Definition {
     effects: &[],
 };
 
-/// Flutes with much breath around their tone.
+/// Flutes with much breath around their tone. The upper harmonics carry some of it upwards, because
+/// around the first one alone it is more of a rumble.
 pub(super) const BREATH_FLUTES: Definition = Definition {
     element: Element::Pads,
     profile: Profile {
-        level: 0.0534,
+        level: 0.0498,
         attack: 3.0,
         release: 5.0,
-        partials: harmonics(&[1.0, 0.2, 0.1, 0.05]),
+        partials: harmonics(&[1.0, 0.35, 0.28, 0.25]),
         detune: 0.25,
         air: 0.5,
-        cutoff: 1500.0,
+        cutoff: 900.0,
         motion: 0.4,
         motion_time: 16.0,
         width: 0.9,
@@ -117,16 +122,17 @@ pub(super) const BREATH_FLUTES: Definition = Definition {
     effects: &[],
 };
 
-/// Clarinets from afar, which have hardly any even harmonics.
+/// Clarinets from afar, which have hardly any even harmonics. The fifth one is weak, because it would
+/// flutter against the third one of the note a sixth above.
 pub(super) const HOLLOW_WOOD: Definition = Definition {
     element: Element::Pads,
     profile: Profile {
-        level: 0.0565,
+        level: 0.0525,
         attack: 3.0,
         release: 6.0,
-        partials: harmonics(&[1.0, 0.0, 0.42, 0.0, 0.26, 0.0, 0.17, 0.0, 0.1]),
+        partials: harmonics(&[1.0, 0.0, 0.6, 0.0, 0.18, 0.0, 0.22, 0.0, 0.12, 0.0, 0.06]),
         detune: 0.3,
-        cutoff: 900.0,
+        cutoff: 1050.0,
         motion: 0.4,
         motion_time: 20.0,
         width: 0.8,
