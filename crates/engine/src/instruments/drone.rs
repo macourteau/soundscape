@@ -170,15 +170,17 @@ pub(super) const BLOWN_BOTTLE: Definition = Definition {
 ///
 /// The first few are stronger than the fundamental, as where the body of an instrument is small for
 /// its string. Many high ones would buzz. The fifth harmonic is left out, because it would sound as
-/// a major third over a minor chord whenever it comes forward.
+/// a major third over a minor chord whenever it comes forward. In a fifth, a ninth one would flutter
+/// against the sixth one of the upper note, and so would the sixth one against the fourth if the
+/// pairs swayed faster.
 pub(super) const HUMMING_STRING: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
         level: 0.0672,
         attack: 4.0,
         release: 6.0,
-        partials: harmonics(&[0.6, 0.7, 0.8, 0.7, 0.0, 0.55, 0.4, 0.25, 0.1]),
-        detune: 0.3,
+        partials: harmonics(&[0.6, 0.7, 0.8, 0.7, 0.0, 0.55, 0.4, 0.25]),
+        detune: 0.2,
         cutoff: 1200.0,
         motion: 0.8,
         motion_time: 18.0,
