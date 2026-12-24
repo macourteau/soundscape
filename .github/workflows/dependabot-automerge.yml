@@ -1,0 +1,52 @@
+name: Dependabot automerge
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    steps:
+      # Pinned by commit: this job can write to the repository, and decides what merges.
+      - uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        id: meta
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide whether this update may merge itself
+        id: decide
+        env:
+          ECOSYSTEM: ${{ steps.meta.outputs.package-ecosystem }}
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          PREVIOUS: ${{ steps.meta.outputs.previous-version }}
+        run: |
+          set -eu
+          if [ "$ECOSYSTEM" = "github_actions" ]; then
+            verdict=merge
+          elif [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+            verdict=merge
+          elif [ "$UPDATE_TYPE" = "version-update:semver-minor" ]; then
+            # Below 1.0 a minor update may break things, and a group does not say what it had.
+            case "$PREVIOUS" in
+              "" | 0.*) verdict=hold ;;
+              *) verdict=merge ;;
+            esac
+          else
+            verdict=hold
+          fi
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          echo "$verdict: $ECOSYSTEM, $UPDATE_TYPE from ${PREVIOUS:-a group}"
+
+      # The required checks still have to pass. A merge by this token starts no workflow on main,
+      # so the daily run of `release.yml` starts CI for it.
+      - name: Enable auto-merge
+        if: steps.decide.outputs.verdict == 'merge'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge "$PR_URL" --auto --squash
