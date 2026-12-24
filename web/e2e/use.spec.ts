@@ -312,3 +312,62 @@ test('every state is sound on every page', async ({ page }) => {
   }
   expect(problems).toEqual([]);
 });
+
+/** Every text that is hard to read: its contrast with the ground is less than WCAG 2 asks for. */
+function paleTexts(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('there is no canvas');
+    const paint = (colour: string, opacity = 1) => {
+      context.globalAlpha = opacity;
+      context.fillStyle = colour;
+      context.fillRect(0, 0, 1, 1);
+    };
+    const luminance = () => {
+      const linear = [...context.getImageData(0, 0, 1, 1).data].map((byte) => {
+        const part = byte / 255;
+        return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4;
+      });
+      const [red = 0, green = 0, blue = 0] = linear;
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    };
+    const pale: string[] = [];
+    let seen = 0;
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    while (texts.nextNode()) {
+      const text = texts.currentNode.textContent?.trim();
+      const element = texts.currentNode.parentElement;
+      if (!text || !element) continue;
+      const isShown = element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      // What cannot be used may be pale.
+      if (!isShown || element.closest('[inert], :disabled, .hidden, option')) continue;
+      seen++;
+      const around: Element[] = [];
+      for (let next: Element | null = element; next; next = next.parentElement) around.unshift(next);
+      for (const each of around) paint(getComputedStyle(each).backgroundColor);
+      const ground = luminance();
+      const { color, fontSize, fontWeight } = getComputedStyle(element);
+      paint(color, around.reduce((all, each) => all * Number(getComputedStyle(each).opacity), 1));
+      const [dark = 0, light = 0] = [ground, luminance()].sort((a, b) => a - b);
+      const size = Number.parseFloat(fontSize);
+      const isLarge = size >= 24 || (size >= 18.66 && Number(fontWeight) >= 700);
+      const contrast = (light + 0.05) / (dark + 0.05);
+      if (contrast < (isLarge ? 3 : 4.5)) pale.push(`${text}: ${contrast.toFixed(2)}`);
+    }
+    if (seen < 5) pale.push(`only ${seen} texts were found`);
+    return pale;
+  });
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`every text can be read on a ${theme} page`, ONE_BROWSER, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const shown = theme === 'dark' ? 'night' : 'day';
+    for (const state of STATES) {
+      await openScripted(page, state);
+      await expect(page.locator('html')).toHaveAttribute('data-page', shown);
+      // What fades in is pale at first.
+      await expect.poll(() => paleTexts(page), { message: state }).toEqual([]);
+    }
+  });
+}
