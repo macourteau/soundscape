@@ -2,9 +2,9 @@ use std::f32::consts::TAU;
 
 /// The sine at a place in its cycle, from 0 to 1.
 ///
-/// It is wrong by less than 4e-6, and what that adds to the sound lies 129 dB below the sine. It
-/// costs a fraction of the one from the standard library, and a loop that does nothing else can
-/// use vector instructions.
+/// It is wrong by less than 4e-6. The harmonics that this adds lie 121 dB below the sine, all
+/// together. It costs a fraction of the one from the standard library, and a loop that does nothing
+/// else can use vector instructions.
 pub(crate) fn sine(phase: f32) -> f32 {
     // The quarter around zero holds every value of the whole cycle.
     let ahead = if phase < 0.75 {
