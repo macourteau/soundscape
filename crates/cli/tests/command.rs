@@ -116,6 +116,19 @@ fn writes_the_mix_to_a_folder_named_after_the_music_by_default() {
     assert!(report.contains(expected), "{report}");
 }
 
+#[test]
+fn rate_changes_only_how_many_samples_the_audio_has() {
+    let folder = folder("rates");
+    let render = |rate: &str| files(&folder, &format!("render --length 1 --mix --midi {rate}"));
+    let usual = render("");
+    assert!(usual == render("--rate 48000"), "the default");
+    for (rate, samples) in [("44.1k", 44_100), ("96000", 96_000)] {
+        let other = render(&format!("--rate {rate}"));
+        assert_eq!(other[0].1.len(), 68 + samples * 6);
+        assert!(other[1] == usual[1], "the notes at {rate}");
+    }
+}
+
 /// The recipe of eight seconds that a listener played with.
 static PLAYED: LazyLock<Replay> = LazyLock::new(|| {
     let scene = Scene::Everyday;
@@ -236,6 +249,7 @@ fn mistakes_are_explained_before_anything_is_written() {
         ("render --scene nowhere", "the scenes are everyday"),
         ("render --start later", "a time looks like"),
         ("render --length 0", "more than 0"),
+        ("render --rate 22050", "the rates are 44100, 48000"),
         ("render --changes none.json", "cannot read none.json"),
         ("render --changes bad.json", "bad.json is not valid"),
         ("render --out bad.json", "cannot create bad.json"),

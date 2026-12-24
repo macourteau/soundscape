@@ -4,6 +4,7 @@
 //! any length needs little memory. It writes to a [`Storage`], which can be a folder or a browser's
 //! private files. A [`Recording`] writes audio that was played already to the same kind of place.
 
+mod convert;
 mod envelope;
 mod export;
 mod midi;
@@ -11,6 +12,7 @@ mod recording;
 mod storage;
 mod wav;
 
+pub use convert::Rate;
 pub use export::{Contents, Export, Finished, Manner};
 pub use recording::Recording;
 pub use storage::Storage;

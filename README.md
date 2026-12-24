@@ -34,7 +34,7 @@ cargo run --bin soundscape -- scenes
 cargo run --bin soundscape -- render --scene pulse --seed 7 --length 10:00 --out out/pulse
 ```
 
-The first command lists the scenes. The second writes ten minutes of Pulse to `out/pulse/mix.wav`, which git ignores. A WAV file takes about 17 MB per minute, and so does every stem. The same version of the engine always makes the same music from the same scene, seed and changes.
+The first command lists the scenes. The second writes ten minutes of Pulse to `out/pulse/mix.wav`, which git ignores. A WAV file takes about 17 MB per minute at the usual 48 kHz, and so does every stem. The same version of the engine always makes the same music from the same scene, seed and changes.
 
 By default a render holds the first five minutes of the Everyday scene with seed 1, and goes to a folder named after the scene and the seed, such as `everyday-1`. Earlier files in the folder are replaced.
 
@@ -44,6 +44,7 @@ By default a render holds the first five minutes of the Everyday scene with seed
 | `--start`, `--length` | Choose the stretch, as `1:02:03`, `2:03` or seconds |
 | `--as finished-piece` | Starts from silence and rings out at the end. Without it, the file holds exactly what plays, with a short fade at each end |
 | `--mix`, `--stems`, `--midi` | Choose what to write: the mix (the default), one audio file per element and shared effect, or the notes. You can combine them |
+| `--rate HZ` | Samples per second in the audio files: 44100, 48000 (the default), 88200, 96000, 176400 or 192000. The music is made at 48 kHz, so a higher rate adds no sound above 24 kHz. Use one when a project or a device needs it |
 | `--replay FILE` | Renders a replay file saved by the page |
 | `--changes FILE` | Applies changes to the controls over time, from a JSON file |
 | `--out FOLDER` | Where the files go |

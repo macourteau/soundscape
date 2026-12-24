@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use soundscape_engine::{Engine, audio::BLOCK, scenes::Controls, time::SampleTime};
-use soundscape_export::{Contents, Export, Manner, Storage};
+use soundscape_export::{Contents, Export, Manner, Rate, Storage};
 use soundscape_session::{LoggedChange, play};
 
 use crate::{speed::Speed, time::Time};
@@ -25,6 +25,8 @@ pub(crate) struct Job {
     pub(crate) end: Time,
     pub(crate) manner: Manner,
     pub(crate) contents: Contents,
+    /// Of the audio files.
+    pub(crate) rate: Rate,
     /// In the order they happen.
     pub(crate) changes: Vec<LoggedChange>,
     pub(crate) folder: PathBuf,
@@ -67,7 +69,8 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
     }
 
     let end = SampleTime(job.end.0);
-    let mut export = Export::new(engine, job.changes, end, job.manner, job.contents, folder)?;
+    let (manner, contents) = (job.manner, job.contents);
+    let mut export = Export::new(engine, job.changes, end, manner, contents, job.rate, folder)?;
     while !export.is_done() {
         watch.time(|| export.render())?;
         watch.report(export.time());
