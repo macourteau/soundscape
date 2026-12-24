@@ -35,7 +35,7 @@ A held sound made of sines can have breath: noise around the first four partials
 
 When the music changes an instrument by itself, it goes towards a distant one in up to three steps, through instruments that the listener allows. A step leads to an instrument that resembles the present one, or across a bridge: a listed pair that different methods make and that sounds nearly the same.
 
-A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
+A scene lists the instruments that it allows for every element, also for one that is off, so an instrument is heard only where a scene names it or the listener allows it. A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
 **Session.** It owns the engine and everything about time: the control log, branches, snapshots, seeking, recording and export. For a seek it runs a second engine in the background until that one reaches the target, then fades between the two. Playback always comes first; seeks and exports use the time left over.
 
@@ -119,7 +119,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Unit | Tests cover | Coverage target |
 |---|---|---|
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone, at least 80% of the pairs of an element connected in up to three steps, as a mean over the elements, and at least 40% for each element that a scene turns on | 90% |
-| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, even morphs, the difference between the two sides of a bridge, no allocation | 85% |
+| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, equal loudness of the instruments of an element, even morphs, the difference between the two sides of a bridge, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size, loudness of every scene, also at a low volume, and the limiter at rest | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |

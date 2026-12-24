@@ -21,12 +21,12 @@ The default sound is mostly texture, with a loose pulse, a slow steady bass, bel
 | Element | Description | Default scene |
 |---|---|---|
 | Noise | Broadband bed with adjustable tone, from off to strong | On, low |
-| Tuned noise | Noise filtered through the current chord, from airy to glassy | On, low |
+| Tuned noise | Noise filtered through the current chord, from dark and airy to high and glassy | On, low |
 | Drone | Root, fifth and octave, moving very slowly | On |
 | Pads | Wide, dark, slow to fade in and out | On |
 | Bass | Mono, warm, 3 to 5 notes, mostly root and fifth. Two styles: long smooth notes, and short plucked patterns | On, slow and steady |
-| Bells | Soft strikes with long tails, single or in short figures | On |
-| Leads | Soft plucks or gliding synths, in phrases of a few seconds followed by a gap | On, occasional |
+| Bells | Soft strikes on glass, metal or wood that ring on, single or in short figures | On |
+| Leads | Soft plucks, piano, tines and harp, or tones that glide, in phrases of a few seconds followed by a gap | On, occasional |
 | Muted percussion | Low thuds and kicks, some without a clear pitch, taps, brushed strokes and very muted hats, which sometimes feed the echoes. Rarely a crash or a reverse crash at a very low level. No crisp highs | Off |
 | Rain, wind, surf, gongs | Textures and rare low strikes | Later version |
 
@@ -46,6 +46,20 @@ Effects: a dark reverb, echoes timed to the beat (one of them leans gently to th
 ## Evolving instruments
 
 An instrument profile holds the envelope (ADSR), harmonics or waveforms, filtering, detune, breath, motion, width and effect sends of a sound, how hard its notes are driven into a soft curve, and how far they differ from each other in pitch and filter.
+
+| Element | Instruments |
+|---|---|
+| Noise | Brown |
+| Tuned noise | Airy, Night air, Glassy, Aeolian, Frost |
+| Drone | Slow organ, Soft reed, Breathing organ, Breathing reed, Hollow pipe, Rubbed bowl, Blown bottle, Humming string |
+| Pads | Warm analogue, Bowed metal, Soft strings, Breath flutes, Hollow wood |
+| Bass, long notes | Round, Sub, Slow analogue, Warm sub, Hollow, Velvet, Reedy |
+| Bass, plucked patterns | Rubber, Upright, Palmed, Low tines, Velvet, Reedy |
+| Bells | Small glass, Bronze, Soft vibes, Singing bowl, Rubbed glass, Rosewood |
+| Leads | Soft pluck, Long pluck, Sine pluck, Felt piano, Soft tines, Thumb piano, Hollow harp, Gliding sine, Gliding string, Hollow glide |
+| Muted percussion | Felt drums, Hand drums, Paper drums, Wood drums |
+
+Each scene allows the ones that suit it. The listener can allow others.
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.
