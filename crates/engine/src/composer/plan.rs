@@ -29,6 +29,10 @@ const HOT_CHORD: Span = Span::between(10, 30);
 /// How long a chord lasts while the harmony is on its way to somewhere else.
 const PASSING_CHORD: Span = Span::between(10, 20);
 
+/// How many chords the harmony thinks through on its way to what the listener chose. With fewer, a
+/// note that has to go is now and then shut in between its neighbours for minutes.
+const FORESEEN: usize = 4;
+
 /// Time between two moments at which the key or mode may move by itself, at the usual temperature.
 /// Twice the temperature halves it.
 const TONALITY: Span = Span::between(6 * 60, 12 * 60);
@@ -172,7 +176,7 @@ impl Step {
 
         let draw = chance.draw(Element::Pads, index, "chord");
         let scale = self.tonality.scale();
-        let mut aim = Aim {
+        let aim = Aim {
             key: self.tonality.key,
             scale,
             leaving: PitchClassSet::default(),
@@ -187,28 +191,47 @@ impl Step {
                 pull => pull,
             },
         };
-        if let Some(to) = move_to {
-            // The note that changes must be gone from the chord first. Until it is, the harmony
-            // stays where it is and gives the note up.
-            let after = Aim {
-                key: to.key,
-                scale: scale.common(to.scale()),
+        let Some(to) = move_to else {
+            next.voicing = self.voicing.next(aim, draw).unwrap_or(self.voicing);
+            return next;
+        };
+        // The note that changes must be gone from the chord first. Until it is, the harmony stays
+        // where it is and gives the note up.
+        let staying = Aim {
+            leaving: scale.without(to.scale()),
+            ..aim
+        };
+        // The first half are chords that stay, the second half the moves to the destination.
+        let mut way = [staying; 2 * FORESEEN];
+        let mut at = self.tonality;
+        let mut towards = to;
+        for step in &mut way[FORESEEN..] {
+            *step = Aim {
+                key: towards.key,
+                scale: at.scale().common(towards.scale()),
                 close: destination.is_some(),
                 ..aim
             };
-            aim.leaving = scale.without(to.scale());
-            if let Some(voicing) = self.voicing.next(after, draw) {
-                next.voicing = voicing;
+            at = towards;
+            towards = at.towards(wishes.home);
+        }
+        // As few chords as possible stay. On the way to what the listener chose that counts for
+        // the chords after this one too, or the next note to go could be stuck for minutes.
+        let foreseen = if returning { FORESEEN } else { 1 };
+        let found = (0..=foreseen).find_map(|stays| {
+            let chords = &way[FORESEEN - stays..][..foreseen];
+            let voicing = self.voicing.next_towards(chords[0], &chords[1..], draw)?;
+            Some((voicing, stays == 0))
+        });
+        if let Some((voicing, moves)) = found {
+            next.voicing = voicing;
+            if moves {
                 next.tonality = to;
                 next.returning = returning && to != wishes.home;
                 if destination.is_none() {
                     next.finish_occasion();
                 }
-                return next;
             }
-        }
-        if let Some(voicing) = self.voicing.next(aim, draw) {
-            next.voicing = voicing;
         }
         next
     }
