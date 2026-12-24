@@ -222,11 +222,12 @@ pub(super) const LOW_TINES: Definition = Definition {
 };
 
 /// A single tone driven into a curve, which makes all of its harmonics. It gets darker as it fades,
-/// because a quieter tone is bent less.
+/// because a quieter tone is bent less. It fades so slowly that most notes end before they reach
+/// their sustained level, which is therefore a little quieter than that of other basses.
 pub(super) const WARM_SUB: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.18,
+        level: 0.163,
         attack: 0.12,
         decay: 4.0,
         sustain: 0.65,
