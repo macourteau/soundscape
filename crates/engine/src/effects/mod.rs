@@ -39,7 +39,7 @@ pub enum EffectSettings {
     Echo(EchoSettings),
     /// A low-pass or high-pass.
     Filter(FilterSettings),
-    /// A safety net against overload, for the master.
+    /// The last gain, with a safety net against overload, for the master.
     Limiter(LimiterSettings),
     /// Repeats of a whole phrase, bars later.
     LongEcho(LongEchoSettings),
@@ -217,6 +217,7 @@ mod tests {
             steep: false,
         }),
         EffectSettings::Limiter(LimiterSettings {
+            boost: 1.0,
             ceiling: 0.5,
             release: 0.5,
         }),

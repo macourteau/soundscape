@@ -270,7 +270,7 @@ mod tests {
         test_sound::Recording,
     };
 
-    /// The loudness of a scene in LUFS, and the highest peak before the master's limiter.
+    /// The loudness of a scene in LUFS, and the highest peak before the master.
     fn measure(scene: Scene) -> (f32, f32) {
         const SECONDS: usize = 60;
         let mut engine = Engine::new(3, scene.controls());
@@ -297,7 +297,8 @@ mod tests {
         let (everyday, _) = usual;
         println!("{scene:?}: {loudness:.1} LUFS, peak {peak:.2}; Everyday: {everyday:.1} LUFS");
         assert!((loudness - everyday).abs() < 2.0, "{loudness} {everyday}");
-        assert!(peak < 0.5, "{peak}");
+        // The master doubles it, so the limiter, whose ceiling is 0.89, never acts.
+        assert!(peak < 0.44, "{peak}");
     }
 
     #[test]

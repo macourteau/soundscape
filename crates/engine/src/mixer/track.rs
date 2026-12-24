@@ -343,6 +343,7 @@ mod tests {
     fn tracks_are_equally_late_whatever_their_effects() {
         // Far below its ceiling, a limiter does nothing but look ahead.
         let limiter = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
+            boost: 1.0,
             ceiling: 1_000.0,
             release: 1.0,
         }));

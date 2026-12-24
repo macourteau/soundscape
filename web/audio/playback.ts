@@ -128,7 +128,7 @@ export class Playback {
     return this.seek(this.destination - seconds * SAMPLE_RATE);
   }
 
-  /** Sets the master volume, from 0 to 1. */
+  /** Sets the master volume, as a gain from 0 to 1. */
   setVolume(volume: number): void {
     this.#volume.gain.setTargetAtTime(volume, this.#context.currentTime, VOLUME_GLIDE);
   }

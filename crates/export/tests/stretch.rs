@@ -169,9 +169,10 @@ fn mix_lines_up_with_the_stems() {
             let stem = samples(files, name);
             sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
         }
-        // At normal levels the master changes next to nothing, so only a shift could.
-        let difference: Vec<_> = mix.iter().zip(&sum).map(|(mix, sum)| mix - sum).collect();
-        assert!(peak(&difference) < peak(&sum) * 0.01, "{manner:?}");
+        // At normal levels the master only makes the mix 6 dB louder, so only a shift could cause a
+        // difference.
+        let expected: Vec<_> = sum.iter().map(|sample| 2.0 * sample).collect();
+        assert_close(&mix, &expected, peak(&expected) * 0.01);
     }
 }
 
