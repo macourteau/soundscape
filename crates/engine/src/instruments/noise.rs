@@ -35,9 +35,10 @@ pub(super) const BROWN: Definition = Definition {
 /// Corner frequencies of the low-pass stages whose sum is the noise. They run side by side.
 const CORNERS: [f32; 6] = [50.0, 150.0, 450.0, 1350.0, 4050.0, 12_150.0];
 
-/// How loud each stage is to the ear, next to the third one at the same gain, with the low-pass at
-/// [`DARK`] and without the rumble. All stages filter the same noise, so together they are about as
-/// loud as the plain sum, not that of the squares.
+/// What each stage adds to the loudness at the same gain, next to the third one. All stages filter the
+/// same noise, so they add up plainly and not as squares. The numbers are fitted to mixes of stages
+/// after the low-pass at [`DARK`], which they keep equally loud within about 1 dB. The highest stages
+/// are louder than this when they sound alone.
 const HEARD: [f32; CORNERS.len()] = [0.3, 0.7, 1.0, 1.2, 1.2, 1.2];
 
 /// That sum, for noise of any color.
