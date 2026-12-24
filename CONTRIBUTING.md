@@ -4,7 +4,7 @@ Reports of bugs and of music that sounds wrong are welcome, and so are pull requ
 
 ## Build and test
 
-[`README.md`](README.md) says what to install, how to run the page and the command-line program, and what each folder holds. [`CLAUDE.md`](CLAUDE.md) lists the checks that CI runs, under "Checks before a push". Run them before you open a pull request.
+[`README.md`](README.md) says what to install, how to run the page and the command-line program, and what each folder holds. [`CLAUDE.md`](CLAUDE.md) lists the checks, under "Checks before a push". Run them before you open a pull request.
 
 A fix comes with a test that fails without it, a feature with a test of what it does.
 

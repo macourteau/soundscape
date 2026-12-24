@@ -61,7 +61,7 @@ jobs:
     needs: check
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       # The npm scripts build the engine first.
@@ -76,14 +76,10 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
         working-directory: web
-      - run: npx playwright install --with-deps
+      - run: npx playwright install --with-deps chromium
         working-directory: web
-      # Without a sound device, Firefox does not play at all. This one is silent.
-      - name: Add a sound device
-        run: |
-          sudo apt-get install --yes --no-install-recommends pulseaudio
-          pulseaudio --daemonize=yes --exit-idle-time=-1 --load="module-null-sink sink_name=silent"
-      - run: npm run e2e
+      # A small part of `npm run e2e`, which runs everything in three browsers before a push.
+      - run: npm run e2e:ci
         working-directory: web
 
   # Runs once the repository variable PAGES_ENABLED is set to true.
