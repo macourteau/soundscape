@@ -545,7 +545,6 @@ impl ReverseCrash {
 
     fn start(&mut self, note: Note, profile: &Profile) {
         let swell = Profile {
-            level: profile.level * Self::LEVEL,
             attack: 8.0,
             release: 0.15,
             ..*profile
@@ -559,7 +558,7 @@ impl ReverseCrash {
             return;
         }
         let shape = &NOISES[CRASH];
-        let level = self.note.advance(out.left.len());
+        let level = self.note.advance(profile, out.left.len()) * Self::LEVEL;
         let opened = self.opened - shape.darkens * (1.0 - self.note.height());
         self.band.render(profile, shape, opened, level, music, out);
         if self.note.is_silent() {

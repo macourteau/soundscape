@@ -18,15 +18,14 @@ use crate::{
     music::Music,
 };
 
-/// Wide bands: air that carries a hint of the chord.
+/// Air that carries a hint of the chord.
 pub(super) const AIRY: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
         level: 0.123,
         attack: 5.0,
         release: 6.0,
-        partials: octaves([1.0, 0.8, 0.5, 0.3]),
-        detune: 70.0,
+        partials: octaves([[1.0, 0.8, 0.5, 0.3], [0.0; BANDS]]),
         cutoff: 1800.0,
         motion: 0.5,
         motion_time: 24.0,
@@ -43,15 +42,14 @@ pub(super) const AIRY: Definition = Definition {
     effects: &[],
 };
 
-/// Bands so narrow that they ring like the rims of glasses.
+/// Bands that ring like the rims of glasses.
 pub(super) const GLASSY: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
         level: 0.118,
         attack: 6.0,
         release: 7.0,
-        partials: octaves([0.5, 1.0, 0.6, 0.2]),
-        detune: 0.3,
+        partials: octaves([[0.0; BANDS], [0.5, 1.0, 0.6, 0.2]]),
         cutoff: 2400.0,
         motion: 0.4,
         motion_time: 30.0,
@@ -68,6 +66,13 @@ pub(super) const GLASSY: Definition = Definition {
     effects: &[],
 };
 
+/// Widths of the bands in hertz: air, and tones that ring. The first partials of the profile are
+/// the octaves of the one, and those after them the octaves of the other.
+///
+/// One becomes the other by way of their levels. Noise trembles at rates up to the width of its
+/// band, so nothing may be between 1 and about 50 Hz wide.
+const WIDTHS: [f32; 2] = [70.0, 0.3];
+
 /// The lowest band of any pitch class lies in the octave above this pitch.
 const LOWEST: Pitch = Pitch(57);
 
@@ -80,19 +85,19 @@ const ABSENT: f32 = 1e-5;
 /// Picks the noise that [`white`] returns.
 const SOURCE: u8 = 2;
 
-/// One partial for each octave.
-const fn octaves(levels: [f32; BANDS]) -> [Partial; PARTIALS] {
+/// One partial for each octave, for each of [`WIDTHS`].
+const fn octaves(levels: [[f32; BANDS]; WIDTHS.len()]) -> [Partial; PARTIALS] {
     let mut partials = [Partial::NONE; PARTIALS];
-    let mut band = 0;
-    while band < BANDS {
-        partials[band] = Partial::steady((1 << band) as f32, levels[band]);
-        band += 1;
+    let mut index = 0;
+    while index < BANDS * WIDTHS.len() {
+        let band = index % BANDS;
+        partials[index] = Partial::steady((1 << band) as f32, levels[index / BANDS][band]);
+        index += 1;
     }
     partials
 }
 
-/// The instrument. It ignores the pitch of the note and follows the harmony, and uses only the
-/// first [`BANDS`] partials of the profile.
+/// The instrument. It ignores the pitch of the note and follows the harmony.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TunedNoise {
     note: HeldNote,
@@ -105,7 +110,8 @@ pub struct TunedNoise {
 struct Class {
     /// From 0, not in the chord, to 1.
     presence: Glide,
-    bands: Resonators,
+    /// For each of [`WIDTHS`].
+    bands: [Resonators; WIDTHS.len()],
 }
 
 impl Instrument for TunedNoise {
@@ -131,7 +137,7 @@ impl Instrument for TunedNoise {
 
         self.swells.advance(profile.motion_time, samples);
         let filter = profile.filter(0.0);
-        let level = self.note.advance(samples);
+        let level = self.note.advance(profile, samples);
 
         let chord = music.harmony.chord.tones;
         let mut power = 0.0;
@@ -156,15 +162,23 @@ impl Instrument for TunedNoise {
                 continue;
             }
             let lowest = music.frequency(pitch);
-            let partials: [Partial; BANDS] = array::from_fn(|band| profile.partials[band]);
-            let hertz = partials.map(|partial| lowest * f64::from(partial.ratio));
-            let gain = array::from_fn(|band| {
-                let swell = self.swells.gain(index * BANDS + band, profile.motion);
-                partials[band].level * filter.gain(hertz[band] as f32) * swell * presence * level
-            });
-            let tuning = Tuning::new(hertz, profile.detune);
-            let sides = [&mut *out.left, &mut *out.right];
-            class.bands.render(&input[..samples], &tuning, gain, sides);
+            let sets = profile.partials.as_chunks::<BANDS>().0.iter().zip(WIDTHS);
+            for (bands, (partials, width)) in class.bands.iter_mut().zip(sets) {
+                if !partials.iter().any(Partial::is_heard) {
+                    *bands = Resonators::default();
+                    continue;
+                }
+                let hertz = array::from_fn(|band| lowest * f64::from(partials[band].ratio));
+                let gain = array::from_fn(|band| {
+                    // Each octave swells as a whole.
+                    let swell = self.swells.gain(index * BANDS + band, profile.motion);
+                    let strength = partials[band].level * swell * presence * level;
+                    strength * filter.gain(hertz[band] as f32)
+                });
+                let tuning = Tuning::new(hertz, width);
+                let sides = [&mut *out.left, &mut *out.right];
+                bands.render(&input[..samples], &tuning, gain, sides);
+            }
         }
     }
 

@@ -9,7 +9,7 @@ use crate::{
     dsp::{StereoDelay, ease},
     effects::{EffectChain, SlotSettings, total_latency},
     event::{Note, NoteId},
-    instruments::{AnyInstrument, InstrumentId, Profile},
+    instruments::{AnyInstrument, InstrumentId, MORPH, Profile},
     music::Music,
     time::{SampleTime, seconds},
 };
@@ -22,9 +22,6 @@ const SILENT: f32 = 1e-5;
 
 /// Samples for which the drifting settings stay as they are: 85 ms, in which they hardly move.
 const TUNED_FOR: u64 = 32 * BLOCK as u64;
-
-/// Time in which one instrument turns into another.
-const MORPH: u64 = seconds(3 * 60);
 
 /// One running instrument with its own effects.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -172,8 +169,8 @@ impl Track {
         };
     }
 
-    /// Turns the track into another instrument of the same kind over [`MORPH`]. Notes that sound
-    /// keep what they took from the profile when they started.
+    /// Turns the track into another instrument of the same kind over [`MORPH`], along with the notes
+    /// that sound.
     pub(super) fn morph_into(&mut self, id: InstrumentId, now: SampleTime) {
         debug_assert!(
             id.resembles(self.id),

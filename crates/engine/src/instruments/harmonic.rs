@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
+use super::{Instrument, PARTIALS, Partial, Profile, held_note::HeldNote, profile::same_ratio};
 use crate::{
     audio::{BLOCK, SAMPLE_RATE, StereoMut, flush},
     chance::Chance,
@@ -32,6 +32,8 @@ pub struct Harmonic {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Voice {
     note: HeldNote,
+    /// Frequency of the note.
+    hertz: f32,
     /// Share of the filter's sweep that is still ahead.
     sweep: f32,
     groups: [Group; PARTIALS / LANES],
@@ -98,6 +100,7 @@ impl Voice {
             chance.draw(note.element, partial as u64, purpose) as f64 / u64::MAX as f64
         };
         let fundamental = music.frequency(note.pitch);
+        self.hertz = fundamental as f32;
         for (index, partial) in profile.partials.iter().enumerate() {
             let group = &mut self.groups[index / LANES];
             let lane = index % LANES;
@@ -128,7 +131,10 @@ impl Voice {
         // The first partial keeps its level, so that a darker sound is not a quieter one and high
         // notes are as strong as low ones.
         let makeup = filter.gain(self.groups[0].hertz[0]).recip();
-        let envelope = self.note.advance(samples) * makeup;
+        let envelope = self.note.advance(profile, samples) * makeup;
+        for (group, partials) in self.groups.iter_mut().zip(profile.partials.chunks(LANES)) {
+            group.follow(partials, self.hertz);
+        }
         for (index, group) in self.groups.iter_mut().enumerate() {
             let mut gains = [[0.0; LANES]; 2];
             for lane in 0..LANES {
@@ -151,6 +157,18 @@ impl Group {
         self.hertz[lane] = hertz;
         self.level[lane] = if hertz < HIGHEST { partial.level } else { 0.0 };
         self.damping[lane] = partial.damping;
+    }
+
+    /// Takes the present levels from the profile, whose partials belong to a note at `own` hertz.
+    /// One that has given way to another is silent, and one that fades by itself goes its own way.
+    fn follow(&mut self, partials: &[Partial], own: f32) {
+        for (lane, partial) in partials.iter().enumerate() {
+            let hertz = self.hertz[lane];
+            if self.damping[lane] <= 0.0 {
+                let stays = hertz < HIGHEST && same_ratio(hertz / own, partial.ratio);
+                self.level[lane] = if stays { partial.level } else { 0.0 };
+            }
+        }
     }
 
     /// Weakens the partials that fade by themselves.
@@ -194,20 +212,26 @@ mod tests {
     }
 
     #[test]
-    fn sounding_note_keeps_its_partials_and_envelope() {
+    fn sounding_note_follows_the_levels_and_keeps_its_pitches() {
         let mut player = player(&Profile {
+            partials: harmonics(&[1.0, 0.5, 0.5]),
             sustain: 0.5,
             ..Profile::PLAIN
         });
         player.press(69);
         player.play(2.0);
-        let before = player.play(1.0);
-        player.profile.partials = harmonics(&[0.2, 1.0]);
+        let before = player.play(1.0).amplitude(440.0);
+        player.profile.partials = harmonics(&[1.0, 0.25]);
+        // Another partial in the same place belongs to the next note.
+        player.profile.partials[2] = Partial::steady(3.5, 0.5);
         player.profile.sustain = 1.0;
-        player.profile.level = 2.0;
+        player.profile.level = 0.75;
+        player.play(1.0);
         let after = player.play(1.0);
-        assert!((before.amplitude(440.0) - after.amplitude(440.0)).abs() < 1e-3);
-        assert!(after.amplitude(880.0) < 1e-3);
+        for (ratio, level) in [(1.0, 1.5), (2.0, 0.375), (3.0, 0.0), (3.5, 0.0)] {
+            let heard = after.amplitude(440.0 * ratio) / before;
+            assert!((heard - level).abs() < 0.01, "{ratio}: {heard}");
+        }
     }
 
     #[test]

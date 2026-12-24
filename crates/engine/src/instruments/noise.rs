@@ -104,7 +104,7 @@ impl Instrument for Noise {
         if self.is_silent() {
             return;
         }
-        let target = self.note.advance(out.left.len());
+        let target = self.note.advance(profile, out.left.len());
         let gain_step = (target - self.gain) / out.left.len() as f32;
         self.swells.advance(profile.motion_time, out.left.len());
         let steps = CORNERS.map(step);

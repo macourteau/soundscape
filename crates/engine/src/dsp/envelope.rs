@@ -56,6 +56,11 @@ impl Envelope {
         self.stage = Stage::Release;
     }
 
+    /// Changes the level that is held. The envelope moves there as slowly as it decays.
+    pub(crate) fn hold_at(&mut self, sustain: f32) {
+        self.shape.sustain = sustain;
+    }
+
     /// The present level, from 0 to 1.
     pub(crate) const fn level(&self) -> f32 {
         self.level.value()
