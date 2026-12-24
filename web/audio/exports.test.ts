@@ -1,0 +1,220 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, test } from 'vitest';
+import { MemoryFolder, samplesOf } from './memory-folder';
+import type { ControlChange } from './messages';
+import {
+  initSync,
+  LiveRecording,
+  LiveSession,
+  type SaveFormat,
+  type SaveManner,
+} from './wasm/soundscape_wasm';
+
+const SECOND = 48_000;
+const CHUNK = 1024;
+
+/** Quieter than any 16-bit file can hold: 100 dB below full scale. */
+const INAUDIBLE = 1e-5;
+
+const SEED = 9;
+
+beforeAll(() => {
+  const module = readFileSync(new URL('./wasm/soundscape_wasm_bg.wasm', import.meta.url));
+  initSync({ module });
+});
+
+/** Plays on for some seconds, or up to the end of the chunk after that. Returns the chunks. */
+function play(session: LiveSession, seconds: number): Float32Array[] {
+  const chunks: Float32Array[] = [];
+  for (let frames = 0; frames < seconds * SECOND; frames += CHUNK) {
+    while (session.work() !== 'done') continue;
+    const chunk = new Float32Array(2 * CHUNK);
+    session.render(chunk);
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
+/** Exports a stretch, given in samples, as the page does. */
+function save(
+  session: LiveSession,
+  [from, to]: [number, number],
+  format: SaveFormat,
+  manner: SaveManner,
+): { folder: MemoryFolder; progress: number[] } {
+  const folder = new MemoryFolder();
+  const saving = session.exportStretch(from, to, format, manner, folder);
+  const progress = [saving.percent];
+  while (saving.work(session) !== 'done') {
+    if (saving.percent !== progress.at(-1)) progress.push(saving.percent);
+  }
+  return { folder, progress };
+}
+
+describe('the page and the command line give the same files', () => {
+  /** What the timeline as shown says after a seek and a change. Moments are starts of chunks. */
+  const changes: [chunk: number, ControlChange][] = [
+    [100, { tempo: 97_000 }],
+    [700, { brightness: 900 }],
+    [1000, { level: { element: 'drone', range: { low: 0, high: 0 } } }],
+  ];
+  // Neither of them is the start of a block.
+  const stretch: [number, number] = [592_345, 1_249_999];
+  let session: LiveSession;
+
+  beforeAll(() => {
+    session = new LiveSession(SEED, [], false);
+    session.execute({ setPaused: false });
+    let played = 0;
+    const playUntil = (chunk: number) => {
+      play(session, ((chunk - played) * CHUNK) / SECOND);
+      played = chunk;
+    };
+    for (const [chunk, change] of changes.slice(0, 2)) {
+      playUntil(chunk);
+      session.execute({ setControl: change });
+    }
+    // This one is left behind when the seek starts another branch.
+    playUntil(800);
+    session.execute({ setControl: { tempo: 40_000 } });
+    playUntil(1400);
+    session.execute({ seek: { to: 750 * CHUNK, hidden: false } });
+    session.execute({ choose: 'restoreEarlier' });
+    playUntil(1401);
+    // Playback is at the start of chunk 751 now.
+    played = 751;
+    for (const [chunk, change] of changes.slice(2)) {
+      playUntil(chunk);
+      session.execute({ setControl: change });
+    }
+    playUntil(1300);
+  });
+
+  function saveNatively(manner: string): Map<string, Uint8Array> {
+    const folder = mkdtempSync(join(tmpdir(), 'soundscape-'));
+    try {
+      const list = join(folder, 'changes.json');
+      const timed = changes.map(([chunk, set]) => ({ at: String((chunk * CHUNK) / SECOND), set }));
+      writeFileSync(list, JSON.stringify(timed));
+      const [from, to] = stretch;
+      const command = ['run', '--quiet', '--package', 'soundscape-cli', '--', 'render'];
+      const where = ['--start', String(from / SECOND), '--length', String((to - from) / SECOND)];
+      const what = ['--seed', String(SEED), '--as', manner, '--mix', '--midi'];
+      execFileSync('cargo', [...command, ...where, ...what, '--changes', list, '--out', folder], {
+        stdio: 'pipe',
+      });
+      const names = ['mix.wav', 'notes.mid'];
+      return new Map(names.map((name) => [name, readFileSync(join(folder, name))]));
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  }
+
+  test.each([
+    ['asHeard', 'heard'],
+    ['finishedPiece', 'finished-piece'],
+  ] as const)('%s', { timeout: 120_000 }, (manner, option) => {
+    const native = saveNatively(option);
+    const notes = save(session, stretch, 'midi', manner).folder;
+    expect([...notes.files.keys()]).toEqual(['notes.mid']);
+    expect([...notes.read('notes.mid')]).toEqual([...(native.get('notes.mid') ?? [])]);
+
+    const { folder, progress } = save(session, stretch, 'audio', manner);
+    expect([...folder.files.keys()]).toEqual(['mix.wav']);
+    const page = samplesOf(folder.read('mix.wav'));
+    const commandLine = samplesOf(native.get('mix.wav') ?? new Uint8Array());
+    expect(page.length).toBe(commandLine.length);
+    expect(page.length).toBeGreaterThan(2 * (stretch[1] - stretch[0]));
+    let [loudest, difference] = [0, 0];
+    commandLine.forEach((sample, index) => {
+      loudest = Math.max(loudest, Math.abs(sample));
+      difference = Math.max(difference, Math.abs(sample - (page[index] ?? NaN)));
+    });
+    expect(loudest).toBeGreaterThan(0.02);
+    expect(difference).toBeLessThan(INAUDIBLE);
+
+    expect(progress).toEqual(Array.from({ length: 101 }, (_, percent) => percent));
+  });
+});
+
+test('a stretch as heard holds what the listener heard', () => {
+  const session = new LiveSession(SEED, [], false);
+  const heard = play(session, 12);
+  const { folder } = save(session, [2 * SECOND, 100 * SECOND], 'audio', 'asHeard');
+  const saved = samplesOf(folder.read('mix.wav'));
+  // It ends where the timeline does.
+  expect(saved.length).toBe(2 * (heard.length * CHUNK - 2 * SECOND));
+  // The output of the engine comes later than its notes, and the file makes up for it.
+  const latency = 256;
+  for (let frame = 5 * SECOND; frame < 9 * SECOND; frame += 777) {
+    const [chunk, offset] = [Math.floor((frame + latency) / CHUNK), (frame + latency) % CHUNK];
+    const expected = heard[chunk]?.[offset] ?? NaN;
+    expect(Math.abs((saved[2 * (frame - 2 * SECOND)] ?? NaN) - expected)).toBeLessThan(1e-6);
+  }
+});
+
+test('nothing is saved where nothing was played, or when a file cannot be written', () => {
+  const session = new LiveSession(SEED, [], false);
+  play(session, 10);
+  const folder = new MemoryFolder();
+  expect(() => {
+    session.exportStretch(11 * SECOND, 20 * SECOND, 'audio', 'asHeard', folder);
+  }).toThrow('nothing was played there');
+
+  folder.limit = 300_000;
+  const saving = session.exportStretch(0, 10 * SECOND, 'audio', 'asHeard', folder);
+  expect(() => {
+    while (saving.work(session) !== 'done') continue;
+  }).toThrow('the disk is full');
+});
+
+test('an export reads the snapshot it needs, or an earlier one', { timeout: 60_000 }, () => {
+  const session = new LiveSession(SEED, [], true);
+  const stored = new Map<number, Uint8Array>();
+  for (let minute = 0; minute < 7; minute++) {
+    play(session, 60);
+    for (let save; (save = session.takeSave()); ) {
+      if (save.snapshot) stored.set(save.position, save.snapshot);
+    }
+  }
+  const saveWith = (read: (id: number) => Uint8Array | undefined) => {
+    const folder = new MemoryFolder();
+    const stretch = [62 * SECOND, 63 * SECOND] as const;
+    const saving = session.exportStretch(...stretch, 'midi', 'asHeard', folder);
+    const wanted: number[] = [];
+    for (let work; (work = saving.work(session)) !== 'done'; ) {
+      if (typeof work !== 'object') continue;
+      wanted.push(work.load);
+      saving.supply(work.load, read(work.load));
+    }
+    return { wanted, notes: folder.read('notes.mid') };
+  };
+  const direct = saveWith((id) => stored.get(id));
+  expect(direct.wanted).toHaveLength(1);
+  const [damaged] = direct.wanted;
+  const detour = saveWith((id) => (id === damaged ? undefined : stored.get(id)));
+  expect(detour.wanted).toHaveLength(2);
+  expect(detour.notes).toEqual(direct.notes);
+  expect(() => saveWith(() => undefined)).toThrow('out of reach');
+});
+
+test('a recording holds the chunks that were heard, and joins them where playback moved', () => {
+  const folder = new MemoryFolder();
+  const recording = new LiveRecording(folder);
+  const chunk = (level: number) => new Float32Array(2 * CHUNK).fill(level);
+  for (let index = 0; index < 300; index++) recording.add(chunk(0.5));
+  recording.cut();
+  for (let index = 0; index < 300; index++) recording.add(chunk(-0.5));
+  recording.finish();
+
+  const samples = samplesOf(folder.read('recording.wav'));
+  expect(samples.length).toBe(600 * 2 * CHUNK);
+  const left = samples.filter((_, index) => index % 2 === 0);
+  const steps = left.map((sample, index) => Math.abs(sample - (left[index - 1] ?? 0)));
+  expect(Math.max(...steps.slice(250 * CHUNK, 350 * CHUNK))).toBeLessThan(0.01);
+  expect(left[299 * CHUNK]).toBeCloseTo(0.5, 6);
+  expect(left[302 * CHUNK]).toBeCloseTo(-0.5, 6);
+});

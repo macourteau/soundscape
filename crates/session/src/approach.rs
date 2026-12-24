@@ -109,7 +109,9 @@ impl Approach {
         }
     }
 
-    pub(crate) const fn target(&self) -> SampleTime {
+    /// The moment it goes to, the start of a block.
+    #[must_use]
+    pub const fn target(&self) -> SampleTime {
         self.target
     }
 

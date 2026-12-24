@@ -1,5 +1,5 @@
 import { ChunkQueue } from './chunk-queue';
-import type { PlayerMessage } from './messages';
+import type { PlayedMessage, PlayerMessage } from './player-messages';
 
 /** Render calls between reports: about a quarter of a second. */
 const REPORT_EVERY = 94;
@@ -12,12 +12,19 @@ class Player extends AudioWorkletProcessor {
   constructor() {
     super();
     this.port.onmessage = ({ data: chunks }: MessageEvent<MessagePort>) => {
+      const send = (message: PlayedMessage, transfer: Transferable[] = []) => {
+        chunks.postMessage(message, transfer);
+      };
       const queue = new ChunkQueue((used) => {
-        chunks.postMessage(used, [used.buffer]);
+        send(used, [used.buffer]);
       });
       chunks.onmessage = ({ data }: MessageEvent<PlayerMessage>) => {
-        if (Array.isArray(data)) queue.replace(data);
-        else queue.push(data);
+        if (Array.isArray(data)) {
+          queue.replace(data);
+          send('replaced');
+        } else {
+          queue.push(data);
+        }
       };
       this.#queue = queue;
     };

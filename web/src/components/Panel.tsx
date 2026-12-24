@@ -40,26 +40,29 @@ export function Panel({ kind, palette, fallback }: Props) {
   const shown = useLast(kind);
   const asked = useStore(seeking.asked, (asked) => asked);
 
+  const giveFocusBack = useEffectEvent(() => {
+    const before = opener.current;
+    const focused = document.activeElement;
+    const hadFocus = focused === document.body || root.current?.contains(focused);
+    if (!hadFocus) return;
+    // What was behind the panel can only take the focus once it is back in use.
+    queueMicrotask(() => {
+      const canTakeIt =
+        before instanceof HTMLElement && before.isConnected && !before.closest('[inert]');
+      const target = canTakeIt && before !== document.body ? before : fallback.current;
+      target?.focus({ preventScroll: true });
+    });
+  });
+
   // The focus goes to the first answer, and back to where it was in the end.
   useLayoutEffect(() => {
     if (!kind) return;
-    const panel = root.current;
     opener.current = document.activeElement;
-    if (kind === 'seek') panel?.querySelector<HTMLElement>('.picks button')?.focus();
+    if (kind === 'seek') root.current?.querySelector<HTMLElement>('.picks button')?.focus();
     return () => {
-      const before = opener.current;
-      const focused = document.activeElement;
-      const hadFocus = focused === document.body || panel?.contains(focused);
-      if (!hadFocus) return;
-      // What was behind the panel can only take the focus once it is back in use.
-      queueMicrotask(() => {
-        const canTakeIt =
-          before instanceof HTMLElement && before.isConnected && !before.closest('[inert]');
-        const target = canTakeIt && before !== document.body ? before : fallback.current;
-        target?.focus({ preventScroll: true });
-      });
+      giveFocusBack();
     };
-  }, [kind, fallback]);
+  }, [kind]);
 
   const close = useEffectEvent(() => {
     if (kind === 'seek') seeking.cancel();

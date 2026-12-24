@@ -34,10 +34,9 @@ export function PlayButton() {
 /** The scenes in a row, with a mark below the one that was chosen last. */
 export function Scenes({ room }: { room: Room }) {
   const { model, adjusting, ownScenes } = usePage();
-  const current = useStore(model.session, ({ scene }) => scene);
+  const current = useStore(model.session, ({ scene }) => scene?.name);
   const own = useStore(ownScenes.list, (list) => list);
   const isReady = useStore(model.session, ({ controls }) => controls !== undefined);
-  const canChange = isReady && model.extras !== undefined;
   const isOwn = own.some(({ name }) => name === current);
   const row = useRef<HTMLDivElement>(null);
   const mark = useRef<SVGSVGElement>(null);
@@ -65,7 +64,7 @@ export function Scenes({ room }: { room: Room }) {
         <button
           key={name}
           aria-pressed={name === current}
-          disabled={!canChange}
+          disabled={!isReady}
           onClick={() => {
             adjusting.changeScene({ name });
           }}
@@ -78,7 +77,7 @@ export function Scenes({ room }: { room: Room }) {
         aria-pressed={isOwn}
         aria-label="Your scenes"
         popoverTarget="own-scenes"
-        disabled={!canChange}
+        disabled={!isReady}
       >
         {room === 'narrow' ? 'Yours' : 'Your scenes'}
       </button>

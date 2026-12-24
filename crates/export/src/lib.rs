@@ -2,14 +2,17 @@
 //!
 //! An [`Export`] plays an engine from the start of the stretch and writes as it goes, so audio of
 //! any length needs little memory. It writes to a [`Storage`], which can be a folder or a browser's
-//! private files.
+//! private files. A [`Recording`] writes audio that was played already to the same kind of place.
 
+mod envelope;
 mod export;
 mod midi;
+mod recording;
 mod storage;
 mod wav;
 
 pub use export::{Contents, Export, Finished, Manner};
+pub use recording::Recording;
 pub use storage::Storage;
 
 use std::fmt::Debug;

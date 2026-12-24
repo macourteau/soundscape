@@ -22,7 +22,7 @@ const LONGEST_NAME = 14;
 export function OwnScenesSheet({ id, anchor }: { id: string; anchor: RefObject<HTMLElement | null> }) {
   const { model, adjusting, ownScenes } = usePage();
   const scenes = useStore(ownScenes.list, (list) => list);
-  const current = useStore(model.session, ({ scene }) => scene);
+  const current = useStore(model.session, ({ scene }) => scene?.name);
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());

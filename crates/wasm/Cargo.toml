@@ -13,6 +13,7 @@ js-sys.workspace = true
 serde.workspace = true
 serde-wasm-bindgen.workspace = true
 soundscape-engine.workspace = true
+soundscape-export.workspace = true
 soundscape-session = { workspace = true, features = ["typescript"] }
 wasm-bindgen.workspace = true
 

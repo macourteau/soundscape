@@ -7,12 +7,17 @@ import type {
   Timeline,
   Update,
 } from '../../audio/messages';
-import type { ExtraUpdate, Press } from '../session/sound';
 
 /** A control that got another value. */
 export interface TimedChange {
   time: SampleTime;
   change: ControlChange;
+}
+
+/** A button that was pressed and sets no single control. */
+export interface Press {
+  time: SampleTime;
+  what: 'stay' | 'moveOn' | { scene: string };
 }
 
 /** What the page knows of the timeline: the recorded part and what is planned after it. */
@@ -34,10 +39,7 @@ export const NOTHING_YET: KnownTimeline = {
 };
 
 /** The timeline after an update. Updates about other things leave it as it is. */
-export function followTimeline(
-  timeline: KnownTimeline,
-  update: Update | ExtraUpdate,
-): KnownTimeline {
+export function followTimeline(timeline: KnownTimeline, update: Update): KnownTimeline {
   if (update === 'seekFailed') return timeline;
   if ('timeline' in update) {
     const { end, events, changes, levels, scenes } = update.timeline;
@@ -76,7 +78,6 @@ export function followTimeline(
     const planned = [...before(timeline.planned, from), ...events.filter(isShown)];
     return { ...timeline, planned };
   }
-  if ('pressed' in update) return { ...timeline, pressed: [...timeline.pressed, update.pressed] };
   if ('reach' in update) return forgetBefore(timeline, update.reach.earliest);
   return timeline;
 }

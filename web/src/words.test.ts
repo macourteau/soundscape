@@ -43,6 +43,8 @@ test.each([
   [600, '10 min'],
   [754, '12 min'],
   [3600, '1 hour'],
+  [7200, '2 hours'],
+  [28_770, '7 h 59 min'],
 ])('%d seconds are %s', (seconds, text) => {
   expect(duration(seconds)).toBe(text);
 });

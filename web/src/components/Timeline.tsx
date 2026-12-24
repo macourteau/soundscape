@@ -96,10 +96,10 @@ export function Timeline({ layout, palette, isOpen, surface, children }: Props) 
       if (event.pointerType !== 'touch') point(time);
       return;
     }
-    if (!model.extras || (!held.isSelecting && Math.abs(event.clientX - held.x) <= DRAG)) return;
+    if (!held.isSelecting && Math.abs(event.clientX - held.x) <= DRAG) return;
     held.isSelecting = true;
     point(undefined);
-    keeping.stretch.set({ from: Math.min(held.time, time), to: Math.max(held.time, time) });
+    keeping.select({ from: Math.min(held.time, time), to: Math.max(held.time, time) });
   };
 
   const onPointerUp = () => {
