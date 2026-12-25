@@ -349,7 +349,7 @@ mod tests {
         let mut export = export.expect("new files");
         // Written directly, because no setting of the controls makes a stem this loud.
         let loud = StereoBlock {
-            left: [1.5; BLOCK],
+            left: [1.5; BLOCK].into(),
             ..StereoBlock::SILENCE
         };
         for part in &mut export.audio[3..5] {

@@ -156,8 +156,8 @@ mod tests {
 
     fn constant(left: f32, right: f32) -> StereoBlock {
         StereoBlock {
-            left: [left; BLOCK],
-            right: [right; BLOCK],
+            left: [left; BLOCK].into(),
+            right: [right; BLOCK].into(),
         }
     }
 
@@ -274,10 +274,10 @@ mod tests {
         let converter = Converter::new(Rate(96_000));
         let mut wav = WavFiles::create("mix".into(), converter, &mut memory).expect("a file");
         wav.most_frames = most_frames;
-        let samples = array::from_fn(|index| [0.85, 0.85, -0.85, -0.85][index % 4]);
+        let samples: [f32; BLOCK] = array::from_fn(|index| [0.85, 0.85, -0.85, -0.85][index % 4]);
         let block = StereoBlock {
-            left: samples,
-            right: samples,
+            left: samples.into(),
+            right: samples.into(),
         };
         for _ in 0..blocks {
             wav.write(&block, &FULL, &mut memory)

@@ -8,6 +8,7 @@ use common::{
 };
 use soundscape_engine::{
     Engine,
+    audio::{Rate, SAMPLE_RATE},
     echo::LongEcho,
     event::Event,
     scenes::{ControlChange, Scene},
@@ -15,15 +16,28 @@ use soundscape_engine::{
 
 #[test]
 fn nothing_allocates_after_the_first_block() {
+    assert_allocates_nothing(Rate::CLOCK, 60).assert_varied();
+}
+
+#[test]
+fn nothing_allocates_at_other_rates() {
+    // The listener changes each control once.
+    for hertz in [8_000, 11_111, 44_100, 192_000] {
+        assert_allocates_nothing(Rate::new(hertz).expect("a rate in the range"), 13);
+    }
+}
+
+/// Plays two parts of some seconds each, and returns what was seen.
+fn assert_allocates_nothing(rate: Rate, length: usize) -> Seen {
     // In this scene every element plays.
-    let mut engine = Engine::new(4, Scene::Pulse.controls());
+    let mut engine = Engine::at_rate(4, Scene::Pulse.controls(), rate);
     let mut seen = Seen::default();
-    for minute in 0..2 {
+    for part in 0..2 {
         // An engine that continues from a snapshot has to find its room again.
         engine = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
         engine.render();
         let allocations = allocation_counter::measure(|| {
-            for second in minute * 60..(minute + 1) * 60 {
+            for second in part * length..(part + 1) * length {
                 listen(&mut engine, second);
                 for _ in 0..SECOND {
                     engine.render();
@@ -34,15 +48,21 @@ fn nothing_allocates_after_the_first_block() {
                 }
             }
         });
-        assert_eq!(allocations.count_total, 0, "minute {minute}");
+        assert_eq!(allocations.count_total, 0, "part {part} at {rate:?}");
     }
-    seen.assert_varied();
+    seen
 }
 
 #[test]
 fn echoes_that_open_and_change_allocate_nothing() {
+    for hertz in [SAMPLE_RATE, 11_111, 96_000] {
+        assert_echoes_allocate_nothing(Rate::new(hertz).expect("a rate in the range"));
+    }
+}
+
+fn assert_echoes_allocate_nothing(rate: Rate) {
     // With this seed, all of it happens early.
-    let mut engine = Engine::new(13, Scene::Everyday.controls());
+    let mut engine = Engine::at_rate(13, Scene::Everyday.controls(), rate);
     // Both happen often then.
     for change in [ControlChange::Temperature, ControlChange::Eventfulness] {
         engine.apply(change(amount(1000))).expect("a valid change");
@@ -62,7 +82,7 @@ fn echoes_that_open_and_change_allocate_nothing() {
             }
         }
     });
-    assert_eq!(allocations.count_total, 0);
+    assert_eq!(allocations.count_total, 0, "{rate:?}");
     assert!(
         opened.min(ended).min(changed) >= 1,
         "{opened} {ended} {changed}"

@@ -12,7 +12,7 @@ use super::{
     held_note::HeldNote,
 };
 use crate::{
-    audio::{BLOCK, SAMPLE_RATE, StereoMut, flush},
+    audio::{MOST, Rate, SAMPLE_RATE, StereoMut, flush},
     dsp::{Glide, Oscillator, StateVariable, Swells, Tone},
     event::{Note, NoteId},
     music::Music,
@@ -75,7 +75,7 @@ impl Instrument for Subtractive {
             .expect("there is at least one voice");
         let hertz = music.frequency(note.pitch) as f32;
         voice
-            .get_or_insert_with(|| Voice::new(hertz, profile))
+            .get_or_insert_with(|| Voice::new(hertz, profile, music.rate))
             .start(note, hertz, profile);
     }
 
@@ -85,15 +85,16 @@ impl Instrument for Subtractive {
         }
     }
 
-    fn render(&mut self, profile: &Profile, _music: &Music, out: StereoMut<'_>) {
-        let samples = out.left.len();
-        self.swells.advance(profile.motion_time, samples);
+    fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
+        let (samples, ticks) = (out.left.len(), out.ticks);
+        self.swells.advance(profile.motion_time, ticks);
         for (index, slot) in self.voices.iter_mut().enumerate() {
             let Some(voice) = slot else { continue };
             let place = 2.0 * self.swells.gain(index, 1.0) - 1.0;
             let width = profile.waves.pulse_width + profile.waves.movement * place;
-            let mut sound = [[0.0; BLOCK]; 2];
-            voice.render(profile, width, sound.each_mut().map(|s| &mut s[..samples]));
+            let mut sound = [[0.0; MOST]; 2];
+            let parts = sound.each_mut().map(|s| &mut s[..samples]);
+            voice.render(profile, width, music.rate, ticks, parts);
             let sides = out.left.iter_mut().zip(&mut *out.right);
             for ((left, right), (main, companion)) in sides.zip(sound[0].iter().zip(&sound[1])) {
                 *left += main + companion;
@@ -111,7 +112,7 @@ impl Instrument for Subtractive {
 }
 
 impl Voice {
-    fn new(hertz: f32, profile: &Profile) -> Self {
+    fn new(hertz: f32, profile: &Profile, rate: Rate) -> Self {
         let silent = Tone {
             hertz,
             pulse_width: profile.waves.pulse_width,
@@ -124,7 +125,7 @@ impl Voice {
             sweep: 1.0,
             // A quarter of a cycle apart, they are equally strong in both ears.
             oscillators: [0.0, 0.25].map(|phase| Oscillator::new(phase, silent)),
-            filter: StateVariable::new(profile.open_cutoff(profile.sweep), profile.resonance),
+            filter: StateVariable::new(profile.open_cutoff(profile.sweep), profile.resonance, rate),
         }
     }
 
@@ -140,15 +141,21 @@ impl Voice {
     }
 
     /// Fills `sound` with the main oscillator and its companion.
-    fn render(&mut self, profile: &Profile, pulse_width: f32, sound: [&mut [f32]; 2]) {
-        let samples = sound[0].len();
-        let seconds = samples as f32 / SAMPLE_RATE as f32;
+    fn render(
+        &mut self,
+        profile: &Profile,
+        pulse_width: f32,
+        rate: Rate,
+        ticks: usize,
+        sound: [&mut [f32]; 2],
+    ) {
+        let seconds = ticks as f32 / SAMPLE_RATE as f32;
         self.sweep = flush(self.sweep * (-4.6 * seconds / profile.sweep_time).exp());
         let octaves = profile.sweep * self.sweep;
-        let hertz = self.pitch.towards(self.hertz, profile.glide, samples);
+        let hertz = self.pitch.towards(self.hertz, profile.glide, ticks);
         // The fundamental keeps its level, so that a darker sound is not a quieter one.
         let makeup = profile.filter(octaves).gain(hertz).recip();
-        let level = self.note.advance(profile, samples) * mellow(hertz) * makeup;
+        let level = self.note.advance(profile, ticks) * mellow(hertz) * makeup;
 
         let [main, companion] = sound;
         let tone = |hertz, level| Tone {
@@ -158,12 +165,12 @@ impl Voice {
             pulse: profile.waves.pulse * level,
             pulse_width,
         };
-        self.oscillators[0].render(tone(hertz, level), main);
+        self.oscillators[0].render(tone(hertz, level), rate, main);
         let beside = tone(hertz + profile.detune, level * profile.width);
-        self.oscillators[1].render(beside, companion);
+        self.oscillators[1].render(beside, rate, companion);
         let cutoff = profile.open_cutoff(octaves);
         self.filter
-            .low_pass(cutoff, profile.resonance, [main, companion]);
+            .low_pass(cutoff, profile.resonance, rate, [main, companion]);
     }
 }
 

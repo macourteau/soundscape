@@ -3,7 +3,7 @@ use std::{array, f32::consts::PI, f64::consts::TAU, mem, sync::LazyLock};
 use serde::{Deserialize, Serialize};
 
 use super::ease;
-use crate::audio::SAMPLE_RATE;
+use crate::audio::Rate;
 
 /// One table for each octave of pitch. The richest has 256 harmonics, which reach 12 kHz at the
 /// lowest notes.
@@ -90,10 +90,10 @@ impl Oscillator {
     }
 
     /// Adds the next samples. Meanwhile the tone moves in a straight line to its new value.
-    pub(crate) fn render(&mut self, tone: Tone, out: &mut [f32]) {
+    pub(crate) fn render(&mut self, tone: Tone, rate: Rate, out: &mut [f32]) {
         let ends = [mem::replace(&mut self.tone, tone), tone];
         let samples = out.len() as f64;
-        let turns = ends.map(|tone| f64::from(tone.hertz) / f64::from(SAMPLE_RATE));
+        let turns = ends.map(|tone| f64::from(tone.hertz) / f64::from(rate.hertz()));
         let bend = cycles((turns[1] - turns[0]) / samples);
         // A distance ahead of the phase that may change on the way.
         let course = |ahead: [f32; 2]| {
@@ -105,7 +105,7 @@ impl Oscillator {
             }
         };
         let Waves { sawtooth, triangle } = &*WAVES;
-        let shares = ends.map(|tone| shares(tone.hertz));
+        let shares = ends.map(|tone| shares(tone.hertz, rate));
         let mut add = |wave: &Wave, course, gains: [f32; 2]| {
             let silent = |gains: [f32; 2]| gains.iter().all(|gain| gain.abs() <= 0.0);
             if silent(gains) {
@@ -173,10 +173,10 @@ impl Waves {
 }
 
 /// The share of each table in the sound at a frequency.
-fn shares(hertz: f32) -> [f32; LEVELS] {
+fn shares(hertz: f32, rate: Rate) -> [f32; LEVELS] {
     // Octaves up to half the sample rate. The highest harmonic of each table is one octave above
     // that of the table before.
-    let octaves = (SAMPLE_RATE as f32 / 2.0 / hertz).log2();
+    let octaves = (rate.hertz() as f32 / 2.0 / hertz).log2();
     let level = (octaves as usize).min(LEVELS - 1);
     let darker = ease((1.0 - (octaves - level as f32) / FADE).clamp(0.0, 1.0));
     let mut shares = [0.0; LEVELS];
@@ -220,6 +220,7 @@ fn add(table: &Table, course: Course, [from, to]: [f32; 2], out: &mut [f32]) {
 mod tests {
     use super::*;
     use crate::{
+        audio::SAMPLE_RATE,
         dsp::{FLAT, StateVariable},
         test_sound::{peak, spectrum},
     };
@@ -264,7 +265,7 @@ mod tests {
                 let hertz = cycles as f32 * HERTZ_PER_BIN;
                 let tone = Tone { hertz, ..wave };
                 let mut heard = vec![0.0; LENGTH];
-                Oscillator::new(0.3, tone).render(tone, &mut heard);
+                Oscillator::new(0.3, tone).render(tone, Rate::CLOCK, &mut heard);
                 // Relative to a sine of amplitude 1.
                 let full = (LENGTH as f64 / 2.0).powi(2);
                 let power = spectrum(&heard).into_iter().map(|power| power / full);
@@ -292,7 +293,7 @@ mod tests {
     fn treble_does_not_jump_between_neighbouring_pitches() {
         // A hundredth of an octave apart, over the whole range.
         let shares: Vec<_> = (0..900)
-            .map(|step| shares(40.0 * (step as f32 / 100.0).exp2()))
+            .map(|step| shares(40.0 * (step as f32 / 100.0).exp2(), Rate::CLOCK))
             .collect();
         for pair in shares.windows(2) {
             let change = pair[0].iter().zip(pair[1]).map(|(a, b)| (a - b).abs());
@@ -309,7 +310,7 @@ mod tests {
             ..Tone::default()
         };
         let mut oscillator = Oscillator::new(0.0, from);
-        let mut filters = [(); 2].map(|()| StateVariable::new(1_000.0, FLAT));
+        let mut filters = [(); 2].map(|()| StateVariable::new(1_000.0, FLAT, Rate::CLOCK));
         let mut cycles = 0.0;
         let mut time = 0;
         for samples in [128, 1, 37, 90].into_iter().cycle().take(500) {
@@ -325,7 +326,7 @@ mod tests {
                 pulse_width: 0.5 - 0.25 * way,
             };
             let mut difference = vec![0.0; samples];
-            oscillator.render(to, &mut difference);
+            oscillator.render(to, Rate::CLOCK, &mut difference);
             for (sample, difference) in difference.iter_mut().enumerate() {
                 let line = |from: f32, to: f32, sample: usize| {
                     f64::from(from) + f64::from(to - from) * sample as f64 / samples as f64

@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::StereoBlock,
+    audio::{Rate, StereoBlock},
     chance::Chance,
     composer::{Composer, Preview},
     dsp::WAVES,
@@ -40,6 +40,12 @@ impl Engine {
     /// An engine at the start of a timeline.
     #[must_use]
     pub fn new(seed: u32, controls: Controls) -> Self {
+        Self::at_rate(seed, controls, Rate::CLOCK)
+    }
+
+    /// An engine at the start of a timeline, whose sound has some number of samples per second.
+    #[must_use]
+    pub fn at_rate(seed: u32, controls: Controls, rate: Rate) -> Self {
         prepare();
         let chance = Chance::new(seed);
         Self {
@@ -47,7 +53,7 @@ impl Engine {
             chance,
             steering: Steering::new(controls),
             composer: Composer::new(chance),
-            mixer: Mixer::new(chance, &controls, SampleTime(0)),
+            mixer: Mixer::new(chance, &controls, SampleTime(0), rate),
             playing: Playing::default(),
             opening: None,
             ringing_out: false,
@@ -67,6 +73,7 @@ impl Engine {
                 self.chance,
                 &self.steering.current(self.time()),
                 self.time(),
+                self.rate(),
             ),
             playing: Playing::default(),
             opening: Some(self.playing().clone().without_short_notes()),
@@ -78,6 +85,12 @@ impl Engine {
     /// rings out.
     pub const fn ring_out(&mut self) {
         self.ringing_out = true;
+    }
+
+    /// Samples per second of the sound.
+    #[must_use]
+    pub const fn rate(&self) -> Rate {
+        self.mixer.rate()
     }
 
     /// Time of the first sample of the next block.
@@ -197,14 +210,14 @@ impl Engine {
         }
     }
 
-    /// Samples by which [`output`](Self::output) is late against the events, in whole blocks,
-    /// because effects look ahead.
+    /// Samples by which [`output`](Self::output) is late against the events, because effects look
+    /// ahead.
     #[must_use]
     pub const fn output_latency(&self) -> usize {
         self.mixer.output_latency()
     }
 
-    /// Samples by which [`mix`](Self::mix) and the stems are late, in whole blocks.
+    /// Samples by which [`mix`](Self::mix) and the stems are late.
     #[must_use]
     pub const fn mix_latency(&self) -> usize {
         self.mixer.mix_latency()

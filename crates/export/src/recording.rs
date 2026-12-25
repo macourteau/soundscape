@@ -138,8 +138,8 @@ mod tests {
 
     fn constant(left: f32, right: f32) -> StereoBlock {
         StereoBlock {
-            left: [left; BLOCK],
-            right: [right; BLOCK],
+            left: [left; BLOCK].into(),
+            right: [right; BLOCK].into(),
         }
     }
 

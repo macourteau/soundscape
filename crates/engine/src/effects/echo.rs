@@ -194,8 +194,8 @@ mod tests {
         let peaks = (0..blocks).map(|index| {
             let level = if index == 0 { 1.0 } else { 0.0 };
             let mut audio = StereoBlock {
-                left: [level; BLOCK],
-                right: [level; BLOCK],
+                left: [level; BLOCK].into(),
+                right: [level; BLOCK].into(),
             };
             echo.process(&music, &mut audio);
             audio.peak()

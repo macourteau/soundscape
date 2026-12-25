@@ -36,7 +36,7 @@ enum Stage {
 /// A level that follows attack, decay, sustain and release without corners.
 ///
 /// Soft enough for slow swells and quick enough for plucks. It is computed once per stretch of
-/// samples; the caller draws a straight line between two levels.
+/// time; the caller draws a straight line between two levels.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Envelope {
     shape: Adsr,
@@ -66,10 +66,10 @@ impl Envelope {
         self.level.value()
     }
 
-    /// Moves on by some samples and returns the level then.
-    pub(crate) fn advance(&mut self, samples: usize) -> f32 {
+    /// Moves on by some ticks and returns the level then.
+    pub(crate) fn advance(&mut self, ticks: usize) -> f32 {
         let attack = match self.stage {
-            Stage::Attack => self.attack(samples),
+            Stage::Attack => self.attack(ticks),
             _ => 0,
         };
         let (target, seconds) = match self.stage {
@@ -77,25 +77,25 @@ impl Envelope {
             Stage::Decay => (self.shape.sustain, self.shape.decay),
             Stage::Release => (0.0, self.shape.release),
         };
-        self.level.towards(target, seconds, samples - attack);
+        self.level.towards(target, seconds, ticks - attack);
         if self.is_silent() {
             self.level = Glide::default();
         }
         self.level()
     }
 
-    /// Moves on by some samples or to the end of the attack, and returns how many those are.
+    /// Moves on by some ticks or to the end of the attack, and returns how many those are.
     ///
     /// The level still rises then, and in a quick attack it rises fast. If the decay started some
-    /// samples later, it would start from a slower rise and the whole note would be quieter.
-    fn attack(&mut self, samples: usize) -> usize {
-        let after = |samples| {
+    /// ticks later, it would start from a slower rise and the whole note would be quieter.
+    fn attack(&mut self, ticks: usize) -> usize {
+        let after = |ticks| {
             let mut level = self.level;
-            level.towards(1.0, self.shape.attack / ATTACK_TIME, samples);
+            level.towards(1.0, self.shape.attack / ATTACK_TIME, ticks);
             level
         };
-        let (mut before, mut end) = (0, samples);
-        if after(samples).value() > ATTACKED {
+        let (mut before, mut end) = (0, ticks);
+        if after(ticks).value() > ATTACKED {
             self.stage = Stage::Decay;
             while end - before > 1 {
                 let middle = before.midpoint(end);

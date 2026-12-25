@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Effect;
 use crate::{
-    audio::StereoBlock,
+    audio::{Rate, StereoBlock},
     dsp::{StateVariable, warped},
     music::Music,
 };
@@ -65,8 +65,8 @@ struct Band {
 
 impl Band {
     /// A silent band. The curves are those of the "Audio EQ Cookbook" by Robert Bristow-Johnson.
-    fn new(settings: BandSettings) -> Self {
-        let warped = warped(settings.frequency);
+    fn new(settings: BandSettings, rate: Rate) -> Self {
+        let warped = warped(settings.frequency, rate);
         let damping = 1.0 / f64::from(settings.q);
         // The amplitude at half the decibels. The full gain is its square.
         let half = |decibels: f32| 10.0_f64.powf(f64::from(decibels) / 40.0);
@@ -104,9 +104,10 @@ impl Band {
 }
 
 impl Equalizer {
-    pub(super) fn new(settings: EqualizerSettings) -> Self {
+    pub(super) fn new(settings: EqualizerSettings, rate: Rate) -> Self {
+        let bands = settings.bands.iter();
         Self {
-            bands: settings.bands.iter().copied().map(Band::new).collect(),
+            bands: bands.map(|&band| Band::new(band, rate)).collect(),
             gain: 10.0_f64.powf(f64::from(settings.trim) / 20.0),
         }
     }
@@ -241,10 +242,10 @@ mod tests {
                     bands: vec![band(shape, frequency, q)].leak(),
                     trim: 0.0,
                 });
-                let mut equalizer = settings.build();
+                let mut equalizer = settings.build(Rate::CLOCK);
                 let peaks = noise(1.0, 2.0).chain(sine(0.0, 80.0)).map(|mut block| {
                     equalizer.get_mut().process(&Music::default(), &mut block);
-                    peak(&[block.left, block.right].concat())
+                    peak(&[&*block.left, &*block.right].concat())
                 });
                 let peaks: Vec<_> = peaks.collect();
                 let highest = 10.0_f32.powf(gain.max(0.0) / 20.0) * q.max(1.0);

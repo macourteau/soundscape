@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Instrument, Profile, struck::haste};
 use crate::{
-    audio::{BLOCK, SAMPLE_RATE, StereoMut},
+    audio::{MOST, StereoMut},
     dsp::{Adsr, Envelope, Glide, sine},
     event::{Note, NoteId},
     music::Music,
@@ -66,16 +66,16 @@ impl Instrument for Gliding {
         }
     }
 
-    fn render(&mut self, profile: &Profile, _music: &Music, out: StereoMut<'_>) {
+    fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
         if self.is_silent() {
             return;
         }
-        let samples = out.left.len();
+        let (samples, ticks) = (out.left.len(), out.ticks);
         let mut pitch = self.pitch.value();
         let mut gain = self.gain;
-        let target = self.pitch.towards(self.note, profile.glide, samples);
-        self.gain = self.envelope.advance(samples)
-            * self.strength.towards(self.velocity, profile.glide, samples)
+        let target = self.pitch.towards(self.note, profile.glide, ticks);
+        self.gain = self.envelope.advance(ticks)
+            * self.strength.towards(self.velocity, profile.glide, ticks)
             * mellow(target);
         let pitch_step = (target - pitch) / samples as f32;
         let gain_step = (self.gain - gain) / samples as f32;
@@ -94,13 +94,14 @@ impl Instrument for Gliding {
 
         // Where the tones are has to be found one sample after the other. What they sound like is
         // left to a loop of its own, which can use vector instructions.
-        let mut places = [[0.0; 5]; BLOCK];
+        let rate = f64::from(music.rate.hertz());
+        let mut places = [[0.0; 5]; MOST];
         for place in &mut places[..samples] {
             pitch += pitch_step;
             gain += gain_step;
             second += second_step;
             third += third_step;
-            let turn = |hertz: f32| f64::from(hertz) / f64::from(SAMPLE_RATE);
+            let turn = |hertz: f32| f64::from(hertz) / rate;
             self.phase = (self.phase + turn(pitch)).fract();
             self.companion = (self.companion + turn(pitch + profile.detune)).fract();
             let [phase, companion] = [self.phase, self.companion].map(|phase| phase as f32);

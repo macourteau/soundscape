@@ -4,7 +4,7 @@ use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
 
-use crate::audio::SAMPLE_RATE;
+use crate::audio::{Rate, SAMPLE_RATE};
 
 /// The highest Q without a peak at the cutoff.
 pub(crate) const FLAT: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -39,16 +39,18 @@ pub(crate) struct Split {
 /// The cutoff, given in hertz, as the equations of the filter need it. It makes up for the way in
 /// which a digital filter squeezes all frequencies into half the sample rate. A cutoff above 20000
 /// stays there.
-pub(crate) fn warped(cutoff: f32) -> f64 {
-    // From half the sample rate on, the filter would be unstable.
-    (PI * f64::from(cutoff.min(HIGHEST)) / f64::from(SAMPLE_RATE)).tan()
+///
+/// It does so as at the rate of the clock whatever the rate is, so that a filter sounds the same and
+/// is stable at all of them.
+pub(crate) fn warped(cutoff: f32, rate: Rate) -> f64 {
+    (PI * f64::from(cutoff.min(HIGHEST)) / f64::from(SAMPLE_RATE)).tan() / rate.per_tick()
 }
 
 impl StateVariable {
     /// A silent filter. `cutoff` is in hertz, from 10 to 20000. A higher one stays there.
     /// `q` is the height of the peak at the cutoff, from 0.5 to 20.
-    pub(crate) fn new(cutoff: f32, q: f32) -> Self {
-        Self::from_prototype(warped(cutoff), 1.0 / f64::from(q))
+    pub(crate) fn new(cutoff: f32, q: f32, rate: Rate) -> Self {
+        Self::from_prototype(warped(cutoff, rate), 1.0 / f64::from(q))
     }
 
     /// A silent filter from a cutoff that is already [`warped`], and the damping, which is 1 / Q.
@@ -68,16 +70,25 @@ impl StateVariable {
     /// The gains go there in a straight line, which costs one tangent for each call and little for
     /// each sample. The filter is stable on the way: no setting adds to the energy of the state,
     /// so a mixture of two does not either. It needs no [`flush`](Self::flush).
-    pub(crate) fn low_pass(&mut self, cutoff: f32, q: f32, sides: [&mut [f32]; 2]) {
+    pub(crate) fn low_pass(&mut self, cutoff: f32, q: f32, rate: Rate, sides: [&mut [f32]; 2]) {
         let [left, right] = sides;
-        let Self { damping, gains, .. } = Self::new(cutoff, q);
+        let warped = warped(cutoff, rate);
+        let Self { damping, gains, .. } = Self::from_prototype(warped, 1.0 / f64::from(q));
         let samples = left.len() as f64;
         let steps = [0, 1, 2].map(|i| (gains[i] - self.gains[i]) / samples);
+        // The filter falls to nothing at half the sample rate. A share of the highs, or taking one
+        // away, gives it the slope that it has at the rate of the clock.
+        let share = (rate.per_tick().powi(2) - 1.0) * warped * warped * 2.0 / 3.0;
         for (left, right) in left.iter_mut().zip(right) {
             for (gain, step) in self.gains.iter_mut().zip(steps) {
                 *gain += step;
             }
-            [*left, *right] = self.split([*left, *right]).low;
+            let Split { low, high } = self.split([*left, *right]);
+            [*left, *right] = if rate.is_clock() {
+                low
+            } else {
+                [0, 1].map(|c| low[c] + high[c] * share as f32)
+            };
         }
         (self.damping, self.gains) = (damping, gains);
         self.flush();
@@ -132,7 +143,7 @@ mod tests {
 
     /// Levels below and above a cutoff of 1 kHz, of a sine at this frequency.
     fn levels(frequency: f64, q: f32) -> [f64; 2] {
-        let mut filter = StateVariable::new(1_000.0, q);
+        let mut filter = StateVariable::new(1_000.0, q, Rate::CLOCK);
         let [mut low, mut high] = [Vec::new(), Vec::new()];
         for sample in sine(frequency, 1.0).flat_map(|block| block.left) {
             let split = filter.split([sample, 0.0]);
@@ -163,13 +174,13 @@ mod tests {
 
     /// Noise through a filter that gets another cutoff with every stretch of samples.
     fn moving(cutoff: impl Fn(usize) -> f32, stretch: usize, q: f32) -> Vec<f32> {
-        let mut filter = StateVariable::new(cutoff(0), q);
+        let mut filter = StateVariable::new(cutoff(0), q, Rate::CLOCK);
         let sound = noise(1.0, 0.5).flat_map(|block| block.left);
         let mut left: Vec<_> = sound.collect();
         let mut right = left.clone();
         let sides = left.chunks_mut(stretch).zip(right.chunks_mut(stretch));
         for (index, (left, right)) in sides.enumerate() {
-            filter.low_pass(cutoff((index + 1) * stretch), q, [left, right]);
+            filter.low_pass(cutoff((index + 1) * stretch), q, Rate::CLOCK, [left, right]);
         }
         assert_eq!(left, right);
         left

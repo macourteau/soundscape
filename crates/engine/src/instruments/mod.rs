@@ -543,7 +543,7 @@ mod tests {
 
     use super::{testing::Player, *};
     use crate::{
-        audio::{BLOCK, StereoBlock},
+        audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
         test_sound::{Recording, each, spectrum},
     };
 
@@ -995,10 +995,65 @@ mod tests {
             let allocations = allocation_counter::measure(|| {
                 player.press(60);
                 let instrument = player.instrument.get_mut();
-                instrument.render(&player.profile, &player.music, block.slice_mut(0..BLOCK));
+                instrument.render(
+                    &player.profile,
+                    &player.music,
+                    block.slice_mut(0..BLOCK, BLOCK),
+                );
                 player.release(60);
             });
             assert_eq!(allocations.count_total, 0, "{id:?}");
         }
+    }
+
+    /// Power in the octaves from 44 Hz up to 11 kHz that the rate has room for, in decibels.
+    fn octaves(id: InstrumentId, rate: Rate) -> Vec<f64> {
+        let mut player = Player::new(id).at_rate(rate);
+        let mut heard = Recording::default();
+        for _ in 0..4 {
+            for &pitch in chord(id.definition().element) {
+                player.press(pitch);
+            }
+            heard = heard.then(player.play(3.0));
+        }
+        // They last equally long at every rate, so that they cut the notes in the same places.
+        let part = (1 << 15) * rate.hertz() as usize / SAMPLE_RATE as usize;
+        let mut power = vec![0.0; part / 2];
+        for samples in heard.left.chunks_exact(part) {
+            for (sum, bin) in power.iter_mut().zip(spectrum(samples)) {
+                *sum += bin / (part * part) as f64;
+            }
+        }
+        let octaves = (0..8).map(|octave| 30 << octave..60 << octave);
+        let heard = octaves.take_while(|bins| bins.end < part * 2 / 5);
+        heard
+            .map(|bins| 10.0 * power[bins].iter().sum::<f64>().log10())
+            .collect()
+    }
+
+    #[test]
+    fn instruments_sound_the_same_at_every_rate() {
+        // Thin bands of noise and short bursts of it are too uneven to compare. What the rate does
+        // to them is tested where the noise and the bands are made.
+        let is_even = |id: InstrumentId| {
+            let Definition {
+                element, profile, ..
+            } = id.definition();
+            *element != Element::TunedNoise && profile.air <= 0.0 && id != InstrumentId::PaperDrums
+        };
+        each(every(is_even), |id| {
+            let usual = octaves(id, Rate::CLOCK);
+            let loudest = usual.iter().copied().fold(f64::MIN, f64::max);
+            // At these, the parts are powers of two.
+            for rate in [12_000, 192_000].map(|hertz| Rate::new(hertz).expect("in the range")) {
+                for (octave, (heard, usual)) in octaves(id, rate).iter().zip(&usual).enumerate() {
+                    let is_heard = *usual > loudest - 40.0;
+                    assert!(
+                        !is_heard || (heard - usual).abs() < 0.5,
+                        "octave {octave} at {rate:?}: {heard} dB instead of {usual}"
+                    );
+                }
+            }
+        });
     }
 }

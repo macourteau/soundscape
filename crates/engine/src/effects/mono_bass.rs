@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Effect;
 use crate::{
-    audio::StereoBlock,
+    audio::{Rate, StereoBlock},
     dsp::{FLAT, StateVariable},
     music::Music,
 };
@@ -19,10 +19,10 @@ pub struct MonoBass {
     difference: [StateVariable; 2],
 }
 
-impl Default for MonoBass {
-    fn default() -> Self {
+impl MonoBass {
+    pub(super) fn new(rate: Rate) -> Self {
         Self {
-            difference: [(); 2].map(|()| StateVariable::new(CROSSOVER, FLAT)),
+            difference: [(); 2].map(|()| StateVariable::new(CROSSOVER, FLAT, rate)),
         }
     }
 }

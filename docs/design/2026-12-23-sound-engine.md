@@ -56,7 +56,7 @@ A scene change glides every control to the new scene's value and replaces the in
 
 | Boundary | Contract |
 |---|---|
-| Composer to mixer | Events carry exact sample times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
+| Composer to mixer | Events carry exact times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
 | Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
 | Effect | Stereo in, stereo out. Receives tempo and harmony, with the same state and memory rules. |
 | Page to session | One command per listener action in the feature set. An invalid command is refused with a reason and changes nothing. |
@@ -67,7 +67,17 @@ The control log stores results, not button presses: "Less of that" is stored as 
 
 ### Sound format
 
-Everything runs at 48 kHz. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
+Time is counted in ticks of 1/48,000 second. The composer, the transport, the controls, snapshots and saved times know no other unit, and everything advances in blocks of 128 ticks. The page plays one sample for each tick. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
+
+The engine can generate the sound at any whole rate from 8,000 to 192,000 Hz. A block then has as many samples as fall into its 128 ticks, and a note starts at the sample nearest to its tick, so the notes and their times are the same at every rate. From 44,100 Hz up the sound is the same too, within about 0.2 dB in every octave up to 16 kHz:
+
+- Instruments, equalizers and compressors compute their coefficients for the rate. Noise is shaped so that the filters behind it let the same through.
+- Reverb and echoes are networks of delays in whole samples, which another rate would tune differently. They run at 48 kHz, between two converters. What the converters add in latency is declared like any other.
+- Partials stop at 16 kHz, or at 45% of a lower rate, so that nothing folds back.
+
+A lower rate has no room for the highest sounds. Reverb and echoes end at 42% of it, and in the two octaves below half the rate, waves behind an open filter are up to 3 dB too loud. Noise keeps its level there too.
+
+What a rate above 48 kHz adds is only noise above 24 kHz, about 45 dB or more below the whole mix. The highest rate decides how much room a block takes; at four times as much, single precision no longer holds how little a slow filter changes from one sample to the next. In the browser the rate is a constant, so the page pays next to nothing for the others.
 
 The command line can convert finished audio files to 44.1, 88.2, 96, 176.4 or 192 kHz as it writes them. The engine does not know about it, so notes, MIDI, replay files and snapshots stay the same. Stems still add up to the mix before the master, and every file keeps its exact start and length. The converter runs on across the split of a long file, which comes after about two hours at 96 kHz and one at 192. A higher rate adds no sound above 24 kHz.
 

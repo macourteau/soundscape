@@ -37,11 +37,11 @@ impl HeldNote {
         }
     }
 
-    /// Moves on by some samples and returns the level then. The note follows the level and the
+    /// Moves on by some ticks and returns the level then. The note follows the level and the
     /// sustain of the profile, because it may be held for as long as a morph takes.
-    pub(super) fn advance(&mut self, profile: &Profile, samples: usize) -> f32 {
+    pub(super) fn advance(&mut self, profile: &Profile, ticks: usize) -> f32 {
         self.envelope.hold_at(profile.sustain);
-        self.envelope.advance(samples) * self.strength * profile.level
+        self.envelope.advance(ticks) * self.strength * profile.level
     }
 
     /// The level as a share of that at the top of the envelope.

@@ -311,7 +311,10 @@ impl LiveRecording {
         let (left, right) = samples.split_at(samples.len() / 2);
         let blocks = left.as_chunks::<BLOCK>().0.iter();
         for (&left, &right) in blocks.zip(right.as_chunks::<BLOCK>().0) {
-            self.recording.add(StereoBlock { left, right })?;
+            self.recording.add(StereoBlock {
+                left: left.into(),
+                right: right.into(),
+            })?;
         }
         Ok(())
     }
