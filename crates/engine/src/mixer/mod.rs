@@ -1027,13 +1027,19 @@ mod tests {
 
     #[test]
     fn snapshot_of_the_most_tracks_with_the_largest_instruments_stays_below_the_limit() {
+        for hertz in [Rate::LOWEST, 48_000, Rate::HIGHEST] {
+            assert_fits(Rate::new(hertz).expect("a rate in the range"));
+        }
+    }
+
+    fn assert_fits(rate: Rate) {
         /// A snapshot may take 1.5 MB, and what the mixer does not hold needs less than 10 KB.
         const LIMIT: usize = 1_490_000;
         let size = |id: InstrumentId| {
             let instrument = postcard::to_allocvec(&id.build());
             instrument.expect("an instrument can be written").len()
         };
-        let mut desk = Desk::new(1000);
+        let mut desk = Desk::at_rate(1000, rate);
         let mut events = Vec::new();
         for element in Element::ALL {
             let theirs = InstrumentSet::all_for(element).iter();
@@ -1077,7 +1083,7 @@ mod tests {
             assert_eq!(tracks.list.len(), Tracks::ROOM, "{element:?}");
         }
         let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
-        println!("largest mixer: {} bytes", bytes.len());
+        println!("largest mixer at {rate:?}: {} bytes", bytes.len());
         assert!(bytes.len() < LIMIT, "{} bytes", bytes.len());
     }
 

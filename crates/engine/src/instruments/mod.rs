@@ -544,7 +544,8 @@ mod tests {
     use super::{testing::Player, *};
     use crate::{
         audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
-        test_sound::{Recording, each, spectrum},
+        harmony::Pitch,
+        test_sound::{Recording, each, level_at, spectrum},
     };
 
     /// Whether an instrument plays an element that holds its notes until they are released.
@@ -1055,5 +1056,29 @@ mod tests {
                 }
             }
         });
+    }
+    #[test]
+    fn nothing_folds_back_at_the_lowest_rate() {
+        let rate = Rate::new(Rate::LOWEST).expect("a rate in the range");
+        // One for each method with overtones as high as the rate allows.
+        for id in [
+            InstrumentId::SlowOrgan,
+            InstrumentId::SmallGlass,
+            InstrumentId::Velvet,
+        ] {
+            let mut player = Player::new(id).at_rate(rate);
+            player.profile.partials = [Partial::NONE; PARTIALS];
+            for (partial, ratio) in player.profile.partials.iter_mut().zip([1.0, 2.0]) {
+                *partial = Partial::steady(ratio, 1.0);
+            }
+            // The first overtone of this note is above half of the rate.
+            player.press(96);
+            let heard = player.play(1.0).left;
+            let hertz = player.music.frequency(Pitch(96));
+            // A sound of the usual rate is six times as fast.
+            let level = |hertz| level_at(&heard, 6.0 * hertz);
+            let folded = level(8_000.0 - 2.0 * hertz) - level(hertz);
+            assert!(folded < -60.0, "{id:?}: {folded} dB");
+        }
     }
 }

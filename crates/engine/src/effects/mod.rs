@@ -239,6 +239,8 @@ impl Slot {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
     use crate::{
         audio::{BLOCK, SAMPLE_RATE},
@@ -325,6 +327,33 @@ mod tests {
         });
         assert_eq!(heard[0][effect.latency()..], heard[1][effect.latency()..]);
         assert!(heard[0].iter().any(|s| s.abs() > 0.05));
+    }
+
+    #[test]
+    fn effects_change_a_tone_equally_at_every_rate() {
+        let level = |settings, hertz: u32| {
+            let rate = Rate::new(hertz).expect("a rate in the range");
+            let mut chain = EffectChain::new(&[SlotSettings::only(settings)], rate);
+            let mut power = 0.0;
+            for start in (0..375).map(|block| SampleTime(block * BLOCK as u64)) {
+                let mut block = StereoBlock::SILENCE;
+                block.silence(rate.block(start));
+                for (sample, left) in (rate.sample(start)..).zip(&mut *block.left) {
+                    let cycles = 600.0 * sample as f64 / f64::from(hertz);
+                    *left = 0.6 * (TAU * cycles).sin() as f32;
+                }
+                chain.process(&Music::default(), &mut block);
+                power += block.left.iter().map(|s| s * s).sum::<f32>();
+            }
+            10.0 * (power / hertz as f32).log10()
+        };
+        for settings in EVERY_EFFECT.into_iter().filter(|e| !e.needs_clock()) {
+            let usual = level(settings, SAMPLE_RATE);
+            for hertz in [Rate::LOWEST, 44_100, Rate::HIGHEST] {
+                let wrong = level(settings, hertz) - usual;
+                assert!(wrong.abs() < 0.05, "{settings:?} at {hertz}: {wrong} dB");
+            }
+        }
     }
 
     #[test]

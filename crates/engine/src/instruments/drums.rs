@@ -635,10 +635,11 @@ impl Band {
 mod tests {
     use super::{Drum::*, *};
     use crate::{
-        audio::SAMPLE_RATE,
+        audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+        event::Velocity,
         harmony::{Chord, PitchClass},
         instruments::{InstrumentId, testing::Player},
-        test_sound::{Recording, spectrum},
+        test_sound::{Recording, peak, spectrum},
     };
 
     const KITS: [InstrumentId; 4] = [
@@ -747,6 +748,63 @@ mod tests {
             assert!(above(crisp) < limit, "{case}: {} dB", above(crisp));
             assert_eq!(above(200.0) > -10.0, drum != Thud, "{case}");
         }
+    }
+
+    #[test]
+    fn drums_of_noise_are_equally_loud_at_every_rate() {
+        // Hats have hardly anything above half of the lower rate.
+        let rates = [16_000, 192_000].map(|hertz| Rate::new(hertz).expect("in the range"));
+        for drum in Drum::ALL {
+            let level = |rate: Rate| {
+                let mut player = player(InstrumentId::PaperDrums, PitchClass::D).at_rate(rate);
+                let mut power = 0.0;
+                // Many strokes, because each has other noise.
+                for _ in 0..30 {
+                    player.strike(drum.pitch().0, 100);
+                    let heard = player.play(0.5).left;
+                    power += heard.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+                }
+                decibels(power / f64::from(rate.hertz()))
+            };
+            let usual = level(Rate::CLOCK);
+            for rate in rates {
+                let wrong = level(rate) - usual;
+                assert!(wrong.abs() < 0.5, "{drum:?} at {rate:?}: {wrong} dB");
+            }
+        }
+    }
+
+    #[test]
+    fn kick_falls_equally_fast_at_every_rate() {
+        const TIMES: usize = 4;
+        let [usual, other] = [1, TIMES].map(|times| {
+            let rate = Rate::new(times as u32 * SAMPLE_RATE).expect("a rate in the range");
+            let mut kick = Kick::default();
+            let note = Note {
+                id: NoteId(1),
+                element: Element::Percussion,
+                pitch: Thud.pitch(),
+                velocity: Velocity(100),
+            };
+            kick.start(note, &InstrumentId::PaperDrums.definition().profile);
+            let music = Music {
+                rate,
+                ..Music::default()
+            };
+            let mut heard = Vec::new();
+            for _ in 0..100 {
+                let mut block = StereoBlock::SILENCE;
+                block.silence(times * BLOCK);
+                kick.render(&music, &mut block.slice_mut(0..times * BLOCK, BLOCK));
+                heard.extend(block.left);
+            }
+            heard
+        });
+        let error = usual
+            .iter()
+            .zip(other.iter().skip(TIMES - 1).step_by(TIMES));
+        let error = error.fold(0.0, |most: f32, (a, b)| most.max((a - b).abs()));
+        assert!(error < 0.02 * peak(&usual), "{error}");
     }
 
     /// How far the strongest tone stands out from what is around it, in decibels: the power in a

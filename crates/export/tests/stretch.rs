@@ -388,6 +388,13 @@ fn assert_probe(path: &str, rate: u32, frames: usize) {
 
 #[test]
 fn other_rates_change_only_how_many_samples_there_are() {
+    // Of each quarter of a second, so that it follows the fades. The drone has no noise.
+    let levels = |files: &Memory, hertz: u32| -> Vec<f32> {
+        let drone = samples(files, "drone.wav");
+        let quarters = drone.chunks_exact(hertz as usize / 2);
+        let level = |quarter: &[f32]| quarter.iter().map(|s| s * s).sum::<f32>() / hertz as f32;
+        quarters.map(|quarter| level(quarter).sqrt()).collect()
+    };
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
     for hertz in [8_000, 44_100, 96_000] {
         let rate = Rate::new(hertz).expect("a rate in the range");
@@ -397,6 +404,8 @@ fn other_rates_change_only_how_many_samples_there_are() {
             assert!(files.file("notes.mid") == usual, "the notes at {hertz}");
             assert_lined_up(&files);
             if manner == Manner::AsHeard {
+                let usual = levels(export(manner), SAMPLE_RATE);
+                assert_close(&levels(&files, hertz), &usual, peak(&usual) * 0.01);
                 let path = folder.join(format!("{hertz}.wav"));
                 fs::write(&path, files.file("mix.wav")).expect("a written file");
                 let frames = LENGTH as usize * hertz as usize;
