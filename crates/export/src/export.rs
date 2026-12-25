@@ -44,7 +44,8 @@ pub enum Manner {
     FinishedPiece,
 }
 
-/// Which files to write. All of them start and end together.
+/// Which files to write. All of them start together. They also end together, except that the notes
+/// of a finished piece end where they are released, before it has rung out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Contents {
     /// The finished mix, in `mix.wav`.
@@ -212,6 +213,8 @@ impl<S: Storage> Export<S> {
         let start = self.time();
         let is_over = start >= self.end;
         if is_over {
+            // The notes are released here, and only their sound goes on.
+            self.finish_midi()?;
             self.engine.ring_out();
         }
         play(&mut self.engine, &self.changes);
@@ -251,25 +254,32 @@ impl<S: Storage> Export<S> {
         Ok(())
     }
 
+    /// Completes the MIDI file, unless that is done. Notes that still sound end here.
+    fn finish_midi(&mut self) -> io::Result<()> {
+        if let Some(midi) = self.midi.take() {
+            let file = BufWriter::new(self.storage.create("notes.mid")?);
+            midi.finish(self.engine.transport(), file)?;
+        }
+        Ok(())
+    }
+
     /// Completes the files, which end here even if the stretch does not.
     ///
     /// # Errors
     ///
     /// When a file cannot be written.
     pub fn finish(mut self) -> io::Result<Finished<S>> {
-        let end = self.engine.transport();
+        self.finish_midi()?;
+        let end = self.time();
         // What comes after the end only pushes out the sound that is still on its way.
         self.engine.ring_out();
-        while self.written < end.time() {
+        while self.written < end {
             self.engine.render();
             self.write()?;
         }
         let mut clipped = Vec::new();
         for part in self.audio {
             clipped.extend(part.files.finish(&mut self.storage)?);
-        }
-        if let Some(midi) = self.midi {
-            midi.finish(end, BufWriter::new(self.storage.create("notes.mid")?))?;
         }
         Ok(Finished {
             storage: self.storage,

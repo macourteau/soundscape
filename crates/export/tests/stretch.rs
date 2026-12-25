@@ -330,9 +330,7 @@ fn midi_holds_the_notes_of_the_stretch_cut_at_both_ends() {
         assert_eq!(expected.len(), 0, "notes without a track");
         assert!(score.markers.iter().any(|(time, _)| *time <= 0.0));
 
-        let mix = samples(files, "mix.wav");
-        let length = mix.len() as f64 / both_channels(1) as f64;
-        assert!((score.length - length).abs() < 0.0015);
+        assert!((score.length - LENGTH as f64).abs() < 0.0015);
     }
 }
 
