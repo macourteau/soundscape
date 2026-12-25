@@ -6,8 +6,13 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use soundscape_engine::{Engine, audio::BLOCK, scenes::Controls, time::SampleTime};
-use soundscape_export::{Contents, Export, Manner, Rate, Storage};
+use soundscape_engine::{
+    Engine,
+    audio::{BLOCK, Rate},
+    scenes::Controls,
+    time::SampleTime,
+};
+use soundscape_export::{Contents, Export, Manner, Storage};
 use soundscape_session::{LoggedChange, play};
 
 use crate::{speed::Speed, time::Time};
@@ -61,7 +66,7 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(path).with_context(|| format!("cannot create {}", path.display()))?;
 
     let mut watch = Watch::new(job.end);
-    let mut engine = Engine::new(job.seed, job.controls);
+    let mut engine = Engine::at_rate(job.seed, job.controls, job.rate);
     // The stretch starts with the block that holds its start, as it does on the page.
     while engine.time() + BLOCK as u64 <= SampleTime(job.start.0) {
         watch.time(|| play(&mut engine, &job.changes));
@@ -70,7 +75,7 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
 
     let end = SampleTime(job.end.0);
     let (manner, contents) = (job.manner, job.contents);
-    let mut export = Export::new(engine, job.changes, end, manner, contents, job.rate, folder)?;
+    let mut export = Export::new(engine, job.changes, end, manner, contents, folder)?;
     while !export.is_done() {
         watch.time(|| export.render())?;
         watch.report(export.time());

@@ -79,7 +79,7 @@ A lower rate has no room for the highest sounds. Reverb and echoes end at 42% of
 
 What a rate above 48 kHz adds is only noise above 24 kHz, about 45 dB or more below the whole mix. The highest rate decides how much room a block takes; at four times as much, single precision no longer holds how little a slow filter changes from one sample to the next. In the browser the rate is a constant, so the page pays next to nothing for the others.
 
-The command line can convert finished audio files to 44.1, 88.2, 96, 176.4 or 192 kHz as it writes them. The engine does not know about it, so notes, MIDI, replay files and snapshots stay the same. Stems still add up to the mix before the master, and every file keeps its exact start and length. The converter runs on across the split of a long file, which comes after about two hours at 96 kHz and one at 192. A higher rate adds no sound above 24 kHz.
+The command line offers all of these rates. MIDI and replay files are the same at every one, stems still add up to the mix before the master, and every file keeps its exact start and length. A long file is split after about two hours at 96 kHz and one at 192.
 
 The master makes the mix 6 dB louder just before its limiter. The built-in scenes then come out at about -20 LUFS and do not reach the limiter. Stems are taken before the master, so their sum is 6 dB below the mix file. They have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
 

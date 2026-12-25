@@ -1,9 +1,6 @@
 use std::{collections::VecDeque, io};
 
-use soundscape_engine::{
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
-    time::SampleTime,
-};
+use soundscape_engine::audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock};
 
 use crate::{
     envelope::{Envelope, FADE, rise},
@@ -29,7 +26,7 @@ pub struct Recording<S: Storage> {
     storage: S,
     /// Counts from the start of the recording.
     envelope: Envelope,
-    written: SampleTime,
+    written: u64,
     /// The last two seconds. They fade if the recording ends here.
     waiting: VecDeque<StereoBlock>,
     /// The last sample of each channel.
@@ -53,10 +50,10 @@ impl<S: Storage> Recording<S> {
     /// When the file cannot be created.
     pub fn new(mut storage: S) -> io::Result<Self> {
         Ok(Self {
-            files: WavFiles::create("recording".into(), None, &mut storage)?,
+            files: WavFiles::create("recording".into(), Rate::CLOCK, &mut storage)?,
             storage,
-            envelope: Envelope::new(SampleTime(0), FADE, FADE, SampleTime(u64::MAX)),
-            written: SampleTime(0),
+            envelope: Envelope::new(0, FADE, FADE, u64::MAX),
+            written: 0,
             waiting: VecDeque::with_capacity(HELD_BACK + 1),
             last: [0.0; 2],
             cut: None,
@@ -86,7 +83,7 @@ impl<S: Storage> Recording<S> {
         self.waiting.push_back(block);
         if self.waiting.len() > HELD_BACK {
             self.write()?;
-            if (self.written.0 / BLOCK as u64).is_multiple_of(SAVE_EVERY) {
+            if (self.written / BLOCK as u64).is_multiple_of(SAVE_EVERY) {
                 self.files.save()?;
             }
         }
@@ -106,8 +103,9 @@ impl<S: Storage> Recording<S> {
     fn write(&mut self) -> io::Result<()> {
         if let Some(block) = self.waiting.pop_front() {
             let gains = self.envelope.gains(self.written);
-            self.files.write(&block, &gains, &mut self.storage)?;
-            self.written = self.written + BLOCK as u64;
+            let sides = [&*block.left, &*block.right];
+            self.files.write(sides, gains, &mut self.storage)?;
+            self.written += BLOCK as u64;
         }
         Ok(())
     }
@@ -123,7 +121,7 @@ impl<S: Storage> Recording<S> {
         while !self.waiting.is_empty() {
             self.write()?;
         }
-        self.files.finish(&mut self.storage)?;
+        self.files.finish()?;
         Ok(self.storage)
     }
 }

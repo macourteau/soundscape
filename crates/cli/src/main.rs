@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use anyhow::{Result, ensure};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use soundscape_engine::scenes::Scene;
-use soundscape_export::{Contents, Manner, Rate};
+use soundscape_engine::{audio::Rate, scenes::Scene};
+use soundscape_export::{Contents, Manner};
 
 use crate::{render::Job, time::Time};
 
@@ -78,9 +78,10 @@ struct RenderArgs {
     /// Write the notes, in notes.mid
     #[arg(long)]
     midi: bool,
-    /// Samples per second in the audio files: 44100, 48000, 88200, 96000, 176400 or 192000, or
-    /// 44.1k and so on. The music is made at 48 kHz. A higher rate adds no sound above 24 kHz; use
-    /// it when a project or a device needs it
+    /// Samples per second in the audio files: any whole number from 8000 to 192000, or 44.1k and so
+    /// on. The sound is generated at this rate, and the notes are the same at all of them. A higher
+    /// one takes longer and adds only faint noise above 24 kHz, which nobody hears; one below 44100
+    /// leaves out the highest sounds. Use another rate when a project or a device needs it
     #[arg(long, value_name = "HZ", default_value = "48000", value_parser = rate)]
     rate: Rate,
     /// A file with changes, described below
@@ -114,11 +115,18 @@ fn scene(text: &str) -> Result<Scene, String> {
 }
 
 fn rate(text: &str) -> Result<Rate, String> {
-    let hertz = |rate: Rate| rate.hertz().to_string();
-    let kilohertz = |rate: Rate| format!("{}k", f64::from(rate.hertz()) / 1000.0);
-    let mut rates = Rate::ALL.into_iter();
-    let rate = rates.find(|&rate| hertz(rate) == text || kilohertz(rate) == text);
-    rate.ok_or_else(|| format!("the rates are {}", Rate::ALL.map(hertz).join(", ")))
+    let hertz = match text.strip_suffix('k') {
+        Some(thousands) => thousands.parse().ok().and_then(|thousands: f64| {
+            let hertz = thousands * 1000.0;
+            let is_whole = (hertz - hertz.round()).abs() < 1e-6;
+            is_whole.then_some(hertz.round() as u32)
+        }),
+        None => text.parse().ok(),
+    };
+    let (lowest, highest) = (Rate::LOWEST, Rate::HIGHEST);
+    hertz
+        .and_then(Rate::new)
+        .ok_or_else(|| format!("a rate is a whole number from {lowest} to {highest}"))
 }
 
 fn main() -> Result<()> {
