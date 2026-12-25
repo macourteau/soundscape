@@ -56,9 +56,10 @@ impl Resampler {
     }
 
     /// How late sound is after a conversion between a rate and that of the clock, in samples at the
-    /// former: enough to hear the later half of the low-pass, however its length is rounded.
+    /// former: just enough to hear the later half of the low-pass, however its length and the start
+    /// of a block are rounded.
     pub(crate) fn latency(rate: Rate) -> usize {
-        ((HALF + 6) as f64 * rate.per_tick().max(1.0)).ceil() as usize
+        ((HALF + 4) as f64 * rate.per_tick().max(1.0)).ceil() as usize
     }
 
     /// The same for this conversion. The unit is such that one sample of the input has as many as
