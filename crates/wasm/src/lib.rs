@@ -109,8 +109,8 @@ impl LiveSession {
         let blocks = left.as_chunks_mut::<BLOCK>().0.iter_mut();
         for (left, right) in blocks.zip(right.as_chunks_mut::<BLOCK>().0) {
             let block = self.session.render();
-            *left = block.left;
-            *right = block.right;
+            left.copy_from_slice(&block.left);
+            right.copy_from_slice(&block.right);
         }
         chunk.copy_from(&self.chunk);
         Ok(())

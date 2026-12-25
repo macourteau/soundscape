@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Effect;
 use crate::{
-    audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
+    audio::{BLOCK, Gain, Rate, SAMPLE_RATE, StereoBlock},
     dsp::StereoDelay,
     music::Music,
 };
@@ -23,7 +23,7 @@ pub struct LimiterSettings {
 /// Blocks by which the sound is delayed, so that the gain can fall before a peak arrives: 5 ms.
 const AHEAD: usize = 2;
 
-/// Samples by which the sound is delayed.
+/// Ticks by which the sound is delayed.
 pub(super) const LATENCY: usize = AHEAD * BLOCK;
 
 /// The effect.
@@ -43,10 +43,10 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    pub(super) fn new(settings: LimiterSettings) -> Self {
+    pub(super) fn new(settings: LimiterSettings, rate: Rate) -> Self {
         Self {
             settings,
-            waiting: StereoDelay::new(LATENCY),
+            waiting: StereoDelay::new(rate.samples(LATENCY)),
             needed: [1.0; AHEAD],
             gain: 1.0,
         }
@@ -73,11 +73,11 @@ impl Effect for Limiter {
             from: self.gain,
             to: self.next_gain(newest),
         };
-        let gain = limited.times(Gain::constant(boost));
+        let gain = limited.times(Gain::constant(boost)).over(audio.left.len());
         self.waiting.process(audio);
         for (i, (left, right)) in audio.left.iter_mut().zip(&mut audio.right).enumerate() {
-            *left *= gain.at(i);
-            *right *= gain.at(i);
+            *left *= gain(i);
+            *right *= gain(i);
         }
         self.needed = [self.needed[1], newest];
         self.gain = limited.to;
@@ -117,7 +117,8 @@ mod tests {
         let sound: Vec<_> = noise(0.44, 0.5).collect();
         let louder: Vec<_> = sound
             .iter()
-            .flat_map(|block| block.left.map(|sample| 2.0 * sample))
+            .flat_map(|block| &block.left)
+            .map(|sample| 2.0 * sample)
             .collect();
         let heard = run(SETTINGS, sound.into_iter());
         let late = AHEAD * BLOCK;

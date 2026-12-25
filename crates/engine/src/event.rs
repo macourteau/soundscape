@@ -10,7 +10,7 @@ use crate::{
     time::{SampleTime, Tempo},
 };
 
-/// An event and the exact sample it happens on.
+/// An event and the exact tick it happens on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 pub struct TimedEvent {

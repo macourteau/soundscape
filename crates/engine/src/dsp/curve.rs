@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::audio::flush;
+use crate::audio::{Rate, flush};
 
 /// A soft curve that bends loud sound and leaves quiet sound as it is. It has no state.
 ///
@@ -45,13 +45,14 @@ pub(crate) struct SlowHighPass {
 }
 
 impl SlowHighPass {
-    pub(crate) fn process(&mut self, [first, second]: [&mut [f32]; 2]) {
-        /// Share of the average that is left after a sample.
+    pub(crate) fn process(&mut self, rate: Rate, [first, second]: [&mut [f32]; 2]) {
+        /// Share of the average that is left after a tick.
         const KEPT: f32 = 0.999;
+        let kept = KEPT.powf(rate.per_tick().recip() as f32);
         // Each step waits for the one before it. Taking both signals together saves half of that.
         for (first, second) in first.iter_mut().zip(second) {
             for (average, sample) in self.average.iter_mut().zip([first, second]) {
-                *average = *average * KEPT + *sample * (1.0 - KEPT);
+                *average = *average * kept + *sample * (1.0 - kept);
                 *sample -= *average;
             }
         }

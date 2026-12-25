@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Definition, Drift, Instrument, Profile, held_note::HeldNote};
 use crate::{
-    audio::{SAMPLE_RATE, StereoMut},
-    dsp::{Swells, spread, white, width_at},
+    audio::{Rate, StereoMut},
+    dsp::{LowPasses, Swells, WhiteNoise, spread, width_at},
     element::Element,
     event::{Note, NoteId},
     music::Music,
@@ -52,7 +52,7 @@ const DARK: f32 = 400.0;
 /// Rumble below this frequency would only use up level.
 const RUMBLE: f32 = 45.0;
 
-/// Picks the noise that [`white`] returns.
+/// Picks the [`WhiteNoise`].
 const SOURCE: u8 = 1;
 
 /// The instrument. It ignores the partials of the profile, and its stages swell instead.
@@ -71,8 +71,8 @@ pub struct Noise {
 }
 
 /// Share of the remaining distance that a low-pass stage covers per sample.
-pub(super) fn step(corner: f32) -> f32 {
-    1.0 - (-TAU * corner / SAMPLE_RATE as f32).exp()
+pub(super) fn step(corner: f32, rate: Rate) -> f32 {
+    1.0 - (-TAU * corner / rate.hertz() as f32).exp()
 }
 
 impl Noise {
@@ -104,12 +104,18 @@ impl Instrument for Noise {
         if self.is_silent() {
             return;
         }
-        let target = self.note.advance(profile, out.left.len());
+        let target = self.note.advance(profile, out.ticks);
         let gain_step = (target - self.gain) / out.left.len() as f32;
-        self.swells.advance(profile.motion_time, out.left.len());
-        let steps = CORNERS.map(step);
-        let dark_step = step(DARK);
-        let rumble_step = step(RUMBLE);
+        self.swells.advance(profile.motion_time, out.ticks);
+        let steps = CORNERS.map(|corner| step(corner, music.rate));
+        let dark_step = step(DARK, music.rate);
+        let rumble_step = step(RUMBLE, music.rate);
+        // One of the stages, and the one after them.
+        let filters = LowPasses {
+            stages: 2,
+            corner: DARK,
+        };
+        let mut noise = WhiteNoise::new(SOURCE, music.transport.time(), music.rate, filters);
         let gains = self.gains(profile, music);
         let shares = CORNERS.map(|corner| {
             let [near, far] = spread(width_at(corner, profile.width));
@@ -119,8 +125,8 @@ impl Instrument for Noise {
         let gains: [[f32; CORNERS.len()]; 2] =
             array::from_fn(|part| array::from_fn(|stage| gains[stage] * shares[stage][part]));
 
-        for (index, (left, right)) in out.left.iter_mut().zip(out.right).enumerate() {
-            let input = white(SOURCE, music.transport.time().0 + index as u64);
+        for (left, right) in out.left.iter_mut().zip(out.right) {
+            let input = noise.draw();
             let mut parts = [0.0; 2];
             for (part, input) in input.into_iter().enumerate() {
                 for stage in 0..CORNERS.len() {

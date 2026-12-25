@@ -56,9 +56,6 @@ pub(super) fn haste(hertz: f32) -> f32 {
 /// others are strong enough to clash, so they move to the nearest note of the harmony.
 const TUNED_BELOW: f32 = 5.0;
 
-/// Partials above this frequency are left out, well before they could fold back.
-const HIGHEST: f64 = 16_000.0;
-
 /// Energy of a voice 100 dB below full scale.
 const SILENT: f32 = 1e-10;
 
@@ -115,7 +112,7 @@ impl Instrument for Struck {
         if ringing.count() >= RINGING {
             let ringing = self.voices.iter_mut().filter(|voice| voice.is_ringing());
             if let Some(voice) = quietest(ringing) {
-                voice.slope = -1.0 / (FADE * SAMPLE_RATE as f32);
+                voice.slope = -1.0 / (FADE * music.rate.hertz() as f32);
             }
         }
         if let Some(voice) = quietest(self.voices.iter_mut()) {
@@ -145,7 +142,7 @@ fn quietest<'a>(voices: impl Iterator<Item = &'a mut Voice>) -> Option<&'a mut V
 impl Voice {
     fn strike(note: Note, profile: &Profile, music: &Music) -> Self {
         let mut voice = Self {
-            slope: 1.0 / (profile.attack * SAMPLE_RATE as f32).max(1.0),
+            slope: 1.0 / (profile.attack * music.rate.hertz() as f32).max(1.0),
             ..Self::default()
         };
         (voice.left, voice.right) = place(note.pitch, profile.width);
@@ -162,7 +159,7 @@ impl Voice {
             let damping = partial.damping * haste;
             ratios[index] = settled_ratio(partial, damping, &ratios[..index], note.pitch, music);
             let frequency = music.frequency(note.pitch) * ratios[index];
-            if partial.level <= 0.0 || frequency > HIGHEST {
+            if partial.level <= 0.0 || frequency > music.rate.highest_partial().into() {
                 continue;
             }
             // Measured against the note itself, so that neither high nor dark notes are quieter.
@@ -173,11 +170,14 @@ impl Voice {
                 frequency,
                 level,
                 damping,
+                music.rate,
             );
             if let Some(spread) = SPREAD.get(index) {
                 let companion = frequency + f64::from(profile.detune * spread);
                 let level = level * COMPANION;
-                voice.companions.start(index, companion, level, damping);
+                voice
+                    .companions
+                    .start(index, companion, level, damping, music.rate);
             }
         }
         voice

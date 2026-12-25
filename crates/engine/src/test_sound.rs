@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
     chance::Chance,
     effects::{EffectChain, EffectSettings, SlotSettings},
     element::Element,
@@ -54,8 +54,8 @@ pub(crate) fn sine(frequency: f64, seconds: f64) -> impl Iterator<Item = StereoB
     (0..blocks(seconds)).map(move |block| {
         let samples = std::array::from_fn(|i| sample(block * BLOCK + i));
         StereoBlock {
-            left: samples,
-            right: samples,
+            left: samples.into(),
+            right: samples.into(),
         }
     })
 }
@@ -69,8 +69,8 @@ pub(crate) fn noise(peak: f32, seconds: f64) -> impl Iterator<Item = StereoBlock
     (0..blocks(seconds)).map(move |block| {
         let samples = std::array::from_fn(|i| sample(block * BLOCK + i));
         StereoBlock {
-            left: samples,
-            right: samples,
+            left: samples.into(),
+            right: samples.into(),
         }
     })
 }
@@ -80,15 +80,16 @@ pub(crate) fn scaled(
     sound: impl Iterator<Item = StereoBlock>,
     gain: f32,
 ) -> impl Iterator<Item = StereoBlock> {
-    sound.map(move |block| StereoBlock {
-        left: block.left.map(|sample| sample * gain),
-        right: block.right.map(|sample| sample * gain),
+    sound.map(move |mut block| {
+        let samples = block.left.iter_mut().chain(&mut block.right);
+        samples.for_each(|sample| *sample *= gain);
+        block
     })
 }
 
 /// Runs a sound through a new effect.
 pub(crate) fn run(effect: EffectSettings, sound: impl Iterator<Item = StereoBlock>) -> Recording {
-    let mut chain = EffectChain::new(&[SlotSettings::only(effect)]);
+    let mut chain = EffectChain::new(&[SlotSettings::only(effect)], Rate::CLOCK);
     run_chain(&mut chain, sound)
 }
 

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::BusId;
 use crate::{
-    audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock},
+    audio::{BLOCK, Gain, Rate, SAMPLE_RATE, StereoBlock},
     chance::Chance,
     dsp::{StereoDelay, ease},
     effects::{EffectChain, SlotSettings, total_latency},
@@ -20,7 +20,7 @@ const FADE: u16 = (SAMPLE_RATE as usize / BLOCK / 2) as u16;
 /// An outgoing track is removed once its effects are quieter than this, 100 dB below full scale.
 const SILENT: f32 = 1e-5;
 
-/// Samples for which the drifting settings stay as they are: 85 ms, in which they hardly move.
+/// Ticks for which the drifting settings stay as they are: 85 ms, in which they hardly move.
 const TUNED_FOR: u64 = 32 * BLOCK as u64;
 
 /// One running instrument with its own effects.
@@ -55,7 +55,7 @@ struct Morph {
     start: SampleTime,
 }
 
-/// A profile and the stretch of [`TUNED_FOR`] samples that it is for.
+/// A profile and the stretch of [`TUNED_FOR`] ticks that it is for.
 #[derive(Debug, Clone)]
 struct Tuned {
     stretch: Option<u64>,
@@ -73,28 +73,39 @@ impl Default for Tuned {
 
 impl Track {
     /// A silent track that is ready to be played.
-    pub(super) fn new(id: InstrumentId, chance: Chance, now: SampleTime) -> Self {
-        let mut track = Self::with_effects(id, id.definition().effects, Self::latency());
+    pub(super) fn new(id: InstrumentId, chance: Chance, music: &Music) -> Self {
+        let mut track = Self::on(id, music.rate);
+        let now = music.transport.time();
+        track.out.silence(music.rate.block(now));
         track.tune(chance, now);
         track
     }
 
+    fn on(id: InstrumentId, rate: Rate) -> Self {
+        Self::with_effects(id, id.definition().effects, Self::latency(rate), rate)
+    }
+
     /// Samples by which every track is late. It is that of the instrument whose effects look ahead
     /// the furthest, playing or not, so that a change of instrument shifts nothing.
-    pub(super) fn latency() -> usize {
-        let latencies = InstrumentId::ALL.map(|id| total_latency(id.definition().effects));
+    pub(super) fn latency(rate: Rate) -> usize {
+        let latencies = InstrumentId::ALL.map(|id| total_latency(id.definition().effects, rate));
         latencies.into_iter().max().unwrap_or(0)
     }
 
-    fn with_effects(id: InstrumentId, effects: &[SlotSettings], latency: usize) -> Self {
+    fn with_effects(
+        id: InstrumentId,
+        effects: &[SlotSettings],
+        latency: usize,
+        rate: Rate,
+    ) -> Self {
         let instrument = id.build();
         Self {
             id,
             morph: None,
             short_echoes: instrument.get().short_echoes(),
             instrument,
-            effects: EffectChain::new(effects),
-            align: StereoDelay::new(latency - total_latency(effects)),
+            effects: EffectChain::new(effects, rate),
+            align: StereoDelay::new(latency - total_latency(effects, rate)),
             feeds_long_echo: false,
             fade: None,
             was_silent: true,
@@ -104,8 +115,9 @@ impl Track {
     }
 
     /// A silent track that plays on for this one, on the same instrument.
-    pub(super) fn successor(&self) -> Self {
-        let mut track = Self::with_effects(self.id, self.id.definition().effects, Self::latency());
+    pub(super) fn successor(&self, rate: Rate) -> Self {
+        let mut track = Self::on(self.id, rate);
+        track.out.silence(self.out.left.len());
         track.morph = self.morph;
         track.tuned = self.tuned.clone();
         track
@@ -193,12 +205,18 @@ impl Track {
         self.instrument.get_mut().note_off(id);
     }
 
-    /// Renders part of the current block.
-    pub(super) fn render(&mut self, part: Range<usize>, brightness: f32, music: &Music) {
+    /// Renders the part of the current block that lasts for some ticks.
+    pub(super) fn render(
+        &mut self,
+        part: Range<usize>,
+        ticks: usize,
+        brightness: f32,
+        music: &Music,
+    ) {
         let profile = brightened(&self.tuned.profile, brightness);
         self.instrument
             .get_mut()
-            .render(&profile, music, self.out.slice_mut(part));
+            .render(&profile, music, self.out.slice_mut(part, ticks));
     }
 
     /// Runs the finished block through the track's effects, and returns the gain at which it is
@@ -255,7 +273,7 @@ mod tests {
     fn settings_drift_slowly_between_their_limits() {
         let settings = |id: InstrumentId| -> Vec<Profile> {
             let chance = Chance::new(1);
-            let mut track = Track::new(id, chance, SampleTime(0));
+            let mut track = Track::new(id, chance, &Music::default());
             let profile = |second| {
                 track.tune(chance, SampleTime(seconds(second)));
                 track.tuned.profile
@@ -308,7 +326,7 @@ mod tests {
             high_decay: 0.5,
         }));
         let music = Music::default();
-        let mut track = Track::with_effects(InstrumentId::Rubber, &[reverb], 0);
+        let mut track = Track::with_effects(InstrumentId::Rubber, &[reverb], 0, Rate::CLOCK);
         track.tune(Chance::new(1), SampleTime(0));
         let note = Note {
             id: NoteId(1),
@@ -323,7 +341,7 @@ mod tests {
                 track.note_off(note.id);
             }
             track.out.clear();
-            track.render(0..BLOCK, 0.5, &music);
+            track.render(0..BLOCK, BLOCK, 0.5, &music);
             track.finish_block(&music);
             let bytes = postcard::to_allocvec(&track).expect("a track can be written");
             let restored: Track = postcard::from_bytes(&bytes).expect("a valid copy");
@@ -346,7 +364,8 @@ mod tests {
         }));
         let latency = 2 * limiter.effect.latency() + 5;
         let heard = [&[][..], &[limiter], &[limiter, limiter]].map(|effects| {
-            let mut track = Track::with_effects(InstrumentId::Rubber, effects, latency);
+            let mut track =
+                Track::with_effects(InstrumentId::Rubber, effects, latency, Rate::CLOCK);
             track.tune(Chance::new(1), SampleTime(0));
             let note = Note {
                 id: NoteId(1),
@@ -355,12 +374,12 @@ mod tests {
                 velocity: Velocity(100),
             };
             track.note_on(note, 0.5, &Music::default());
-            let mut heard = Vec::new();
+            let mut heard: Vec<f32> = Vec::new();
             for _ in 0..20 {
                 track.out.clear();
-                track.render(0..BLOCK, 0.5, &Music::default());
+                track.render(0..BLOCK, BLOCK, 0.5, &Music::default());
                 track.finish_block(&Music::default());
-                heard.extend(track.out.left);
+                heard.extend(&track.out.left);
             }
             heard
         });

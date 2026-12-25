@@ -135,15 +135,18 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::array;
+
     use super::*;
     use crate::test_sound::{level_at, sine};
 
     /// A sine after going down and up again.
     fn round_trip(frequency: f64) -> Vec<f32> {
         let mut rate = LowRate::default();
-        let blocks = sine(frequency, 0.5).flat_map(|mut block| {
-            rate.process(&mut block.left, |frame| frame);
-            block.left
+        let blocks = sine(frequency, 0.5).flat_map(|block| {
+            let mut sound = array::from_fn(|i| block.left[i]);
+            rate.process(&mut sound, |frame| frame);
+            sound
         });
         blocks.skip(4_800).collect()
     }

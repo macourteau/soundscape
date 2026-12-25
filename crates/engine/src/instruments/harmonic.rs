@@ -18,11 +18,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{Instrument, PARTIALS, Partial, Profile, held_note::HeldNote, profile::same_ratio};
 use crate::{
-    audio::{BLOCK, SAMPLE_RATE, StereoMut, flush},
+    audio::{MOST, SAMPLE_RATE, StereoMut, flush},
     chance::Chance,
     dsp::{
-        BANDS, Curve, LANES, Resonators, SinePairs, SlowHighPass, Swells, Tuning, centre_and_side,
-        white, width_at,
+        BANDS, Curve, LANES, LowPasses, Resonators, SinePairs, SlowHighPass, Swells, Tuning,
+        WhiteNoise, centre_and_side, width_at,
     },
     event::{Note, NoteId},
     music::Music,
@@ -30,9 +30,6 @@ use crate::{
 
 /// Enough for a chord of five and the tails of the one before it.
 const VOICES: usize = 10;
-
-/// Partials above this frequency are left out, well before they could fold back.
-const HIGHEST: f32 = 16_000.0;
 
 /// How far the voices are apart at a tolerance of 1, to either side: in cents, but never more than
 /// some hertz, and in octaves of the filter.
@@ -49,7 +46,7 @@ const WANDERING: f32 = 12.0;
 /// Width in hertz of the breath around a partial. Narrower bands flutter more.
 const BREATH_WIDTH: f32 = 200.0;
 
-/// The first of the noises from [`white`] that breath is made of. Notes take turns with the 128
+/// The first of the [`WhiteNoise`]s that breath is made of. Notes take turns with the 128
 /// from here on, so that those that sound together, in whatever element, have a breath of their
 /// own.
 const FIRST_SOURCE: u8 = 128;
@@ -87,7 +84,7 @@ struct Group {
 /// Noise around the first partials of a voice.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Breath {
-    /// Picks the noise that [`white`] returns.
+    /// Picks the [`WhiteNoise`].
     source: u8,
     /// Those in the centre, and those that are opposite on the two sides.
     bands: Resonators,
@@ -110,15 +107,14 @@ impl Instrument for Harmonic {
     }
 
     fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
-        let samples = out.left.len();
-        self.swells.advance(profile.motion_time, samples);
-        self.wandering.advance(WANDERING, samples);
+        let (samples, ticks) = (out.left.len(), out.ticks);
+        self.swells.advance(profile.motion_time, ticks);
+        self.wandering.advance(WANDERING, ticks);
         let tide = profile.tide(music.transport);
-        let start = music.transport.time().0;
         // The level belongs to the loudness of the instrument, not to its tone.
         let curve = (profile.drive > 0.0)
             .then(|| Curve::new(profile.drive / profile.level, profile.offset));
-        let mut tones = [[0.0; BLOCK]; 2];
+        let mut tones = [[0.0; MOST]; 2];
         for (index, voice) in self.voices.iter_mut().enumerate() {
             if voice.note.is_silent() {
                 continue;
@@ -132,19 +128,21 @@ impl Instrument for Harmonic {
             };
             let apart = profile.tolerance * place(index, &self.wandering);
             if let Some(curve) = curve {
-                let mut clean = [[0.0; BLOCK]; 2];
+                let mut clean = [[0.0; MOST]; 2];
                 let own = clean.each_mut().map(|tone| &mut tone[..samples]);
-                voice.render(profile, tide, motion, apart, start, own);
+                voice.render(profile, tide, motion, apart, music, ticks, own);
                 add_bent(curve, &clean, &mut tones);
             } else {
                 let shared = tones.each_mut().map(|tone| &mut tone[..samples]);
-                voice.render(profile, tide, motion, apart, start, shared);
+                voice.render(profile, tide, motion, apart, music, ticks, shared);
             }
         }
         // Also for a clean sound. If it stopped when a drive fades to nothing, its small shift of
         // phase would end in a click.
-        self.high_pass
-            .process(tones.each_mut().map(|tone| &mut tone[..samples]));
+        self.high_pass.process(
+            music.rate,
+            tones.each_mut().map(|tone| &mut tone[..samples]),
+        );
         let [centre, side] = tones;
         let tones = centre.into_iter().zip(side);
         for ((left, right), (centre, side)) in out.left.iter_mut().zip(out.right).zip(tones) {
@@ -193,7 +191,7 @@ fn above_rumble(hertz: f32) -> f32 {
 
 /// Adds a sound that consists of a centre and a side tone to others, after a curve has bent what is
 /// heard on the left and what is heard on the right.
-fn add_bent(curve: Curve, clean: &[[f32; BLOCK]; 2], [centre, side]: &mut [[f32; BLOCK]; 2]) {
+fn add_bent(curve: Curve, clean: &[[f32; MOST]; 2], [centre, side]: &mut [[f32; MOST]; 2]) {
     let clean = clean[0].iter().zip(&clean[1]);
     for ((&same, &opposite), (centre, side)) in clean.zip(centre.iter_mut().zip(side)) {
         let left = curve.at(same + opposite) * 0.5;
@@ -216,41 +214,48 @@ impl Voice {
         };
         let fundamental = music.frequency(note.pitch);
         self.hertz = fundamental as f32;
+        let highest = music.rate.highest_partial();
         for (index, partial) in profile.partials.iter().enumerate() {
             let group = &mut self.groups[index / LANES];
             let lane = index % LANES;
             let hertz = fundamental * f64::from(partial.ratio);
-            group.set(lane, partial, hertz as f32);
+            group.set(lane, partial, hertz as f32, highest);
 
             // Every pair sways at its own rate, from its own place between the sides.
             let sway = f64::from(profile.detune) * (0.6 + 0.8 * random(index, "sway"));
             let sines = &mut group.sines;
-            sines.tune(lane, [hertz - sway / 2.0, hertz + sway / 2.0]);
+            sines.tune(lane, [hertz - sway / 2.0, hertz + sway / 2.0], music.rate);
             if fresh {
                 sines.place(lane, [random(index, "centre"), random(index, "side")]);
             }
         }
     }
 
+    /// Adds the part of the block that lasts for some ticks.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a struct for them would be used only here"
+    )]
     fn render(
         &mut self,
         profile: &Profile,
         tide: f32,
         motion: impl Fn(usize, f32) -> f32,
         apart: f32,
-        start: u64,
+        music: &Music,
+        ticks: usize,
         mut tones: [&mut [f32]; 2],
     ) {
-        let samples = tones[0].len();
-        let seconds = samples as f32 / SAMPLE_RATE as f32;
+        let seconds = ticks as f32 / SAMPLE_RATE as f32;
         self.sweep = flush(self.sweep * (-4.6 * seconds / profile.sweep_time).exp());
         let filter = profile.filter(profile.sweep * self.sweep + tide + apart * OCTAVES_APART);
         // The first partial keeps its level, so that a darker sound is not a quieter one and high
         // notes are as strong as low ones.
         let makeup = filter.gain(self.groups[0].hertz[0]).recip();
-        let envelope = self.note.advance(profile, samples) * makeup;
+        let envelope = self.note.advance(profile, ticks) * makeup;
+        let highest = music.rate.highest_partial();
         for (group, partials) in self.groups.iter_mut().zip(profile.partials.chunks(LANES)) {
-            group.follow(partials, self.hertz);
+            group.follow(partials, self.hertz, highest);
         }
         let cent = self.hertz * LN_2 / 1200.0;
         let shift = apart * (CENTS_APART * cent).min(HERTZ_APART);
@@ -268,10 +273,10 @@ impl Voice {
                 let hertz = array::from_fn(|band| group.hertz[band]);
                 let gains = gains.map(|row| array::from_fn(|band| row[band] * profile.air));
                 let tones = tones.each_mut().map(|tone| &mut **tone);
-                self.breath.render(start, hertz, gains, tones);
+                self.breath.render(music, hertz, gains, tones);
             }
             let tones = tones.each_mut().map(|tone| &mut **tone);
-            group.sines.render(gains, shift.into(), tones);
+            group.sines.render(gains, shift.into(), music.rate, tones);
             group.fade(seconds);
         }
     }
@@ -281,7 +286,7 @@ impl Breath {
     /// Adds noise around partials at some frequencies, each as loud as a sine with the same gain.
     fn render(
         &mut self,
-        start: u64,
+        music: &Music,
         hertz: [f32; BANDS],
         gains: [[f32; BANDS]; 2],
         tones: [&mut [f32]; 2],
@@ -289,31 +294,37 @@ impl Breath {
         /// The root of 3 / 2, because a sine has a power of 1 / 2 and the noise one of 1 / 3.
         const AS_LOUD: f32 = 1.224_745;
         let samples = tones[0].len();
-        let mut noise = [[0.0; 2]; BLOCK];
-        for (index, noise) in noise[..samples].iter_mut().enumerate() {
-            *noise = white(self.source, start + index as u64);
+        let mut noise = [[0.0; 2]; MOST];
+        // Far from its middle, a band falls like two low-passes.
+        let skirts = LowPasses {
+            stages: 2,
+            corner: BREATH_WIDTH,
+        };
+        let mut white = WhiteNoise::new(self.source, music.transport.time(), music.rate, skirts);
+        for noise in &mut noise[..samples] {
+            *noise = white.draw();
         }
         let shares = hertz.map(|hertz| AS_LOUD * above_rumble(hertz));
         let gains = gains.map(|row| array::from_fn(|band| row[band] * shares[band]));
-        let tuning = Tuning::new(hertz.map(f64::from), BREATH_WIDTH);
+        let tuning = Tuning::new(hertz.map(f64::from), BREATH_WIDTH, &white);
         self.bands.render(&noise[..samples], &tuning, gains, tones);
     }
 }
 
 impl Group {
-    fn set(&mut self, lane: usize, partial: &Partial, hertz: f32) {
+    fn set(&mut self, lane: usize, partial: &Partial, hertz: f32, highest: f32) {
         self.hertz[lane] = hertz;
-        self.level[lane] = if hertz < HIGHEST { partial.level } else { 0.0 };
+        self.level[lane] = if hertz < highest { partial.level } else { 0.0 };
         self.damping[lane] = partial.damping;
     }
 
     /// Takes the present levels from the profile, whose partials belong to a note at `own` hertz.
     /// One that has given way to another is silent, and one that fades by itself goes its own way.
-    fn follow(&mut self, partials: &[Partial], own: f32) {
+    fn follow(&mut self, partials: &[Partial], own: f32, highest: f32) {
         for (lane, partial) in partials.iter().enumerate() {
             let hertz = self.hertz[lane];
             if self.damping[lane] <= 0.0 {
-                let stays = hertz < HIGHEST && same_ratio(hertz / own, partial.ratio);
+                let stays = hertz < highest && same_ratio(hertz / own, partial.ratio);
                 self.level[lane] = if stays { partial.level } else { 0.0 };
             }
         }

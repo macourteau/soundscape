@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Definition, Drift, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
 use crate::{
-    audio::{BLOCK, StereoMut},
-    dsp::{BANDS, Glide, Resonators, Swells, Tuning, spread, white},
+    audio::{MOST, StereoMut},
+    dsp::{BANDS, Glide, LowPasses, Resonators, Swells, Tuning, WhiteNoise, spread},
     element::Element,
     event::{Note, NoteId},
     harmony::Pitch,
@@ -132,6 +132,12 @@ pub(super) const FROST: Definition = Definition {
 /// band, so nothing may be between 1 and about 50 Hz wide.
 const WIDTHS: [f32; 2] = [70.0, 0.3];
 
+/// Far from its middle, a band falls like two low-passes.
+const SKIRTS: LowPasses = LowPasses {
+    stages: 2,
+    corner: WIDTHS[0],
+};
+
 /// The lowest band of any pitch class lies in the octave above this pitch.
 const LOWEST: Pitch = Pitch(57);
 
@@ -141,7 +147,7 @@ const FOLLOW: f32 = 5.0;
 /// Presence at which a pitch class has gone.
 const ABSENT: f32 = 1e-5;
 
-/// Picks the noise that [`white`] returns.
+/// Picks the [`WhiteNoise`].
 const SOURCE: u8 = 2;
 
 /// The ratios and levels of the bands of one width.
@@ -194,15 +200,16 @@ impl Instrument for TunedNoise {
         }
         let samples = out.left.len();
         let [near, far] = spread(profile.width);
-        let mut input = [[0.0; 2]; BLOCK];
-        for (index, input) in input[..samples].iter_mut().enumerate() {
-            let [a, b] = white(SOURCE, music.transport.time().0 + index as u64);
+        let mut input = [[0.0; 2]; MOST];
+        let mut noise = WhiteNoise::new(SOURCE, music.transport.time(), music.rate, SKIRTS);
+        for input in &mut input[..samples] {
+            let [a, b] = noise.draw();
             *input = [a * near + b * far, b * near + a * far];
         }
 
-        self.swells.advance(profile.motion_time, samples);
+        self.swells.advance(profile.motion_time, out.ticks);
         let filter = profile.filter(0.0);
-        let level = self.note.advance(profile, samples);
+        let level = self.note.advance(profile, out.ticks);
 
         let chord = music.harmony.chord.tones;
         let mut power = 0.0;
@@ -212,7 +219,7 @@ impl Instrument for TunedNoise {
             } else {
                 0.0
             };
-            let presence = class.presence.towards(target, FOLLOW, samples);
+            let presence = class.presence.towards(target, FOLLOW, out.ticks);
             power += presence * presence;
         }
         // Chords of more notes are not louder.
@@ -240,7 +247,7 @@ impl Instrument for TunedNoise {
                     let strength = partials[band].level * swell * presence * level;
                     strength * filter.gain(hertz[band] as f32)
                 });
-                let tuning = Tuning::new(hertz, width);
+                let tuning = Tuning::new(hertz, width, &noise);
                 let sides = [&mut *out.left, &mut *out.right];
                 bands.render(&input[..samples], &tuning, [gain; 2], sides);
             }

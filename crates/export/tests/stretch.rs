@@ -11,13 +11,13 @@ use common::{
 };
 use soundscape_engine::{
     Engine,
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
     element::Element,
     event::Event,
     scenes::{ControlChange, Scene},
     time::{SampleTime, Tempo},
 };
-use soundscape_export::{Contents, Export, Manner, Rate};
+use soundscape_export::{Contents, Export, Manner};
 use soundscape_session::LoggedChange;
 
 const SECOND: u64 = SAMPLE_RATE as u64;
@@ -41,16 +41,25 @@ const STEMS: [&str; 12] = [
     "long-echo.wav",
 ];
 
+const EVERYTHING: Contents = Contents {
+    mix: true,
+    stems: true,
+    midi: true,
+};
+
 /// An engine at the start of the stretch.
-fn at_start() -> Engine {
-    static AT_START: LazyLock<Engine> = LazyLock::new(|| {
-        let mut engine = Engine::new(5, Scene::Everyday.controls());
-        while engine.time().0 < START * SECOND {
-            engine.render();
-        }
-        engine
-    });
-    AT_START.clone()
+fn at_start(rate: Rate) -> Engine {
+    let mut engine = Engine::at_rate(5, Scene::Everyday.controls(), rate);
+    while engine.time().0 < START * SECOND {
+        engine.render();
+    }
+    engine
+}
+
+/// The same at the usual rate.
+fn usual() -> Engine {
+    static USUAL: LazyLock<Engine> = LazyLock::new(|| at_start(Rate::CLOCK));
+    USUAL.clone()
 }
 
 /// Everything exported in this manner. Rendered once for all tests.
@@ -64,20 +73,19 @@ fn export(manner: Manner) -> &'static Memory {
 }
 
 fn render(manner: Manner) -> Memory {
-    let contents = Contents {
-        mix: true,
-        stems: true,
-        midi: true,
-    };
-    export_with(Vec::new(), manner, contents)
+    export_with(usual(), Vec::new(), manner, EVERYTHING)
 }
 
 /// Exports the stretch while these changes happen.
-fn export_with(changes: Vec<LoggedChange>, manner: Manner, contents: Contents) -> Memory {
+fn export_with(
+    engine: Engine,
+    changes: Vec<LoggedChange>,
+    manner: Manner,
+    contents: Contents,
+) -> Memory {
     let end = SampleTime((START + LENGTH) * SECOND);
     let storage = Memory::default();
-    let rate = Rate::ENGINE;
-    let export = Export::new(at_start(), changes, end, manner, contents, rate, storage);
+    let export = Export::new(engine, changes, end, manner, contents, storage);
     let mut export = export.expect("new files");
     while !export.is_done() {
         export.render().expect("a written block");
@@ -142,8 +150,8 @@ fn stems_add_up_to_the_mix_before_the_master() {
     for manner in [Manner::AsHeard, Manner::FinishedPiece] {
         // The engine to compare with, and the seconds in which no fade applies.
         let (mut engine, whole) = match manner {
-            Manner::AsHeard => (at_start(), 2..LENGTH - 2),
-            Manner::FinishedPiece => (at_start().from_silence(), 0..LENGTH),
+            Manner::AsHeard => (usual(), 2..LENGTH - 2),
+            Manner::FinishedPiece => (usual().from_silence(), 0..LENGTH),
         };
         let files = export(manner);
         let mut sum = vec![0.0; samples(files, "mix.wav").len()];
@@ -163,24 +171,28 @@ fn stems_add_up_to_the_mix_before_the_master() {
 #[test]
 fn mix_lines_up_with_the_stems() {
     for manner in [Manner::AsHeard, Manner::FinishedPiece] {
-        let files = export(manner);
-        let mix = samples(files, "mix.wav");
-        let mut sum = vec![0.0; mix.len()];
-        for name in STEMS {
-            let stem = samples(files, name);
-            sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
-        }
-        // At normal levels the master only makes the mix 6 dB louder, so only a shift could cause a
-        // difference.
-        let expected: Vec<_> = sum.iter().map(|sample| 2.0 * sample).collect();
-        assert_close(&mix, &expected, peak(&expected) * 0.01);
+        assert_lined_up(export(manner));
     }
+}
+
+fn assert_lined_up(files: &Memory) {
+    let mix = samples(files, "mix.wav");
+    let mut sum = vec![0.0; mix.len()];
+    for name in STEMS {
+        let stem = samples(files, name);
+        assert_eq!(stem.len(), sum.len(), "{name}");
+        sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
+    }
+    // At normal levels the master only makes the mix 6 dB louder, so only a shift could cause a
+    // difference.
+    let expected: Vec<_> = sum.iter().map(|sample| 2.0 * sample).collect();
+    assert_close(&mix, &expected, peak(&expected) * 0.01);
 }
 
 #[test]
 fn stretch_as_heard_is_what_played_with_a_fade_at_each_end() {
     let heard = samples(export(Manner::AsHeard), "mix.wav");
-    let mut engine = at_start();
+    let mut engine = usual();
     let latency = engine.output_latency();
     let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
     let middle = both_channels(2)..both_channels(LENGTH - 2);
@@ -200,7 +212,7 @@ fn stretch_as_heard_is_what_played_with_a_fade_at_each_end() {
 #[test]
 fn finished_piece_builds_up_from_silence_and_rings_out() {
     let piece = samples(export(Manner::FinishedPiece), "mix.wav");
-    let mut engine = at_start().from_silence();
+    let mut engine = usual().from_silence();
     let latency = engine.output_latency();
     let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
     let (stretch, ringing) = piece.split_at(played.len());
@@ -225,7 +237,7 @@ fn control_changes_belong_to_the_stretch_only() {
             change: ControlChange::Tempo(Tempo::MAX).into(),
         });
         let changes = change.into_iter().collect();
-        export_with(changes, Manner::FinishedPiece, contents).file("notes.mid")
+        export_with(usual(), changes, Manner::FinishedPiece, contents).file("notes.mid")
     };
     let (block, end) = (BLOCK as u64, (START + LENGTH) * SECOND);
     let unchanged = notes(None);
@@ -242,10 +254,10 @@ fn end_is_rounded_up_to_a_whole_block() {
         stems: false,
         midi: false,
     };
-    let (engine, end) = (at_start(), SampleTime(START * SECOND + 1));
+    let (engine, end) = (usual(), SampleTime(START * SECOND + 1));
     let storage = Memory::default();
-    let (manner, rate) = (Manner::AsHeard, Rate::ENGINE);
-    let export = Export::new(engine, Vec::new(), end, manner, contents, rate, storage);
+    let manner = Manner::AsHeard;
+    let export = Export::new(engine, Vec::new(), end, manner, contents, storage);
     let mut export = export.expect("a new file");
     while !export.is_done() {
         export.render().expect("a written block");
@@ -261,7 +273,7 @@ type PlainNote = (String, u8, f64, f64);
 /// The notes the engine plays in the stretch, cut off at both ends, and how many of them were
 /// already sounding or go on after it.
 fn played_notes(manner: Manner) -> (Vec<PlainNote>, usize, usize) {
-    let mut engine = at_start();
+    let mut engine = usual();
     let start = engine.time();
     let opening = engine.playing().events().into_iter();
     let mut events: Vec<_> = opening.map(|event| (0, event)).collect();
@@ -330,9 +342,7 @@ fn midi_holds_the_notes_of_the_stretch_cut_at_both_ends() {
         assert_eq!(expected.len(), 0, "notes without a track");
         assert!(score.markers.iter().any(|(time, _)| *time <= 0.0));
 
-        let mix = samples(files, "mix.wav");
-        let length = mix.len() as f64 / both_channels(1) as f64;
-        assert!((score.length - length).abs() < 0.0015);
+        assert!((score.length - LENGTH as f64).abs() < 0.0015);
     }
 }
 
@@ -377,27 +387,32 @@ fn assert_probe(path: &str, rate: u32, frames: usize) {
 }
 
 #[test]
-fn files_say_which_rate_they_have() {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
-    let contents = Contents {
-        mix: true,
-        stems: false,
-        midi: false,
+fn other_rates_change_only_how_many_samples_there_are() {
+    // Of each quarter of a second, so that it follows the fades. The drone has no noise.
+    let levels = |files: &Memory, hertz: u32| -> Vec<f32> {
+        let drone = samples(files, "drone.wav");
+        let quarters = drone.chunks_exact(hertz as usize / 2);
+        let level = |quarter: &[f32]| quarter.iter().map(|s| s * s).sum::<f32>() / hertz as f32;
+        quarters.map(|quarter| level(quarter).sqrt()).collect()
     };
-    for rate in Rate::ALL {
-        let (end, storage) = (SampleTime((START + 1) * SECOND), Memory::default());
-        let (engine, manner) = (at_start(), Manner::AsHeard);
-        let export = Export::new(engine, Vec::new(), end, manner, contents, rate, storage);
-        let mut export = export.expect("a new file");
-        while !export.is_done() {
-            export.render().expect("a written block");
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    for hertz in [8_000, 44_100, 96_000] {
+        let rate = Rate::new(hertz).expect("a rate in the range");
+        for manner in [Manner::AsHeard, Manner::FinishedPiece] {
+            let files = export_with(at_start(rate), Vec::new(), manner, EVERYTHING);
+            let usual = export(manner).file("notes.mid");
+            assert!(files.file("notes.mid") == usual, "the notes at {hertz}");
+            assert_lined_up(&files);
+            if manner == Manner::AsHeard {
+                let usual = levels(export(manner), SAMPLE_RATE);
+                assert_close(&levels(&files, hertz), &usual, peak(&usual) * 0.01);
+                let path = folder.join(format!("{hertz}.wav"));
+                fs::write(&path, files.file("mix.wav")).expect("a written file");
+                let frames = LENGTH as usize * hertz as usize;
+                assert_eq!(samples(&files, "mix.wav").len(), 2 * frames);
+                assert_probe(path.to_str().expect("a plain path"), hertz, frames);
+            }
         }
-        let files = export.finish().expect("a finished file").storage;
-        let path = folder.join(format!("{}.wav", rate.hertz()));
-        fs::write(&path, files.file("mix.wav")).expect("a written file");
-        // It lasts a second.
-        let path = path.to_str().expect("a plain path");
-        assert_probe(path, rate.hertz(), rate.hertz() as usize);
     }
 }
 

@@ -92,13 +92,14 @@ fn level(audio: &StereoBlock) -> f32 {
     // Side by side, because the compiler may not reorder a plain sum of floats.
     let mut sums = [0.0; LANES];
     for channel in [&audio.left, &audio.right] {
-        for group in channel.as_chunks::<LANES>().0 {
+        // Few rates divide a block into whole groups.
+        for group in channel.chunks(LANES) {
             for (sum, sample) in sums.iter_mut().zip(group) {
                 *sum += sample * sample;
             }
         }
     }
-    let power = sums.iter().sum::<f32>() / (2 * BLOCK) as f32;
+    let power = sums.iter().sum::<f32>() / (2 * audio.left.len()) as f32;
     // Silence has a level too, far below every threshold.
     10.0 * (power + 1e-12).log10()
 }
@@ -110,9 +111,10 @@ impl Effect for Compressor {
             from: self.gain,
             to: amplitude(self.settings.make_up - self.reduction),
         };
+        let line = gain.over(audio.left.len());
         for (i, (left, right)) in audio.left.iter_mut().zip(&mut audio.right).enumerate() {
-            *left *= gain.at(i);
-            *right *= gain.at(i);
+            *left *= line(i);
+            *right *= line(i);
         }
         self.gain = gain.to;
     }
@@ -225,9 +227,10 @@ mod tests {
     #[test]
     fn either_side_lowers_both() {
         let hear = |left: f32, right: f32| {
-            let sound = tone(EVEN, -8.0, 1.0).map(|block| StereoBlock {
-                left: block.left.map(|sample| sample * left),
-                right: block.right.map(|sample| sample * right),
+            let sound = tone(EVEN, -8.0, 1.0).map(|mut block| {
+                block.left.iter_mut().for_each(|sample| *sample *= left);
+                block.right.iter_mut().for_each(|sample| *sample *= right);
+                block
             });
             run(EffectSettings::Compressor(SETTINGS), sound)
         };
@@ -242,8 +245,8 @@ mod tests {
     fn a_sudden_loud_sound_is_lowered_without_a_step() {
         // What comes out of a constant sound is the gain itself.
         let constant = StereoBlock {
-            left: [1.0; BLOCK],
-            right: [1.0; BLOCK],
+            left: [1.0; BLOCK].into(),
+            right: [1.0; BLOCK].into(),
         };
         let sound = std::iter::repeat_n(constant, 100);
         let gain = run(EffectSettings::Compressor(SETTINGS), sound);

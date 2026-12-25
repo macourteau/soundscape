@@ -3,7 +3,7 @@ use std::{array, f64::consts::TAU};
 use serde::{Deserialize, Serialize};
 
 use super::sum;
-use crate::audio::SAMPLE_RATE;
+use crate::audio::Rate;
 
 /// Sines computed side by side.
 pub(crate) const LANES: usize = 8;
@@ -34,9 +34,9 @@ struct Sines {
 
 impl SinePairs {
     /// Sets the frequencies of one pair. It goes on from its present position.
-    pub(crate) fn tune(&mut self, lane: usize, hertz: [f64; 2]) {
+    pub(crate) fn tune(&mut self, lane: usize, hertz: [f64; 2], rate: Rate) {
         for (sines, hertz) in self.rows.iter_mut().zip(hertz) {
-            let (sin, cos) = (TAU * hertz / f64::from(SAMPLE_RATE)).sin_cos();
+            let (sin, cos) = (TAU * hertz / f64::from(rate.hertz())).sin_cos();
             sines.turn_cos[lane] = cos;
             sines.turn_sin[lane] = sin;
         }
@@ -53,10 +53,16 @@ impl SinePairs {
     /// Adds the next samples of the first and of the second sines to `out`, two stretches of the same
     /// length. Meanwhile the gains move in a straight line to new values, and every sine is `shift`
     /// hertz above the frequency it is tuned to.
-    pub(crate) fn render(&mut self, gains: [[f32; LANES]; 2], shift: f64, out: [&mut [f32]; 2]) {
+    pub(crate) fn render(
+        &mut self,
+        gains: [[f32; LANES]; 2],
+        shift: f64,
+        rate: Rate,
+        out: [&mut [f32]; 2],
+    ) {
         let samples = out[0].len();
         let from = std::mem::replace(&mut self.gains, gains);
-        let (sin, cos) = (TAU * shift / f64::from(SAMPLE_RATE)).sin_cos();
+        let (sin, cos) = (TAU * shift / f64::from(rate.hertz())).sin_cos();
         let further = ([cos; LANES], [sin; LANES]);
         let turns = self
             .rows
@@ -160,13 +166,14 @@ fn multiply(a: Turns, b: Turns) -> Turns {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::SAMPLE_RATE;
 
     #[test]
     fn follows_the_exact_sine_however_time_is_divided_and_pitch_shifted() {
         const HERTZ: [f64; 2] = [440.3, 7001.7];
         const GAIN: [f64; 2] = [0.5, 0.25];
         let mut pairs = SinePairs::default();
-        pairs.tune(5, HERTZ);
+        pairs.tune(5, HERTZ, Rate::CLOCK);
         let mut cycles = [0.25, 0.0];
         pairs.place(5, cycles);
         let gains =
@@ -176,7 +183,12 @@ mod tests {
         let shifts = [0.0, 0.3, -0.35].into_iter().cycle();
         for (stretch, shift) in stretches.zip(shifts).take(4000) {
             let mut rows = [[0.0; 128]; 2];
-            pairs.render(gains, shift, rows.each_mut().map(|row| &mut row[..stretch]));
+            pairs.render(
+                gains,
+                shift,
+                Rate::CLOCK,
+                rows.each_mut().map(|row| &mut row[..stretch]),
+            );
             for (((row, hertz), gain), cycles) in rows.iter().zip(HERTZ).zip(GAIN).zip(&mut cycles)
             {
                 for (index, &sample) in row[..stretch].iter().enumerate() {

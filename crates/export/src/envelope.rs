@@ -1,30 +1,20 @@
-use std::array;
+use soundscape_engine::audio::SAMPLE_RATE;
 
-use soundscape_engine::{
-    audio::{BLOCK, SAMPLE_RATE},
-    time::SampleTime,
-};
-
-/// Length of the fades of audio that begins or ends in the middle of the music.
+/// Ticks in the fades of audio that begins or ends in the middle of the music.
 pub(crate) const FADE: u64 = 2 * SAMPLE_RATE as u64;
 
-/// The fades at the ends of audio files.
+/// The fades at the ends of audio files, counted in samples.
 pub(crate) struct Envelope {
-    start: SampleTime,
+    start: u64,
     /// Samples that the fade at the start lasts, or 0 for none.
     fade_in: u64,
     fade_out: u64,
     /// When the fade at the end reaches silence, at the latest possible end of the files.
-    pub(crate) end: SampleTime,
+    pub(crate) end: u64,
 }
 
 impl Envelope {
-    pub(crate) const fn new(
-        start: SampleTime,
-        fade_in: u64,
-        fade_out: u64,
-        end: SampleTime,
-    ) -> Self {
+    pub(crate) const fn new(start: u64, fade_in: u64, fade_out: u64, end: u64) -> Self {
         Self {
             start,
             fade_in,
@@ -33,15 +23,15 @@ impl Envelope {
         }
     }
 
-    /// The gains of the samples of a block.
-    pub(crate) fn gains(&self, start: SampleTime) -> [f32; BLOCK] {
-        array::from_fn(|index| self.gain(start + index as u64))
+    /// The gains from one sample on.
+    pub(crate) fn gains(&self, first: u64) -> impl Iterator<Item = f32> {
+        (first..).map(|sample| self.gain(sample))
     }
 
     /// The gain of one sample.
-    fn gain(&self, time: SampleTime) -> f32 {
-        let last = self.end - (time + 1);
-        rise(time - self.start, self.fade_in) * rise(last, self.fade_out)
+    fn gain(&self, sample: u64) -> f32 {
+        let last = self.end - (sample + 1);
+        rise(sample - self.start, self.fade_in) * rise(last, self.fade_out)
     }
 }
 
@@ -60,8 +50,8 @@ mod tests {
 
     #[test]
     fn envelope_is_silent_at_both_ends_and_full_between_the_fades() {
-        let envelope = Envelope::new(SampleTime(100), 10, 20, SampleTime(200));
-        let gains: Vec<_> = (100..200).map(|t| envelope.gain(SampleTime(t))).collect();
+        let envelope = Envelope::new(100, 10, 20, 200);
+        let gains: Vec<_> = (100..200).map(|t| envelope.gain(t)).collect();
         assert!(gains[0] <= 0.0 && gains[99] <= 0.0);
         assert!(gains[..=10].is_sorted());
         assert!(gains[10..80].iter().all(|&gain| gain >= 1.0));
@@ -71,7 +61,7 @@ mod tests {
 
     #[test]
     fn envelope_without_a_fade_starts_at_once() {
-        let envelope = Envelope::new(SampleTime(100), 0, 20, SampleTime(200));
-        assert!(envelope.gain(SampleTime(100)) >= 1.0);
+        let envelope = Envelope::new(100, 0, 20, 200);
+        assert!(envelope.gain(100) >= 1.0);
     }
 }

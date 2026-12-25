@@ -56,7 +56,7 @@ A scene lists the instruments that it allows for every element, also for one tha
 
 | Boundary | Contract |
 |---|---|
-| Composer to mixer | Events carry exact sample times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
+| Composer to mixer | Events carry exact times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
 | Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
 | Effect | Stereo in, stereo out. Receives tempo and harmony, with the same state and memory rules. |
 | Page to session | One command per listener action in the feature set. An invalid command is refused with a reason and changes nothing. |
@@ -67,9 +67,19 @@ The control log stores results, not button presses: "Less of that" is stored as 
 
 ### Sound format
 
-Everything runs at 48 kHz. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
+Time is counted in ticks of 1/48,000 second. The composer, the transport, the controls, snapshots and saved times know no other unit, and everything advances in blocks of 128 ticks. The page plays one sample for each tick. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
 
-The command line can convert finished audio files to 44.1, 88.2, 96, 176.4 or 192 kHz as it writes them. The engine does not know about it, so notes, MIDI, replay files and snapshots stay the same. Stems still add up to the mix before the master, and every file keeps its exact start and length. The converter runs on across the split of a long file, which comes after about two hours at 96 kHz and one at 192. A higher rate adds no sound above 24 kHz.
+The engine can generate the sound at any whole rate from 8,000 to 192,000 Hz. A block then has as many samples as fall into its 128 ticks, and a note starts at the sample nearest to its tick, so the notes and their times are the same at every rate. From 44,100 Hz up the sound is the same too, within about 0.2 dB in every octave up to 16 kHz:
+
+- Instruments, equalizers and compressors compute their coefficients for the rate. Noise is shaped so that the filters behind it let the same through.
+- Reverb and echoes are networks of delays in whole samples, which another rate would tune differently. They run at 48 kHz, between two converters. What the converters add in latency is declared like any other.
+- Partials stop at 16 kHz, or at 45% of a lower rate, so that nothing folds back.
+
+A lower rate has no room for the highest sounds. Reverb and echoes end at 42% of it, and in the two octaves below half the rate, waves behind an open filter are up to 3 dB too loud. Noise keeps its level there too.
+
+What a rate above 48 kHz adds is only noise above 24 kHz, about 45 dB or more below the whole mix. The highest rate decides how much room a block takes; at four times as much, single precision no longer holds how little a slow filter changes from one sample to the next. In the browser the rate is a constant, so the page pays next to nothing for the others.
+
+The command line offers all of these rates. MIDI and replay files are the same at every one, stems still add up to the mix before the master, and every file keeps its exact start and length. A long file is split after about two hours at 96 kHz and one at 192.
 
 The master makes the mix 6 dB louder just before its limiter. The built-in scenes then come out at about -20 LUFS and do not reach the limiter. Stems are taken before the master, so their sum is 6 dB below the mix file. They have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
 
@@ -100,7 +110,7 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 Each seek starts at most one new branch, so "Return to where I was" keeps working. It starts at the first departure from the log: the second or third choice, or a control changed during replay. A control change keeps the remaining logged changes, except those for that control.
 
-An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice. A live recording captures what was heard, jumps included. A replay file holds the seed, the first settings, the whole control log of the timeline shown and the engine's version; the command line renders it again from the beginning.
+An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice, except that the notes of a finished piece end where they are released. A live recording captures what was heard, jumps included. A replay file holds the seed, the first settings, the whole control log of the timeline shown and the engine's version; the command line renders it again from the beginning.
 
 **Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
 

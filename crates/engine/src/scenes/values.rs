@@ -399,12 +399,12 @@ mod tests {
         for block in 0..blocks + late {
             engine.render();
             if block >= late {
-                output.left.extend(engine.output().left);
-                output.right.extend(engine.output().right);
+                output.left.extend(&engine.output().left);
+                output.right.extend(&engine.output().right);
             }
             if block < blocks {
-                mix.left.extend(engine.mix().left);
-                mix.right.extend(engine.mix().right);
+                mix.left.extend(&engine.mix().left);
+                mix.right.extend(&engine.mix().right);
             }
         }
         [output, mix]

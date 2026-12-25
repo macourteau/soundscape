@@ -3,7 +3,7 @@ use std::{fmt, ops::Add, str::FromStr};
 use serde::Deserialize;
 use soundscape_engine::audio::SAMPLE_RATE;
 
-/// A time on the timeline or a length, in samples. Written as `1:02:03`, `2:03` or `3.5`.
+/// A time on the timeline or a length, in ticks. Written as `1:02:03`, `2:03` or `3.5`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(try_from = "String")]
 pub(crate) struct Time(pub(crate) u64);
@@ -51,9 +51,9 @@ impl FromStr for Time {
         }
         let fraction: f64 = format!("0.{fraction}").parse().map_err(|_| NotATime)?;
         let rest = (fraction * f64::from(SAMPLE_RATE)).round() as u64;
-        let samples = seconds * u64::from(SAMPLE_RATE) + rest;
-        if samples <= HOURS * 3600 * u64::from(SAMPLE_RATE) {
-            Ok(Self(samples))
+        let ticks = seconds * u64::from(SAMPLE_RATE) + rest;
+        if ticks <= HOURS * 3600 * u64::from(SAMPLE_RATE) {
+            Ok(Self(ticks))
         } else {
             Err(NotATime)
         }

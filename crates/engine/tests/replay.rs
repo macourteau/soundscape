@@ -3,15 +3,28 @@
 mod common;
 
 use common::listener::{SECOND, Seen, listen};
-use soundscape_engine::{Engine, Snapshot, scenes::Scene};
+use soundscape_engine::{Engine, Snapshot, audio::Rate, scenes::Scene};
 
 /// Blocks between two snapshots. They fall into every phase of a note, a glide and a fade.
 const INTERVALS: [usize; 6] = [1, 700, 40, 1500, 3, 333];
 
 #[test]
 fn snapshots_continue_exactly_at_any_moment() {
+    assert_continues_exactly(Rate::CLOCK, 120).assert_varied();
+}
+
+#[test]
+fn snapshots_continue_exactly_at_other_rates() {
+    // The listener changes each control once.
+    for hertz in [8_000, 11_111, 44_100, 192_000] {
+        assert_continues_exactly(Rate::new(hertz).expect("a rate in the range"), 25);
+    }
+}
+
+/// Plays for some seconds, and returns what was seen.
+fn assert_continues_exactly(rate: Rate, length: usize) -> Seen {
     // In this scene every element plays.
-    let mut original = Engine::new(7, Scene::Pulse.controls());
+    let mut original = Engine::at_rate(7, Scene::Pulse.controls(), rate);
     // Carries on from one snapshot after the other. What a snapshot forgets stays lost, so it is
     // found even if it takes minutes to be heard.
     let mut copy = original.clone();
@@ -19,7 +32,7 @@ fn snapshots_continue_exactly_at_any_moment() {
     let mut next_snapshot = 0;
     let mut seen = Seen::default();
     let mut largest = 0;
-    for block in 0..120 * SECOND {
+    for block in 0..length * SECOND {
         if block % SECOND == 0 {
             listen(&mut original, block / SECOND);
             listen(&mut copy, block / SECOND);
@@ -42,9 +55,9 @@ fn snapshots_continue_exactly_at_any_moment() {
             .iter()
             .for_each(|timed| seen.add(&timed.event));
     }
-    seen.assert_varied();
-    println!("largest snapshot: {largest} bytes");
+    println!("largest snapshot at {rate:?}: {largest} bytes");
     assert!(largest < 1_500_000, "{largest} bytes");
+    seen
 }
 
 #[test]

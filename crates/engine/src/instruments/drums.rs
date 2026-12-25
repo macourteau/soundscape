@@ -16,9 +16,9 @@ use super::{
     struck::Struck,
 };
 use crate::{
-    audio::{SAMPLE_RATE, StereoMut},
+    audio::{Rate, SAMPLE_RATE, StereoMut},
     chance::Chance,
-    dsp::{ease, spread, white},
+    dsp::{LowPasses, WhiteNoise, ease, spread},
     element::Element,
     event::{Note, NoteId},
     harmony::Pitch,
@@ -289,7 +289,7 @@ impl Instrument for Drums {
             noise.render(profile, shape, music, &mut out);
         }
         self.reverse.render(profile, music, &mut out);
-        self.kick.render(&mut out);
+        self.kick.render(music, &mut out);
         self.struck.render(profile, music, out);
     }
 
@@ -329,10 +329,10 @@ impl Hit {
         };
     }
 
-    /// Moves on by some samples and returns the level then. `rise` and `fall` are in seconds, the
+    /// Moves on by some ticks and returns the level then. `rise` and `fall` are in seconds, the
     /// latter until 1% is left.
-    fn advance(&mut self, rise: f32, fall: f32, samples: usize) -> f32 {
-        let seconds = samples as f32 / SAMPLE_RATE as f32;
+    fn advance(&mut self, rise: f32, fall: f32, ticks: usize) -> f32 {
+        let seconds = ticks as f32 / SAMPLE_RATE as f32;
         self.rise = (self.rise + seconds / rise).min(1.0);
         self.left *= (-4.6 * seconds / fall).exp();
         if self.is_silent() {
@@ -375,13 +375,13 @@ impl Kick {
         self.hertz = Self::FROM;
     }
 
-    fn render(&mut self, out: &mut StereoMut<'_>) {
+    fn render(&mut self, music: &Music, out: &mut StereoMut<'_>) {
         if self.hit.is_silent() {
             return;
         }
-        let rate = f64::from(SAMPLE_RATE);
+        let rate = f64::from(music.rate.hertz());
         let fall = (-1.0 / (Self::HALVES * rate)).exp2();
-        let target = self.hit.advance(Self::RISES, Self::FALLS, out.left.len()) * Self::LEVEL;
+        let target = self.hit.advance(Self::RISES, Self::FALLS, out.ticks) * Self::LEVEL;
         let gain_step = (target - self.gain) / out.left.len() as f32;
         for (left, right) in out.left.iter_mut().zip(out.right.iter_mut()) {
             self.gain += gain_step;
@@ -400,7 +400,7 @@ impl Kick {
 
 /// How a drum made of noise sounds.
 struct NoiseShape {
-    /// Picks the noise that [`white`] returns.
+    /// Picks the [`WhiteNoise`].
     source: u8,
     /// Level next to the struck drums.
     level: f32,
@@ -521,7 +521,7 @@ impl NoiseDrum {
             return;
         }
         let falls = shape.falls.unwrap_or(profile.release) * self.longer;
-        let level = self.hit.advance(shape.rises, falls, out.left.len());
+        let level = self.hit.advance(shape.rises, falls, out.ticks);
         let opened = self.opened - shape.darkens * (1.0 - self.hit.left);
         self.band.render(profile, shape, opened, level, music, out);
         if self.hit.is_silent() {
@@ -558,7 +558,7 @@ impl ReverseCrash {
             return;
         }
         let shape = &NOISES[CRASH];
-        let level = self.note.advance(profile, out.left.len()) * Self::LEVEL;
+        let level = self.note.advance(profile, out.ticks) * Self::LEVEL;
         let opened = self.opened - shape.darkens * (1.0 - self.note.height());
         self.band.render(profile, shape, opened, level, music, out);
         if self.note.is_silent() {
@@ -597,14 +597,23 @@ impl Band {
     ) {
         let cutoff = |opened| (profile.open_cutoff(opened) * shape.open).min(shape.up_to);
         let even = (profile.cutoff * shape.open / cutoff(0.0)).powf(EVENED);
-        let target = level * shape.level * even;
+        // Taking out the lows makes everything quieter, and more so at a lower rate.
+        let [clock, own] = [Rate::CLOCK, music.rate].map(|rate| {
+            let thin = step(shape.from, rate);
+            (1.0 - thin) / (thin * rate.hertz() as f32)
+        });
+        let as_loud = clock / own;
+        let target = level * shape.level * even * as_loud;
         let gain_step = (target - self.gain) / out.left.len() as f32;
-        let darken = step(cutoff(opened));
-        let thin = step(shape.from);
+        let corner = cutoff(opened);
+        let darken = step(corner, music.rate);
+        let thin = step(shape.from, music.rate);
+        let filters = LowPasses { stages: 4, corner };
+        let mut noise = WhiteNoise::new(shape.source, music.transport.time(), music.rate, filters);
         let [near, far] = spread(profile.width);
         let samples = out.left.iter_mut().zip(out.right.iter_mut());
-        for (index, (left, right)) in samples.enumerate() {
-            let [a, b] = white(shape.source, music.transport.time().0 + index as u64);
+        for (left, right) in samples {
+            let [a, b] = noise.draw();
             self.gain += gain_step;
             let sides = [near * a + far * b, near * b + far * a];
             for (side, (input, out)) in sides.into_iter().zip([left, right]).enumerate() {
@@ -626,10 +635,11 @@ impl Band {
 mod tests {
     use super::{Drum::*, *};
     use crate::{
-        audio::SAMPLE_RATE,
+        audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+        event::Velocity,
         harmony::{Chord, PitchClass},
         instruments::{InstrumentId, testing::Player},
-        test_sound::{Recording, spectrum},
+        test_sound::{Recording, peak, spectrum},
     };
 
     const KITS: [InstrumentId; 4] = [
@@ -738,6 +748,63 @@ mod tests {
             assert!(above(crisp) < limit, "{case}: {} dB", above(crisp));
             assert_eq!(above(200.0) > -10.0, drum != Thud, "{case}");
         }
+    }
+
+    #[test]
+    fn drums_of_noise_are_equally_loud_at_every_rate() {
+        // Hats have hardly anything above half of the lower rate.
+        let rates = [16_000, 192_000].map(|hertz| Rate::new(hertz).expect("in the range"));
+        for drum in Drum::ALL {
+            let level = |rate: Rate| {
+                let mut player = player(InstrumentId::PaperDrums, PitchClass::D).at_rate(rate);
+                let mut power = 0.0;
+                // Many strokes, because each has other noise.
+                for _ in 0..30 {
+                    player.strike(drum.pitch().0, 100);
+                    let heard = player.play(0.5).left;
+                    power += heard.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+                }
+                decibels(power / f64::from(rate.hertz()))
+            };
+            let usual = level(Rate::CLOCK);
+            for rate in rates {
+                let wrong = level(rate) - usual;
+                assert!(wrong.abs() < 0.5, "{drum:?} at {rate:?}: {wrong} dB");
+            }
+        }
+    }
+
+    #[test]
+    fn kick_falls_equally_fast_at_every_rate() {
+        const TIMES: usize = 4;
+        let [usual, other] = [1, TIMES].map(|times| {
+            let rate = Rate::new(times as u32 * SAMPLE_RATE).expect("a rate in the range");
+            let mut kick = Kick::default();
+            let note = Note {
+                id: NoteId(1),
+                element: Element::Percussion,
+                pitch: Thud.pitch(),
+                velocity: Velocity(100),
+            };
+            kick.start(note, &InstrumentId::PaperDrums.definition().profile);
+            let music = Music {
+                rate,
+                ..Music::default()
+            };
+            let mut heard = Vec::new();
+            for _ in 0..100 {
+                let mut block = StereoBlock::SILENCE;
+                block.silence(times * BLOCK);
+                kick.render(&music, &mut block.slice_mut(0..times * BLOCK, BLOCK));
+                heard.extend(block.left);
+            }
+            heard
+        });
+        let error = usual
+            .iter()
+            .zip(other.iter().skip(TIMES - 1).step_by(TIMES));
+        let error = error.fold(0.0, |most: f32, (a, b)| most.max((a - b).abs()));
+        assert!(error < 0.02 * peak(&usual), "{error}");
     }
 
     /// How far the strongest tone stands out from what is around it, in decibels: the power in a
