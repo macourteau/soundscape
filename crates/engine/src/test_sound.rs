@@ -284,6 +284,32 @@ impl Recording {
         .tremble()
     }
 
+    /// How far the level of the tone at one frequency moves 4 to 16 times per second on the left, as
+    /// a share of the level itself (root mean square). Noise around a tone does that by chance, and
+    /// so quickly that [`tremble`](Self::tremble) misses most of it. Other tones have to be at least
+    /// 100 Hz away.
+    pub(crate) fn waver(&self, hertz: f64) -> f64 {
+        const RATE: usize = 128;
+        const PART: usize = 512;
+        let hop = SAMPLE_RATE as usize / RATE;
+        let levels: Vec<_> = self
+            .left
+            .windows(4 * hop)
+            .step_by(hop)
+            .map(|part| amplitude(part, hertz) as f32)
+            .collect();
+        let mean = levels.iter().sum::<f32>() / levels.len() as f32;
+        let parts = levels.as_chunks::<PART>().0;
+        let bins = 4 * PART / RATE..16 * PART / RATE;
+        let powers = parts.iter().map(|part| {
+            let moved = spectrum(&part.map(|level| level / mean - 1.0));
+            moved[bins.clone()].iter().sum::<f64>()
+        });
+        // The spectrum shows half of the power, and its window lets 3 / 2 of it through.
+        let power = powers.sum::<f64>() / parts.len() as f64;
+        (2.0 / 1.5 * power).sqrt() / PART as f64
+    }
+
     /// Amplitude of one frequency on the left, averaged over the whole recording.
     pub(crate) fn amplitude(&self, hertz: f64) -> f32 {
         amplitude(&self.left, hertz) as f32
@@ -394,6 +420,24 @@ impl Biquad {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waver_shows_the_depth_of_a_quick_change_of_level_only() {
+        let depth = |rate: f64| {
+            let left = (0..10 * SAMPLE_RATE).map(|at| {
+                let angle = TAU * f64::from(at) / f64::from(SAMPLE_RATE);
+                ((angle * 440.0).sin() * (1.0 + 0.1 * (angle * rate).sin())) as f32
+            });
+            let heard = Recording {
+                left: left.collect(),
+                right: Vec::new(),
+            };
+            heard.waver(440.0)
+        };
+        // The root of the mean square of a sine is 0.71 of its height.
+        assert!((depth(8.0) - 0.071).abs() < 0.004, "{}", depth(8.0));
+        assert!(depth(1.0) < 0.002, "{}", depth(1.0));
+    }
 
     #[test]
     fn a_weighting_follows_the_standard() {

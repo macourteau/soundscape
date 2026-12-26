@@ -158,7 +158,7 @@ pub enum InstrumentId {
     Upright,
     /// Pads like those of an old string machine.
     SoftStrings,
-    /// Pads of flutes with much breath.
+    /// Pads of flutes with a little breath.
     BreathFlutes,
     /// A drone from a bowl that is rubbed along its rim, almost a sine.
     RubbedBowl,

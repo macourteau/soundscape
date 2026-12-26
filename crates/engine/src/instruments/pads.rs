@@ -104,17 +104,18 @@ pub(super) const SOFT_STRINGS: Definition = Definition {
     effects: &[],
 };
 
-/// Flutes with much breath around their tone. The upper harmonics carry some of it upwards, because
-/// around the first one alone it is more of a rumble.
+/// Flutes with a trace of breath around their tone. More of it would sound like wind in a microphone,
+/// and make the tones waver. The upper harmonics carry some of it upwards, because around the first
+/// one alone it is more of a rumble.
 pub(super) const BREATH_FLUTES: Definition = Definition {
     element: Element::Pads,
     profile: Profile {
-        level: 0.0498,
+        level: 0.0546,
         attack: 3.0,
         release: 5.0,
         partials: harmonics(&[1.0, 0.35, 0.28, 0.25]),
         detune: 0.25,
-        air: 0.5,
+        air: 0.1,
         cutoff: 900.0,
         motion: 0.4,
         motion_time: 16.0,
@@ -150,7 +151,7 @@ pub(super) const HOLLOW_WOOD: Definition = Definition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instruments::{InstrumentSet, testing::Player};
+    use crate::instruments::{InstrumentId, InstrumentSet, testing::Player};
 
     #[test]
     fn pads_are_equally_loud_at_a_low_volume_too() {
@@ -172,5 +173,23 @@ mod tests {
             levels.iter().all(|(_, level)| (level - mean).abs() < 1.0),
             "{levels:.1?}"
         );
+    }
+
+    #[test]
+    fn breath_of_the_flutes_does_not_make_their_tones_waver() {
+        for pitch in [55, 60, 69] {
+            let mut player = Player::new(InstrumentId::BreathFlutes);
+            player.press(pitch);
+            player.play(8.0);
+            let heard = player.play(60.0);
+            let hertz = player.music.frequency(crate::harmony::Pitch(pitch));
+            let waver = [1.0, 2.0, 3.0].map(|partial| heard.waver(partial * hertz));
+            println!("{pitch}: {waver:.3?}");
+            // The ear begins to notice at 3 to 4%.
+            assert!(
+                waver.iter().all(|&depth| depth < 0.03),
+                "{pitch}: {waver:?}"
+            );
+        }
     }
 }
