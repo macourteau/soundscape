@@ -801,6 +801,28 @@ mod tests {
     }
 
     #[test]
+    fn bells_differ_in_color_where_a_chord_has_no_third() {
+        // The harmony then leaves few places for their upper partials, which it moves.
+        let heard = InstrumentSet::all_for(Element::Bells).iter().map(|id| {
+            let mut player = Player::new(id);
+            let phrase = [69, 74, 77, 65, 76, 81].into_iter();
+            let heard = phrase.fold(Recording::default(), |heard, pitch| {
+                player.press(pitch);
+                heard.then(player.play(2.0))
+            });
+            (id, colors(&heard))
+        });
+        let heard: Vec<_> = heard.collect();
+        for (index, (a, of_a)) in heard.iter().enumerate() {
+            for (b, of_b) in &heard[..index] {
+                let apart = distance(of_a, of_b);
+                println!("{a:?} and {b:?}: {apart:.2}");
+                assert!(apart > 0.2, "{a:?} and {b:?}: {apart}");
+            }
+        }
+    }
+
+    #[test]
     fn two_sides_of_a_bridge_sound_nearly_the_same() {
         /// Seconds of each stretch that is compared, just enough for [`colors`], and how many follow
         /// a strike. By then a pluck is about 20 dB quieter.

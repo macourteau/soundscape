@@ -64,20 +64,21 @@ pub(super) const BRONZE: Definition = Definition {
     effects: &[],
 };
 
-/// A metal bowl struck with a soft mallet, long and swaying slowly.
+/// A large metal bowl struck with a soft mallet: dark, long and swaying slowly, with a hum an octave
+/// below its note.
 pub(super) const SINGING_BOWL: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
-        level: 0.1985,
+        level: 0.199,
         attack: 0.08,
         partials: ringing(&[
             (1.0, 1.0, 0.43),
-            (2.77, 0.4, 0.7),
-            (5.18, 0.2, 1.4),
-            (8.16, 0.05, 2.4),
+            (2.77, 0.2, 0.7),
+            (0.5, 0.14, 0.33),
+            (5.18, 0.08, 2.0),
         ]),
         detune: 0.6,
-        cutoff: 2000.0,
+        cutoff: 1600.0,
         width: 0.35,
         reverb_send: 0.5,
         echo_send: 0.3,
