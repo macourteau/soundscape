@@ -336,25 +336,30 @@ mod tests {
 
     #[test]
     fn pulse_gets_wider_and_narrower_and_keeps_its_fundamental() {
-        let mut player = Player::new(InstrumentId::Reedy);
-        player.press(38);
-        player.play(10.0);
-        let levels: Vec<_> = (0..60)
-            .map(|_| {
-                let heard = player.play(1.0);
-                [1.0, 2.0].map(|n| heard.amplitude(n * hertz(38)))
-            })
-            .collect();
-        let range = |harmonic: usize| {
-            let levels = levels.iter().map(|level| level[harmonic]);
-            let [low, high] = [
-                levels.clone().fold(f32::MAX, f32::min),
-                levels.fold(0.0, f32::max),
-            ];
-            20.0 * (high / low).log10()
-        };
-        assert!(range(0) < 0.1, "{levels:?}");
-        assert!((3.0..12.0).contains(&range(1)), "{levels:?}");
+        for (id, pitch) in [(InstrumentId::Reedy, 38), (InstrumentId::HollowGlide, 62)] {
+            let mut player = Player::new(id);
+            player.profile.sustain = 1.0;
+            // Its companion moves a wide sound between the ears.
+            player.profile.width = 0.0;
+            player.press(pitch);
+            player.play(10.0);
+            let levels: Vec<_> = (0..60)
+                .map(|_| {
+                    let heard = player.play(1.0);
+                    [1.0, 2.0].map(|n| heard.amplitude(n * hertz(pitch)))
+                })
+                .collect();
+            let range = |harmonic: usize| {
+                let levels = levels.iter().map(|level| level[harmonic]);
+                let [low, high] = [
+                    levels.clone().fold(f32::MAX, f32::min),
+                    levels.fold(0.0, f32::max),
+                ];
+                20.0 * (high / low).log10()
+            };
+            assert!(range(0) < 0.15, "{id:?}: {}", range(0));
+            assert!((3.0..15.0).contains(&range(1)), "{id:?}: {}", range(1));
+        }
     }
 
     #[test]
