@@ -240,7 +240,7 @@ test('a scene is copied as a link and imported from it', ONE_BROWSER, async ({ p
   await sheet.getByRole('button', { name: 'Copy as a link' }).press('Enter');
   await expect(note).toHaveText('Link copied.');
   const link = await readClipboard(page);
-  expect(link).toMatch(/^https:\/\/macourteau\.github\.io\/soundscape\/#[\w-]{50}$/);
+  expect(link).toMatch(/^https:\/\/macourteau\.github\.io\/soundscape\/#[\w-]{50,56}$/);
 
   await page.keyboard.press('Escape');
   await tempo.fill('50');
@@ -294,6 +294,27 @@ test('every slider can be moved with the arrow keys', async ({ page }) => {
     await slider.press('ArrowLeft');
     const name = String(await slider.getAttribute('aria-label'));
     expect(await slider.inputValue(), name).not.toBe(before[index]);
+  }
+});
+
+test('every instrument is named in full', async ({ page }) => {
+  test.skip(process.platform !== 'darwin', 'Linux has none of the fonts that the page asks for');
+  await openScripted(page, 'more');
+  for (const [room, viewport] of Object.entries(SIZES)) {
+    await page.setViewportSize(viewport);
+    const tooNarrow = await page.evaluate(() => {
+      const lists = [...document.querySelectorAll<HTMLElement>('select.instrument')];
+      const isTooNarrow = (list: HTMLElement) => {
+        const { width } = list.getBoundingClientRect();
+        // As wide as its longest name.
+        list.style.width = 'max-content';
+        const needed = list.getBoundingClientRect().width;
+        list.style.width = '';
+        return needed > width;
+      };
+      return lists.filter(isTooNarrow).map(({ ariaLabel }) => ariaLabel);
+    });
+    expect(tooNarrow, room).toEqual([]);
   }
 });
 

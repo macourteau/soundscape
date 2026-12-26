@@ -14,7 +14,7 @@ export interface Sound {
   /** Call it directly in a click or key handler; browsers refuse sound otherwise. */
   play(): Promise<void>;
   pause(): Promise<void>;
-  /** Sets the master volume, from 0 to 1. */
+  /** Sets the master volume, as a gain from 0 to 1. */
   setVolume(volume: number): void;
   /** Rejects with the reason if the command is refused. */
   send(command: Command): Promise<void>;

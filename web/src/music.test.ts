@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { chordHue, chordName, HUES, instrumentsOf } from './music';
+import { chordHue, chordName, HUES } from './music';
 
 test.each([
   ['Dm7', 2, [2, 5, 9, 0]],
@@ -29,14 +29,4 @@ test('the colour of a chord depends on its place in the key, not on the key', ()
   for (let root = 0; root < 12; root++) {
     expect(chordHue({ ...plan, key: 0, chord: chord(root) })).toBeLessThan(HUES);
   }
-});
-
-test('every element has its own instruments', () => {
-  expect(instrumentsOf('bass')).toEqual(['round', 'rubber', 'sub']);
-  expect(instrumentsOf('percussion')).toEqual([
-    'feltDrums',
-    'handDrums',
-    'paperDrums',
-    'woodDrums',
-  ]);
 });

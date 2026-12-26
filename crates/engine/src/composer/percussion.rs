@@ -301,7 +301,7 @@ fn write_cymbals(repeat: u64, is_thin: bool, stage: &Stage<'_>) -> Figure {
     }
     let chord = stage.harmony.upcoming();
     let tempo = stage.controls.tempo();
-    // Chords start on the first sample of a bar.
+    // Chords start on the first tick of a bar.
     let bar = stage.now.position_at(chord.start, tempo) / Transport::BAR * Transport::BAR;
     let into = if begins_section(repeat + 1) && choose(repeat, "reverse crash", SECTIONS) == 0 {
         Some(next)

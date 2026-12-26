@@ -98,8 +98,8 @@ impl Effect for LongEcho {
             }
             heard * ease(self.fade as f32 / FADE as f32)
         });
-        audio.left = sound;
-        audio.right = sound;
+        audio.left = sound.into();
+        audio.right = sound.into();
         if self.fade == 0 {
             self.phrase = None;
         }
@@ -183,7 +183,7 @@ mod tests {
                 let time = (index * BLOCK + i) as f32 / SAMPLE_RATE as f32;
                 *sample *= 0.1_f32.powf(time);
             }
-            block.right = block.left;
+            block.right.clone_from(&block.left);
             block
         });
         let heard = heard(&mut echo(), &repeating(0, 8, 1), bell, 24);

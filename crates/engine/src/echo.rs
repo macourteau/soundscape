@@ -65,7 +65,7 @@ impl Repeats {
     /// The most repeats of a phrase.
     pub const MOST: usize = 3;
 
-    /// How far back the long echo reaches, in samples: 32 seconds, which is 4 bars at the slowest
+    /// How far back the long echo reaches, in ticks: 32 seconds, which is 4 bars at the slowest
     /// tempo.
     pub const REACH: u32 = seconds(32) as u32;
 

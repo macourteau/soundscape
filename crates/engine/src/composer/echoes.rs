@@ -198,7 +198,7 @@ mod tests {
         let controls = controls.musical(Course::Free);
         let (now, chance) = (Transport::start(controls.tempo()), Chance::new(1));
         let harmony = Harmony::new(now, Wishes::of(controls, now.time()), chance);
-        // How a note comes back whose first repeat, one bar later, ends some samples after the
+        // How a note comes back whose first repeat, one bar later, ends some ticks after the
         // known chords.
         let repeats = |beyond: u64| {
             let end = harmony.known_until().0 + beyond;

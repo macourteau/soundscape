@@ -1,8 +1,11 @@
 //! Plays instruments on their own.
 
+use std::sync::LazyLock;
+
 use super::{AnyInstrument, InstrumentId, Profile};
 use crate::{
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
+    dsp::WAVES,
     element::Element,
     event::{Note, NoteId, Velocity},
     harmony::Pitch,
@@ -21,6 +24,8 @@ pub(super) struct Player {
 
 impl Player {
     pub(super) fn new(id: InstrumentId) -> Self {
+        // As an engine does before it plays.
+        LazyLock::force(&WAVES);
         let definition = id.definition();
         Self {
             instrument: id.build(),
@@ -28,6 +33,11 @@ impl Player {
             music: Music::default(),
             element: definition.element,
         }
+    }
+
+    pub(super) fn at_rate(mut self, rate: Rate) -> Self {
+        self.music.rate = rate;
+        self
     }
 
     /// Starts a note at velocity 100, named after its pitch.
@@ -56,7 +66,9 @@ impl Player {
         let mut heard = Recording::default();
         for _ in 0..(seconds * SAMPLE_RATE as f32) as usize / BLOCK {
             let mut block = StereoBlock::SILENCE;
-            let out = block.slice_mut(0..BLOCK);
+            let samples = self.music.rate.block(self.music.transport.time());
+            block.silence(samples);
+            let out = block.slice_mut(0..samples, BLOCK);
             let instrument = self.instrument.get_mut();
             instrument.render(&self.profile, &self.music, out);
             self.music.transport = self.music.transport.after_block();

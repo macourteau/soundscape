@@ -9,6 +9,9 @@ const MINUTES = 3;
 const FRAMES_PER_MINUTE = 60 * 48_000;
 const CHUNK_FRAMES = 1024;
 
+/** About 5 seconds of sound. */
+const CHUNKS_IN_A_STEP = 250;
+
 /** The tempo changes here, so that a seek to an earlier moment has something to ask. */
 const CHANGE_AT = 1.5 * FRAMES_PER_MINUTE;
 
@@ -20,6 +23,9 @@ async function prepare(): Promise<void> {
   const chunk = new Float32Array(2 * CHUNK_FRAMES);
   let replace = true;
   for (let frame = 0; frame < MINUTES * FRAMES_PER_MINUTE + CHUNK_FRAMES; frame += CHUNK_FRAMES) {
+    // A worker that is busy outlives its page for a while, and keeps the storage from the next one.
+    // Live playback lets go of it at once, because it works in short steps.
+    if ((frame / CHUNK_FRAMES) % CHUNKS_IN_A_STEP === 0) await nextTask();
     if (frame <= CHANGE_AT && CHANGE_AT < frame + CHUNK_FRAMES) {
       session.execute({ setControl: { tempo: 90_000 } });
     }
@@ -32,6 +38,10 @@ async function prepare(): Promise<void> {
     }
   }
   report({ minutes: MINUTES, done: true });
+}
+
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve));
 }
 
 function report(progress: PrepareProgress): void {

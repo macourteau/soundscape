@@ -15,6 +15,7 @@ mod stage;
 mod tonality;
 mod turns;
 mod voicing;
+mod way;
 
 use serde::{Deserialize, Serialize};
 

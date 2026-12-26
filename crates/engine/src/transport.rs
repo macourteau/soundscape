@@ -13,7 +13,7 @@ const TEMPO_STEP: u32 = 10;
 /// The beat at one moment: the time, the position in bars and beats, and the tempo.
 ///
 /// The engine keeps the only one that runs. The composer, instruments, effects and MIDI files all
-/// get theirs from it, so they agree on every beat to the sample.
+/// get theirs from it, so they agree on every beat to the tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transport {
     time: SampleTime,
@@ -23,7 +23,7 @@ pub struct Transport {
 
 impl Transport {
     /// Position units in one beat. A tempo in thousandths of a beat per minute advances exactly
-    /// that many units per sample, so positions stay whole numbers at any tempo.
+    /// that many units per tick, so positions stay whole numbers at any tempo.
     pub const BEAT: u64 = 60_000 * SAMPLE_RATE as u64;
 
     /// Every bar has four beats.
@@ -97,13 +97,13 @@ impl Transport {
         self.at(self.time + BLOCK as u64)
     }
 
-    /// The first sample at or after a position, if it is in this block. A position that has
+    /// The first tick at or after a position, if it is in this block. A position that has
     /// passed is due at once.
     pub(crate) fn due(self, position: u64) -> Option<SampleTime> {
-        let samples = position
+        let ticks = position
             .saturating_sub(self.position)
             .div_ceil(self.units());
-        (samples < BLOCK as u64).then(|| self.time + samples)
+        (ticks < BLOCK as u64).then(|| self.time + ticks)
     }
 
     /// The stretch of this length that is in progress at the end of the block, counted from the
@@ -112,7 +112,7 @@ impl Transport {
         (self.position + self.units() * (BLOCK as u64 - 1)) / length
     }
 
-    /// The first sample at or after a position, while the tempo glides to `target`.
+    /// The first tick at or after a position, while the tempo glides to `target`.
     pub(crate) fn time_of(mut self, position: u64, target: Tempo) -> SampleTime {
         while self.tempo != target {
             if let Some(time) = self.due(position) {
@@ -139,7 +139,7 @@ impl Transport {
         time < self.time + BLOCK as u64
     }
 
-    /// Position units per sample.
+    /// Position units per tick.
     fn units(self) -> u64 {
         u64::from(self.tempo.milli_bpm())
     }
@@ -156,8 +156,8 @@ mod tests {
     }
 
     #[test]
-    fn bars_and_beats_fall_on_their_exact_samples() {
-        // A beat at 60 BPM lasts 48000 samples.
+    fn bars_and_beats_fall_on_their_exact_ticks() {
+        // A beat at 60 BPM lasts 48000 ticks.
         let start = Transport::start(Tempo::from_bpm(60));
         let phase = |beats: u64| start.at(SampleTime(beats * 48_000)).phase(2);
         assert_eq!([0, 2, 7, 8, 804].map(phase), [0.0, 0.25, 0.875, 0.0, 0.5]);

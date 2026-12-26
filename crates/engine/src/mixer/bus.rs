@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::routing::{BusId, Destination, PerBus, Routing, RoutingLoop};
 use crate::{
-    audio::{BLOCK, Gain, StereoBlock},
+    audio::{Gain, Rate, StereoBlock},
     dsp::StereoDelay,
     effects::{EffectChain, total_latency},
     music::Music,
@@ -55,7 +55,11 @@ struct Send {
 
 impl Buses {
     /// Silent buses, fed by tracks that are late by `track_latency` samples.
-    pub(super) fn new(routing: &Routing, track_latency: usize) -> Result<Self, RoutingLoop> {
+    pub(super) fn new(
+        routing: &Routing,
+        track_latency: usize,
+        rate: Rate,
+    ) -> Result<Self, RoutingLoop> {
         let order = routing.order()?;
         let mut places = PerBus::all(0);
         for (place, &id) in order.iter().enumerate() {
@@ -69,7 +73,7 @@ impl Buses {
         let mut master = track_latency;
         for &id in &order {
             let route = (routing.bus)(id);
-            let output = inputs[id] + total_latency(route.effects);
+            let output = inputs[id] + total_latency(route.effects, rate);
             outputs[id] = output;
             for &(to, _) in route.sends {
                 inputs[to] = inputs[to].max(output);
@@ -79,8 +83,6 @@ impl Buses {
                 Destination::Master => master = master.max(output),
             }
         }
-        // Whole blocks, so that a reader only has to skip some.
-        let master = master.next_multiple_of(BLOCK);
 
         let list = order.iter().map(|&id| {
             let route = (routing.bus)(id);
@@ -97,7 +99,7 @@ impl Buses {
             Bus {
                 id,
                 align_tracks: StereoDelay::new(inputs[id] - track_latency),
-                effects: EffectChain::new(route.effects),
+                effects: EffectChain::new(route.effects, rate),
                 sends: sends.collect(),
                 destination,
                 align: StereoDelay::new(arrival - output),
@@ -114,17 +116,17 @@ impl Buses {
         })
     }
 
-    /// Samples by which the mix is late, in whole blocks.
+    /// Samples by which the mix is late.
     pub(super) const fn latency(&self) -> usize {
         self.latency
     }
 
-    /// Empties every bus for the next block.
-    pub(super) fn start_block(&mut self) {
-        self.mix.clear();
+    /// Empties every bus for the next block, which has some number of samples.
+    pub(super) fn start_block(&mut self, samples: usize) {
+        self.mix.silence(samples);
         for bus in &mut self.list {
-            bus.tracks.clear();
-            bus.input.clear();
+            bus.tracks.silence(samples);
+            bus.input.silence(samples);
         }
     }
 
@@ -142,7 +144,7 @@ impl Buses {
             bus.align_tracks.process(&mut bus.tracks);
             bus.input.add(&bus.tracks, unchanged);
             bus.effects.process(music, &mut bus.input);
-            bus.out.clear();
+            bus.out.silence(bus.input.left.len());
             bus.out.add(&bus.input, levels[bus.id]);
 
             for send in &mut bus.sends {

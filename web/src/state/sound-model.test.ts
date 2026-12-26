@@ -173,13 +173,26 @@ describe('the volume', () => {
     const again = new SoundModel(next.start);
 
     expect(again.volume.value).toBe(0.3);
-    expect(next.setVolume).toHaveBeenCalledWith(0.3);
+    expect(next.setVolume.mock.lastCall).toEqual(sound.setVolume.mock.lastCall);
+  });
+
+  test('that was a plain gain for sound half as loud stays as loud', () => {
+    stored.set('soundscape.volume', '0.5');
+    const next = new FakeSound();
+    const converted = new SoundModel(next.start);
+    expect(next.setVolume.mock.lastCall?.[0]).toBeCloseTo(0.25);
+
+    // It counts only until the listener moves the slider.
+    converted.setVolume(0.9);
+    expect(new SoundModel(new FakeSound().start).volume.value).toBe(0.9);
   });
 
   test('has a usual value if what is stored makes no sense', () => {
-    stored.set('soundscape.volume', '7');
-    expect(new SoundModel(new FakeSound().start).volume.value).toBe(0.7);
-    stored.set('soundscape.volume', '{');
-    expect(new SoundModel(new FakeSound().start).volume.value).toBe(0.7);
+    for (const name of ['soundscape.volume', 'soundscape.volume-slider']) {
+      for (const nonsense of ['7', '{']) {
+        stored.set(name, nonsense);
+        expect(new SoundModel(new FakeSound().start).volume.value).toBe(0.6);
+      }
+    }
   });
 });

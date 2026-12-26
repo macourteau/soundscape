@@ -2,20 +2,24 @@
 //!
 //! To add one: write its [`Definition`] and add it to [`InstrumentId`]. If no method here can make
 //! its sound, also write a module with a type that implements [`Instrument`] and add that to
-//! [`AnyInstrument`]. The compiler and a test point at every place that needs it.
+//! [`AnyInstrument`]. The compiler and a test point at every place that needs it, except the scenes:
+//! list it in those that it suits, or only listeners who allow it hear it.
 
 mod bass;
 mod bells;
 mod drone;
 mod drums;
+mod electric_piano;
 mod gliding;
 mod harmonic;
 mod held_note;
 mod leads;
 mod noise;
 mod pads;
+mod piano;
 mod profile;
 mod struck;
+mod subtractive;
 #[cfg(test)]
 mod testing;
 mod tuned_noise;
@@ -30,24 +34,36 @@ use crate::{
     element::Element,
     event::{Note, NoteId},
     music::Music,
-    time::SampleTime,
+    time::{SampleTime, seconds},
 };
 pub(crate) use drums::Drum;
 use drums::Drums;
 use gliding::Gliding;
 use harmonic::Harmonic;
 use noise::Noise;
-pub use profile::{Drift, PARTIALS, Partial, Profile, harmonics};
+use piano::Piano;
+use profile::same_ratio;
+pub use profile::{Case, Drift, PARTIALS, Partial, Profile, Waves, harmonics};
 use struck::Struck;
+use subtractive::Subtractive;
 use tuned_noise::TunedNoise;
+
+/// Pairs of instruments that sound nearly the same although different methods make them. One hands
+/// over to the other almost unnoticed, so this links two groups that turn into each other.
+const BRIDGES: [[InstrumentId; 2]; 2] = [
+    [InstrumentId::LongPluck, InstrumentId::SinePluck],
+    [InstrumentId::SlowAnalogue, InstrumentId::Velvet],
+];
+
+/// Time in which one instrument turns into another that it resembles.
+pub(crate) const MORPH: u64 = seconds(3 * 60);
 
 /// A synthesis method that is playing.
 ///
 /// All of its state must be serialized, because a snapshot copies it, except caches that can be
 /// computed again. It must not allocate memory after it is created.
 pub trait Instrument {
-    /// Starts a note on the next sample rendered. The note keeps the envelope and harmonics that
-    /// the profile has at this moment.
+    /// Starts a note on the next sample rendered. [`Profile`] says what the note keeps of it.
     fn note_on(&mut self, note: Note, profile: &Profile, music: &Music);
 
     /// Releases a note. A note the instrument is not playing is ignored: after a change of
@@ -127,11 +143,87 @@ pub enum InstrumentId {
     BreathingOrgan,
     /// The soft reed, which comes and goes in the same way.
     BreathingReed,
+    /// A bass from a sawtooth behind a filter that closes softly.
+    Velvet,
+    /// A bass from a pulse that slowly gets wider and narrower.
+    Reedy,
+    /// A dark sawtooth that glides from note to note.
+    GlidingString,
+    /// A soft string that is plucked slowly and rings on.
+    LongPluck,
+    /// The long pluck as a single tone, which carries a phrase from note to note.
+    SinePluck,
+    /// A bass from a dark sawtooth that closes slowly.
+    SlowAnalogue,
+    /// A quiet piano with felt on its strings.
+    FeltPiano,
+    /// A plucked double bass.
+    Upright,
+    /// Pads like those of an old string machine.
+    SoftStrings,
+    /// Pads of flutes with a little breath.
+    BreathFlutes,
+    /// A drone from a bowl that is rubbed along its rim, almost a sine.
+    RubbedBowl,
+    /// A vibraphone with soft mallets.
+    SoftVibes,
+    /// A struck metal bowl that rings for long.
+    SingingBowl,
+    /// A bass string muted by the palm, short and round.
+    Palmed,
+    /// A drone from a stopped organ pipe, with odd harmonics only.
+    HollowPipe,
+    /// An electric piano.
+    SoftTines,
+    /// Noise as tones of a wind harp, which take turns.
+    Aeolian,
+    /// Plucked metal tongues.
+    ThumbPiano,
+    /// A round bass for long notes that gets darker as it fades.
+    WarmSub,
+    /// The low end of an electric piano, for plucked patterns.
+    LowTines,
+    /// A bass for long notes from a square wave.
+    Hollow,
+    /// Dark air, as from another room, that shifts like wind.
+    NightAir,
+    /// Noise as a thin, soft shimmer.
+    Frost,
+    /// A drone with breath around it, like that of a bottle.
+    BlownBottle,
+    /// A drone from a string whose overtones come forward one after the other.
+    HummingString,
+    /// Pads like clarinets from afar.
+    HollowWood,
+    /// The rim of a glass, which swells softly.
+    RubbedGlass,
+    /// Short, warm bars of wood.
+    Rosewood,
+    /// A string plucked in its middle, with odd harmonics only.
+    HollowHarp,
+    /// A clarinet that glides from note to note.
+    HollowGlide,
+    /// Noise that changes its color slowly, like wind far away.
+    FarWind,
+    /// A frame drum played with the fingers.
+    SkinDrums,
+    /// An old drum machine, as if through a wall.
+    SoftMachine,
+    /// Pads from a pulse wave whose width drifts.
+    DriftingPulse,
+    /// Pads like soft horns from afar.
+    DistantHorns,
+    /// An electric piano whose tines swing in front of pickups.
+    ElectricPiano,
+    /// An upright piano with a strip of felt in front of its strings, heard from close by.
+    FeltUpright,
+    /// A grand piano, played softly.
+    GrandPiano,
 }
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 58] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -152,6 +244,44 @@ impl InstrumentId {
         Self::WoodDrums,
         Self::BreathingOrgan,
         Self::BreathingReed,
+        Self::Velvet,
+        Self::Reedy,
+        Self::GlidingString,
+        Self::LongPluck,
+        Self::SinePluck,
+        Self::SlowAnalogue,
+        Self::FeltPiano,
+        Self::Upright,
+        Self::SoftStrings,
+        Self::BreathFlutes,
+        Self::RubbedBowl,
+        Self::SoftVibes,
+        Self::SingingBowl,
+        Self::Palmed,
+        Self::HollowPipe,
+        Self::SoftTines,
+        Self::Aeolian,
+        Self::ThumbPiano,
+        Self::WarmSub,
+        Self::LowTines,
+        Self::Hollow,
+        Self::NightAir,
+        Self::Frost,
+        Self::BlownBottle,
+        Self::HummingString,
+        Self::HollowWood,
+        Self::RubbedGlass,
+        Self::Rosewood,
+        Self::HollowHarp,
+        Self::HollowGlide,
+        Self::FarWind,
+        Self::SkinDrums,
+        Self::SoftMachine,
+        Self::DriftingPulse,
+        Self::DistantHorns,
+        Self::ElectricPiano,
+        Self::FeltUpright,
+        Self::GrandPiano,
     ];
 
     /// What the instrument is made of.
@@ -178,6 +308,44 @@ impl InstrumentId {
             Self::WoodDrums => &drums::WOOD_DRUMS,
             Self::BreathingOrgan => &drone::BREATHING_ORGAN,
             Self::BreathingReed => &drone::BREATHING_REED,
+            Self::Velvet => &bass::VELVET,
+            Self::Reedy => &bass::REEDY,
+            Self::GlidingString => &leads::GLIDING_STRING,
+            Self::LongPluck => &leads::LONG_PLUCK,
+            Self::SinePluck => &leads::SINE_PLUCK,
+            Self::SlowAnalogue => &bass::SLOW_ANALOGUE,
+            Self::FeltPiano => &leads::FELT_PIANO,
+            Self::Upright => &bass::UPRIGHT,
+            Self::SoftStrings => &pads::SOFT_STRINGS,
+            Self::BreathFlutes => &pads::BREATH_FLUTES,
+            Self::RubbedBowl => &drone::RUBBED_BOWL,
+            Self::SoftVibes => &bells::SOFT_VIBES,
+            Self::SingingBowl => &bells::SINGING_BOWL,
+            Self::Palmed => &bass::PALMED,
+            Self::HollowPipe => &drone::HOLLOW_PIPE,
+            Self::SoftTines => &leads::SOFT_TINES,
+            Self::Aeolian => &tuned_noise::AEOLIAN,
+            Self::ThumbPiano => &leads::THUMB_PIANO,
+            Self::WarmSub => &bass::WARM_SUB,
+            Self::LowTines => &bass::LOW_TINES,
+            Self::Hollow => &bass::HOLLOW,
+            Self::NightAir => &tuned_noise::NIGHT_AIR,
+            Self::Frost => &tuned_noise::FROST,
+            Self::BlownBottle => &drone::BLOWN_BOTTLE,
+            Self::HummingString => &drone::HUMMING_STRING,
+            Self::HollowWood => &pads::HOLLOW_WOOD,
+            Self::RubbedGlass => &bells::RUBBED_GLASS,
+            Self::Rosewood => &bells::ROSEWOOD,
+            Self::HollowHarp => &leads::HOLLOW_HARP,
+            Self::HollowGlide => &leads::HOLLOW_GLIDE,
+            Self::FarWind => &noise::FAR_WIND,
+            Self::SkinDrums => &drums::SKIN_DRUMS,
+            Self::SoftMachine => &drums::SOFT_MACHINE,
+            Self::DriftingPulse => &pads::DRIFTING_PULSE,
+            Self::DistantHorns => &pads::DISTANT_HORNS,
+            Self::ElectricPiano => &electric_piano::ELECTRIC_PIANO,
+            Self::FeltUpright => &leads::FELT_UPRIGHT,
+            Self::GrandPiano => &leads::GRAND_PIANO,
         }
     }
 
@@ -187,37 +355,54 @@ impl InstrumentId {
         let profile = &self.definition().profile;
         let after = |time: SampleTime, seconds: f32| time + (seconds * SAMPLE_RATE as f32) as u64;
         match self.build() {
-            AnyInstrument::Struck(_) => end.max(after(start, struck::ring_time(profile))),
+            AnyInstrument::Struck(_) | AnyInstrument::Piano(_) => {
+                end.max(after(start, struck::ring_time(profile)))
+            }
             _ => after(end, profile.release),
         }
     }
 
     /// Whether one of the two can turn into the other while it plays: both work the same way, both
-    /// hold their notes or neither does, and their partials differ in strength only. A kit cannot,
-    /// because there is nothing between a drum and another one.
+    /// hold their notes or neither does, and a partial that they share goes on while others give
+    /// way to each other. A gliding tone may also come to hold its notes, because only the style of
+    /// a bass depends on that. A kit cannot, because there is nothing between a drum and another
+    /// one.
     #[must_use]
     pub fn resembles(self, other: Self) -> bool {
-        /// Halfway between a slow sway and a wide band of noise lies a tremble.
-        const SLOW: f32 = 1.0;
         let [a, b] = [self, other].map(Self::definition);
-        let same_method = discriminant(&self.build()) == discriminant(&other.build());
+        let method = self.build();
+        let same_method = discriminant(&method) == discriminant(&other.build());
         let mut partials = a.profile.partials.iter().zip(&b.profile.partials);
-        let same_ratios = partials
-            .all(|(a, b)| a.level <= 0.0 || b.level <= 0.0 || (a.ratio - b.ratio).abs() < 1e-3);
+        let share_one =
+            partials.any(|(a, b)| a.is_heard() && b.is_heard() && same_ratio(a.ratio, b.ratio));
         same_method
+            && a.element == b.element
             && a.element != Element::Percussion
-            && same_ratios
-            && (a.profile.sustain > 0.0) == (b.profile.sustain > 0.0)
+            // The two kinds of tuned noise can sound together.
+            && (share_one || matches!(method, AnyInstrument::TunedNoise(_)))
+            && ((a.profile.sustain > 0.0) == (b.profile.sustain > 0.0)
+                || matches!(method, AnyInstrument::Gliding(_)))
             && a.effects == b.effects
-            && a.profile.detune.max(b.profile.detune) < SLOW
+    }
+
+    /// Whether the change from one of the two to the other is a small one: it
+    /// [`resembles`](Self::resembles) the other, or there is a bridge between them.
+    #[must_use]
+    pub fn leads_to(self, other: Self) -> bool {
+        self.resembles(other)
+            || BRIDGES
+                .iter()
+                .any(|&[a, b]| [[a, b], [b, a]].contains(&[self, other]))
     }
 
     /// Creates the instrument, silent.
     #[must_use]
     pub fn build(self) -> AnyInstrument {
         match self {
-            Self::Brown => AnyInstrument::Noise(Noise::default()),
-            Self::Airy | Self::Glassy => AnyInstrument::TunedNoise(TunedNoise::default()),
+            Self::Brown | Self::FarWind => AnyInstrument::Noise(Noise::default()),
+            Self::Airy | Self::Glassy | Self::Aeolian | Self::NightAir | Self::Frost => {
+                AnyInstrument::TunedNoise(TunedNoise::default())
+            }
             Self::SlowOrgan
             | Self::SoftReed
             | Self::WarmAnalogue
@@ -226,14 +411,47 @@ impl InstrumentId {
             | Self::Rubber
             | Self::Sub
             | Self::BreathingOrgan
-            | Self::BreathingReed => AnyInstrument::Harmonic(Harmonic::default()),
-            Self::SmallGlass | Self::Bronze | Self::SoftPluck => {
-                AnyInstrument::Struck(Struck::default())
+            | Self::BreathingReed
+            | Self::SlowAnalogue
+            | Self::Upright
+            | Self::SoftStrings
+            | Self::BreathFlutes
+            | Self::RubbedBowl
+            | Self::Palmed
+            | Self::HollowPipe
+            | Self::WarmSub
+            | Self::LowTines
+            | Self::Hollow
+            | Self::BlownBottle
+            | Self::HummingString
+            | Self::HollowWood
+            | Self::DriftingPulse
+            | Self::DistantHorns => AnyInstrument::Harmonic(Harmonic::default()),
+            Self::SmallGlass
+            | Self::Bronze
+            | Self::SoftPluck
+            | Self::LongPluck
+            | Self::FeltPiano
+            | Self::SoftVibes
+            | Self::SingingBowl
+            | Self::SoftTines
+            | Self::ThumbPiano
+            | Self::RubbedGlass
+            | Self::Rosewood
+            | Self::HollowHarp
+            | Self::ElectricPiano => AnyInstrument::Struck(Struck::default()),
+            Self::GlidingSine | Self::SinePluck => AnyInstrument::Gliding(Gliding::default()),
+            Self::Velvet | Self::Reedy => AnyInstrument::Subtractive(Subtractive::polyphonic()),
+            Self::GlidingString | Self::HollowGlide => {
+                AnyInstrument::Subtractive(Subtractive::gliding())
             }
-            Self::GlidingSine => AnyInstrument::Gliding(Gliding::default()),
-            Self::FeltDrums | Self::HandDrums | Self::PaperDrums | Self::WoodDrums => {
-                AnyInstrument::Drums(Drums::default())
-            }
+            Self::FeltDrums
+            | Self::HandDrums
+            | Self::PaperDrums
+            | Self::WoodDrums
+            | Self::SkinDrums
+            | Self::SoftMachine => AnyInstrument::Drums(Drums::default()),
+            Self::FeltUpright | Self::GrandPiano => AnyInstrument::Piano(Piano::default()),
         }
     }
 }
@@ -259,6 +477,10 @@ pub enum AnyInstrument {
     Gliding(Gliding),
     /// Struck drums and a brush.
     Drums(Drums),
+    /// Waveforms behind a filter that moves.
+    Subtractive(Subtractive),
+    /// Strings that hammers strike.
+    Piano(Piano),
 }
 
 impl AnyInstrument {
@@ -272,6 +494,8 @@ impl AnyInstrument {
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
             Self::Drums(drums) => drums,
+            Self::Subtractive(subtractive) => subtractive,
+            Self::Piano(piano) => piano,
         }
     }
 
@@ -284,6 +508,8 @@ impl AnyInstrument {
             Self::Struck(struck) => struck,
             Self::Gliding(gliding) => gliding,
             Self::Drums(drums) => drums,
+            Self::Subtractive(subtractive) => subtractive,
+            Self::Piano(piano) => piano,
         }
     }
 }
@@ -362,19 +588,46 @@ impl From<InstrumentSet> for Vec<InstrumentId> {
 
 #[cfg(test)]
 mod tests {
-    use super::{testing::Player, *};
-    use crate::audio::{BLOCK, StereoBlock};
+    use std::{array, sync::OnceLock};
 
-    /// The instruments that hold their notes until they are released.
-    fn held() -> impl Iterator<Item = InstrumentId> {
-        let struck = |element| {
-            matches!(
-                element,
-                Element::Bells | Element::Leads | Element::Percussion
-            )
-        };
-        let every = InstrumentId::ALL.into_iter();
-        every.filter(move |id| !struck(id.definition().element))
+    use super::{testing::Player, *};
+    use crate::{
+        audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
+        harmony::Pitch,
+        test_sound::{Recording, each, level_at, spectrum},
+    };
+
+    /// Whether an instrument plays an element that holds its notes until they are released.
+    fn is_held(id: InstrumentId) -> bool {
+        !matches!(
+            id.definition().element,
+            Element::Bells | Element::Leads | Element::Percussion
+        )
+    }
+
+    /// Whether its notes keep a level until they are released.
+    fn is_steady(id: InstrumentId) -> bool {
+        let is_struck = matches!(
+            id.build(),
+            AnyInstrument::Struck(_) | AnyInstrument::Piano(_) | AnyInstrument::Drums(_)
+        );
+        !is_struck && id.definition().profile.sustain > 0.0
+    }
+
+    fn every(is_meant: fn(InstrumentId) -> bool) -> impl Iterator<Item = InstrumentId> {
+        InstrumentId::ALL
+            .into_iter()
+            .filter(move |&id| is_meant(id))
+    }
+
+    /// Whether it is noise in bands so wide that its level is a little uneven.
+    fn is_air(id: InstrumentId) -> bool {
+        let is_wide = || id.definition().profile.partials[0].is_heard();
+        match id.definition().element {
+            Element::Noise => true,
+            Element::TunedNoise => is_wide(),
+            _ => false,
+        }
     }
 
     /// Seconds after its release in which every held note must be silent.
@@ -385,6 +638,8 @@ mod tests {
         match element {
             Element::Pads => &[53, 57, 60, 64],
             Element::Drone => &[50, 57],
+            Element::Bells => &[69, 74],
+            Element::Leads => &[69],
             _ => &[38],
         }
     }
@@ -407,81 +662,346 @@ mod tests {
     }
 
     #[test]
-    fn plucked_basses_are_as_loud_as_held_instruments() {
-        for id in held().filter(|id| id.definition().profile.sustain <= 0.0) {
-            // Their notes fade by themselves, so they count from the start.
-            assert_is_usual(id, playing(id).play(1.0).loudness());
+    fn drift_stays_where_settings_make_sense() {
+        for id in InstrumentId::ALL {
+            let Definition { profile, drift, .. } = id.definition();
+            // Beyond 1 a swell would turn its partial upside down, and below 0 make it louder.
+            assert!(profile.motion + drift.motion <= 1.0, "{id:?}");
+            assert!(profile.motion >= drift.motion, "{id:?}");
+            // Below zero the filter would be open on the first beat, where the bass comes in.
+            assert!(profile.tide >= drift.tide, "{id:?}");
         }
     }
 
-    fn assert_is_usual(id: InstrumentId, loudness: f32) {
-        assert!((-24.5..-21.5).contains(&loudness), "{id:?}: {loudness}");
+    #[test]
+    fn notes_that_fade_are_as_loud_as_others_of_their_kind() {
+        let fading = InstrumentId::ALL.into_iter().filter(|&id| {
+            let element = id.definition().element;
+            matches!(element, Element::Bells | Element::Leads)
+                || element == Element::Bass && !is_steady(id)
+        });
+        each(fading, |id| {
+            const PHRASE: [u8; 6] = [69, 72, 77, 74, 69, 72];
+            let is_struck = matches!(
+                id.build(),
+                AnyInstrument::Struck(_) | AnyInstrument::Piano(_)
+            );
+            // Shorter notes have to be stronger to seem as loud. Gliding ones last the longest.
+            let (usual, pitches, pause) = match id.definition().element {
+                Element::Bass => (-19.7, [38, 45, 33, 38, 41, 36], 1.0),
+                Element::Bells => (-16.5, [69, 74, 77, 65, 76, 81], 4.5),
+                _ if is_struck => (-19.2, PHRASE, 1.0),
+                _ => (-21.5, PHRASE, 2.0),
+            };
+            let definition = id.definition();
+            let [as_it_is, low, high] = [0.0, -1.0, 1.0].map(|place| {
+                let mut player = Player::new(id);
+                player.profile = definition.profile.drifted(&definition.drift, |_, _| place);
+                let heard = pitches.iter().fold(Recording::default(), |heard, &pitch| {
+                    player.press(pitch);
+                    heard.then(player.play(pause))
+                });
+                heard.loudest() - usual
+            });
+            println!("{id:?}: {as_it_is:+.1} dB, with its drift {low:+.1} and {high:+.1}");
+            assert!(as_it_is.abs() < 1.0, "{id:?}: {as_it_is} dB");
+            // The attack of a note that fades by itself also decides how loud it gets.
+            for drifted in [low, high] {
+                let louder = drifted - as_it_is;
+                assert!(louder.abs() < 1.2, "{id:?}: {louder} dB");
+            }
+        });
     }
 
     #[test]
     fn only_alike_instruments_turn_into_each_other() {
-        use InstrumentId::{BreathingOrgan, BreathingReed, Round, SlowOrgan, SoftReed, Sub};
-        let groups = [
-            &[SlowOrgan, SoftReed, BreathingOrgan, BreathingReed][..],
-            &[Round, Sub],
-        ];
+        use InstrumentId::{
+            FeltUpright, GlidingSine, GlidingString, GrandPiano, HollowGlide, Reedy, SinePluck,
+            Velvet,
+        };
+        // Those of other elements are all alike, but not one kit is like another.
+        let kind = |id: InstrumentId| {
+            let is_plucked = id.definition().element == Element::Bass && !is_steady(id);
+            match id {
+                GlidingSine | SinePluck => 1,
+                GlidingString | HollowGlide => 2,
+                Velvet | Reedy => 3,
+                FeltUpright | GrandPiano => 5,
+                _ if is_plucked => 4,
+                _ => 0,
+            }
+        };
         for a in InstrumentId::ALL {
-            for b in InstrumentSet::all_for(a.definition().element).iter() {
-                let alike = groups
-                    .iter()
-                    .any(|all| all.contains(&a) && all.contains(&b));
-                assert!(a == b || a.resembles(b) == alike, "{a:?} {b:?}");
+            let element = a.definition().element;
+            for b in InstrumentSet::all_for(element).without(a).iter() {
+                let alike = element != Element::Percussion && kind(a) == kind(b);
+                assert_eq!(a.resembles(b), alike, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    /// Every pair of instruments that can turn into each other.
+    fn morphs() -> impl Iterator<Item = [InstrumentId; 2]> {
+        let pairs = InstrumentId::ALL
+            .into_iter()
+            .flat_map(|a| InstrumentId::ALL.map(|b| [a, b]));
+        pairs.filter(|&[a, b]| (a as u8) < b as u8 && a.resembles(b))
+    }
+
+    /// A profile in which nothing moves by itself, so that only the way to another one counts.
+    fn still(id: InstrumentId) -> Profile {
+        let profile = id.definition().profile;
+        Profile {
+            motion: 0.0,
+            tide: 0.0,
+            gusts: 0.0,
+            waves: Waves {
+                movement: 0.0,
+                ..profile.waves
+            },
+            ..profile
+        }
+    }
+
+    /// How loud the ear finds each third of an octave from 40 Hz, about.
+    fn colors(heard: &Recording) -> [f64; 30] {
+        const LENGTH: usize = 1 << 14;
+        let mut powers = [0.0; 30];
+        for part in heard.left.as_chunks::<LENGTH>().0.iter().step_by(4) {
+            for (bin, power) in spectrum(part).into_iter().enumerate() {
+                let hertz = bin as f64 * f64::from(SAMPLE_RATE) / LENGTH as f64;
+                let third = ((hertz / 40.0).log2() * 3.0).floor();
+                if (0.0..30.0).contains(&third) {
+                    powers[third as usize] += power;
+                }
+            }
+        }
+        powers.map(|power| power.powf(0.23))
+    }
+
+    /// How differently two sounds are colored, from 0 to 2.
+    fn distance(a: &[f64; 30], b: &[f64; 30]) -> f64 {
+        let apart: f64 = a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum();
+        2.0 * apart / a.iter().chain(b).sum::<f64>()
+    }
+
+    /// What the ear notices about a held or a struck sound that does not change.
+    struct Impression {
+        loudness: f32,
+        colors: [f64; 30],
+        tremble: f64,
+    }
+
+    impl Impression {
+        /// Of an instrument as it is with this profile.
+        fn of(id: InstrumentId, profile: &Profile) -> Self {
+            let mut player = Player::new(id);
+            player.profile = *profile;
+            for &pitch in chord(id.definition().element) {
+                player.press(pitch);
+            }
+            if is_held(id) {
+                player.play(profile.attack * 2.5);
+            }
+            // Noise takes longer to show its level.
+            let is_noise = matches!(
+                id.definition().element,
+                Element::Noise | Element::TunedNoise
+            );
+            let heard = player.play(if is_noise { 60.0 } else { 11.0 });
+            Self {
+                loudness: heard.loudness(),
+                colors: colors(&heard),
+                tremble: heard.tremble(),
             }
         }
     }
 
     #[test]
-    fn instrument_on_the_way_to_another_is_as_loud() {
-        use InstrumentId::{BreathingOrgan, BreathingReed, Round, SlowOrgan, SoftReed, Sub};
-        let pairs = [
-            (SlowOrgan, SoftReed),
-            (BreathingOrgan, BreathingReed),
-            (Round, Sub),
-        ];
-        for (from, to) in pairs {
-            let [from_profile, to_profile] = [from, to].map(|id| id.definition().profile);
-            let loudness = [0.0, 0.25, 0.5, 0.75, 1.0].map(|progress| {
-                let mut player = playing(from);
-                player.profile = from_profile.blend(&to_profile, progress);
-                player.play(player.profile.attack * 2.5);
-                player.play(60.0).loudness()
+    fn every_morph_is_even_from_end_to_end() {
+        // An instrument is at the end of many ways.
+        let ends = InstrumentId::ALL.map(|_| OnceLock::new());
+        let end =
+            |id: InstrumentId| ends[id as usize].get_or_init(|| Impression::of(id, &still(id)));
+        each(morphs(), |[id, other]| {
+            // Struck partials give way to each other one by one, which only smaller steps can follow.
+            let steps = if is_held(id) { 4 } else { 8 };
+            let [from, to] = [id, other].map(still);
+            let between = (1..steps).map(|step| step as f32 / steps as f32);
+            let between: Vec<_> = between
+                .map(|progress| Impression::of(id, &from.blend(&to, progress)))
+                .collect();
+            let mut way = vec![end(id)];
+            way.extend(&between);
+            way.push(end(other));
+
+            let loudness: Vec<_> = way.iter().map(|heard| heard.loudness).collect();
+            let rise = (loudness[steps] - loudness[0]) / steps as f32;
+            let uneven = (0..=steps).map(|step| loudness[0] + rise * step as f32 - loudness[step]);
+            let uneven = uneven.fold(0.0, |most: f32, off| most.max(off.abs()));
+            let apart = way
+                .windows(2)
+                .map(|pair| distance(&pair[0].colors, &pair[1].colors));
+            let largest = apart.fold(0.0, f64::max);
+            let whole = distance(&way[0].colors, &way[steps].colors);
+            let tremble = way.iter().map(|heard| heard.tremble).fold(0.0, f64::max);
+            println!(
+                "{id:?} to {other:?}: {uneven:.1} dB off, {largest:.2} of {whole:.2} in one step, \
+                 tremble {tremble:.3}"
+            );
+            assert!(uneven < 1.5, "{id:?} to {other:?}: {loudness:?}");
+            // Breath or a band that comes from silence is noticed early, however evenly it grows.
+            // Pairs that differ much may therefore take more than others in one step.
+            assert!(largest < 0.4_f64.max(whole * 0.65), "{id:?} to {other:?}");
+            let has_breath = from.air > 0.0 || to.air > 0.0;
+            let limit = if has_breath { 0.03 } else { 0.025 };
+            assert!(tremble < limit, "{id:?} to {other:?}");
+        });
+    }
+
+    #[test]
+    fn bells_differ_in_color_where_a_chord_has_no_third() {
+        // The harmony then leaves few places for their upper partials, which it moves.
+        let heard = InstrumentSet::all_for(Element::Bells).iter().map(|id| {
+            let mut player = Player::new(id);
+            let phrase = [69, 74, 77, 65, 76, 81].into_iter();
+            let heard = phrase.fold(Recording::default(), |heard, pitch| {
+                player.press(pitch);
+                heard.then(player.play(2.0))
             });
-            println!("{from:?} to {to:?}: {loudness:?}");
-            let quietest = loudness.iter().copied().fold(f32::MAX, f32::min);
-            let loudest = loudness.iter().copied().fold(f32::MIN, f32::max);
-            assert!(loudest - quietest < 1.5, "{from:?} to {to:?}: {loudness:?}");
+            (id, colors(&heard))
+        });
+        let heard: Vec<_> = heard.collect();
+        for (index, (a, of_a)) in heard.iter().enumerate() {
+            for (b, of_b) in &heard[..index] {
+                let apart = distance(of_a, of_b);
+                println!("{a:?} and {b:?}: {apart:.2}");
+                assert!(apart > 0.2, "{a:?} and {b:?}: {apart}");
+            }
         }
     }
 
     #[test]
-    fn held_instruments_are_equally_loud_and_drift_changes_little_of_that() {
-        for id in held().filter(|id| id.definition().profile.sustain > 0.0) {
+    fn two_sides_of_a_bridge_sound_nearly_the_same() {
+        /// Seconds of each stretch that is compared, just enough for [`colors`], and how many follow
+        /// a strike. By then a pluck is about 20 dB quieter.
+        const STRETCH: f32 = 0.342;
+        const STRETCHES: usize = 8;
+        /// Up to E5. The highest leads fade a little differently.
+        const HIGH: u8 = 76;
+        for pair in BRIDGES {
+            let pitches = match pair[0].definition().element {
+                Element::Bass => [31, 35, 38, 43],
+                _ => [60, 67, 76, 79],
+            };
+            for pitch in pitches {
+                let [mut one, mut other] = pair.map(Player::new);
+                one.press(pitch);
+                other.press(pitch);
+                let apart: f64 = (0..STRETCHES)
+                    .map(|_| distance(&colors(&one.play(STRETCH)), &colors(&other.play(STRETCH))))
+                    .sum();
+                let apart = apart / STRETCHES as f64;
+                println!("{pair:?} at {pitch}: {apart:.2}");
+                let limit = if pitch > HIGH { 0.2 } else { 0.15 };
+                assert!(apart < limit, "{pair:?} at {pitch}: {apart}");
+            }
+        }
+    }
+
+    #[test]
+    fn note_held_through_a_morph_ends_like_one_that_starts_after_it() {
+        const STEPS: usize = 700;
+        let steady = morphs().filter(|&[a, b]| is_steady(a) && is_steady(b));
+        each(steady, |[id, other]| {
+            let [from, to] = [id, other].map(still);
+            let mut player = playing(id);
+            player.profile = from;
+            player.play(from.attack * 2.5);
+            let mut largest: f32 = 0.0;
+            for step in 1..=STEPS {
+                let before = player.profile.partials;
+                player.profile = match step {
+                    STEPS => to,
+                    _ => from.blend(&to, step as f32 / STEPS as f32),
+                };
+                for (a, b) in before.iter().zip(&player.profile.partials) {
+                    let is_same = same_ratio(a.ratio, b.ratio);
+                    // One that gives way to another has to be silent by then.
+                    let kept = if is_same { b.level } else { 0.0 };
+                    largest = largest.max((a.level - kept).abs());
+                }
+                // The level of a note follows as slowly as the note decays, so it catches up later.
+                player.play(0.01);
+            }
+            let mut fresh = playing(other);
+            fresh.profile = to;
+            fresh.music = player.music;
+            let [along, fresh] = [&mut player, &mut fresh].map(|player| {
+                player.play(to.attack * 2.5 + 5.0);
+                player.play(10.0)
+            });
+            let louder = along.loudness() - fresh.loudness();
+            println!("{id:?} to {other:?}: {louder:.2} dB, partials by {largest:.4} at once");
+            assert!(louder.abs() < 0.5, "{id:?} to {other:?}: {louder} dB");
+            assert!(largest < 0.01, "{id:?} to {other:?} clicks");
+        });
+    }
+
+    /// How far the loudness of a minute usually moves within five seconds, in decibels.
+    fn movement(heard: &Recording) -> f32 {
+        const MOMENT: f32 = 0.4;
+        let mut ranges: [f32; 12] = array::from_fn(|stretch| {
+            let start = stretch as f32 * 5.0;
+            let moments = (0..12).map(|moment| {
+                let start = start + moment as f32 * MOMENT;
+                heard.between(start, start + MOMENT).loudness()
+            });
+            let (quietest, loudest) = moments.fold((f32::MAX, f32::MIN), |(low, high), moment| {
+                (low.min(moment), high.max(moment))
+            });
+            loudest - quietest
+        });
+        ranges.sort_by(f32::total_cmp);
+        ranges[ranges.len() / 2]
+    }
+
+    #[test]
+    fn held_notes_are_equally_loud_and_as_steady_on_one_speaker() {
+        each(every(is_held).filter(|&id| is_steady(id)), |id| {
+            let definition = id.definition();
             let [usual, low, high] = [0.0, -1.0, 1.0].map(|place| {
                 let mut player = playing(id);
-                let definition = id.definition();
                 player.profile = definition.profile.drifted(&definition.drift, |_, _| place);
                 player.play(player.profile.attack * 2.5);
-                let heard = player.play(60.0);
-                let depth = heard.tremble();
-                assert!(depth < 0.025, "{id:?} at {place}: {depth}");
-                heard.loudness()
+                player.play(60.0)
             });
-            assert_is_usual(id, usual);
+            let tremble = [&usual, &low, &high].map(Recording::tremble);
+            let tremble = tremble.into_iter().fold(0.0, f64::max);
+            let [both, one] = [&usual, &usual.mono()].map(movement);
+            let [usual, low, high] = [usual, low, high].map(|heard| heard.loudness());
+            println!(
+                "{id:?}: {usual:.1} LUFS, with its drift {:+.1} and {:+.1}, tremble {tremble:.3}, \
+                 moves by {both:.1} dB on two speakers and {one:.1} on one",
+                low - usual,
+                high - usual
+            );
+            assert!((-24.5..-21.5).contains(&usual), "{id:?}: {usual} LUFS");
             for loudness in [low, high] {
                 let louder = loudness - usual;
                 assert!(louder.abs() < 1.2, "{id:?}: {louder} dB");
             }
-        }
+            assert!(tremble < 0.03, "{id:?}: {tremble}");
+            // The two sides of noise differ by chance, so one speaker shows more of its waves.
+            if matches!(definition.element, Element::Pads | Element::Drone) {
+                assert!(one < both + 1.0, "{id:?}: {both} {one}");
+            }
+        });
     }
 
     #[test]
     fn notes_fade_in_and_out_and_leave_silence() {
-        for id in held() {
+        each(every(is_held), |id| {
             let mut player = playing(id);
             let Profile {
                 attack, release, ..
@@ -500,45 +1020,87 @@ mod tests {
             player.play(TAIL - release);
             assert!(player.is_silent(), "{id:?} still sounds after {TAIL} s");
             assert!(player.play(0.1).peak() <= 0.0, "{id:?}");
-        }
+        });
     }
 
     #[test]
     fn tones_never_tremble() {
-        let steady = held().filter(|id| {
-            let profile = id.definition().profile;
-            profile.detune < 1.0
-                && profile.sustain > 0.0
-                && id.definition().element != Element::Noise
-        });
-        for id in steady {
+        // Air is steady enough as a whole, which another test checks.
+        each(every(is_steady).filter(|&id| !is_air(id)), |id| {
             let mut player = Player::new(id);
             player.press(57);
             player.play(player.profile.attack * 2.5);
-            let depth = player.play(20.0).tremble();
-            assert!(depth < 0.02, "{id:?}: {depth}");
-        }
+            // Breath moves a little by chance, which evens out in a longer stretch.
+            let has_breath = player.profile.air > 0.0;
+            let (seconds, limit) = if has_breath {
+                (60.0, 0.03)
+            } else {
+                (20.0, 0.02)
+            };
+            let depth = player.play(seconds).tremble();
+            println!("{id:?}: {depth:.3}");
+            assert!(depth < limit, "{id:?}: {depth}");
+        });
+    }
+
+    #[test]
+    fn upper_harmonics_of_a_chord_do_not_flutter() {
+        // Harmonics of different notes that nearly meet, as those of a fifth do, beat against each
+        // other. High notes and an open filter bring that out.
+        let chords = every(is_held).flat_map(|id| {
+            let chords: &[&[u8]] = match id.definition().element {
+                Element::Pads => &[&[50, 55, 64, 69], &[50, 59, 64, 69]],
+                Element::Drone => &[&[59, 66]],
+                _ => &[],
+            };
+            chords.iter().map(move |chord| (id, *chord))
+        });
+        each(chords, |(id, chord)| {
+            let mut player = Player::new(id);
+            player.profile.brightness = 0.8;
+            for &pitch in chord {
+                player.press(pitch);
+            }
+            player.play(player.profile.attack * 2.5);
+            let depth = player.play(20.0).flutter();
+            println!("{id:?} {chord:?}: {depth:.3}");
+            assert!(depth < 0.03, "{id:?} {chord:?}: {depth}");
+        });
     }
 
     #[test]
     fn restored_instrument_continues_exactly_and_is_small() {
-        for id in InstrumentId::ALL {
+        // Halfway to another one, a noise plays both of its kinds of bands.
+        let halfway = InstrumentId::ALL.into_iter().filter_map(|id| {
+            let others = InstrumentSet::all_for(id.definition().element).without(id);
+            let other = others.iter().find(|&other| id.resembles(other))?;
+            Some([id, other])
+        });
+        let every = InstrumentId::ALL.map(|id| [id, id]);
+        each(every.into_iter().chain(halfway), |[id, other]| {
+            let [from, to] = [id, other].map(|id| &id.definition().profile);
+            let mut profile = from.blend(to, 0.5);
+            // Voices then differ in every instrument that can set them apart, and breathe.
+            profile.tolerance = 1.0;
+            profile.air = 0.5;
             let mut player = playing(id);
+            player.profile = profile;
             player.play(player.profile.attack);
             let bytes = postcard::to_allocvec(&player.instrument).expect("it can be written");
             assert!(bytes.len() < 20_000, "{id:?}: {} bytes", bytes.len());
             let mut restored = playing(id);
+            restored.profile = profile;
             restored.instrument = postcard::from_bytes(&bytes).expect("it can be read");
             restored.music = player.music;
             let (original, restored) = (player.play(1.0), restored.play(1.0));
             assert!(original.left == restored.left, "{id:?}");
             assert!(original.right == restored.right, "{id:?}");
-        }
+        });
     }
 
     #[test]
     fn extreme_settings_stay_bounded() {
-        for id in InstrumentId::ALL {
+        each(InstrumentId::ALL, |id| {
             for brightness in [0.0, 1.0] {
                 let mut player = Player::new(id);
                 player.profile.brightness = brightness;
@@ -551,7 +1113,7 @@ mod tests {
                     assert!(peak < 2.5, "{id:?}, round {round}: {peak}");
                 }
             }
-        }
+        });
     }
 
     #[test]
@@ -562,10 +1124,95 @@ mod tests {
             let allocations = allocation_counter::measure(|| {
                 player.press(60);
                 let instrument = player.instrument.get_mut();
-                instrument.render(&player.profile, &player.music, block.slice_mut(0..BLOCK));
+                instrument.render(
+                    &player.profile,
+                    &player.music,
+                    block.slice_mut(0..BLOCK, BLOCK),
+                );
                 player.release(60);
             });
             assert_eq!(allocations.count_total, 0, "{id:?}");
+        }
+    }
+
+    /// Power in the octaves from 44 Hz up to 11 kHz that the rate has room for, in decibels.
+    fn octaves(id: InstrumentId, rate: Rate) -> Vec<f64> {
+        let mut player = Player::new(id).at_rate(rate);
+        let mut heard = Recording::default();
+        let element = id.definition().element;
+        // Noise takes longer to show its level.
+        let seconds = if element == Element::Noise { 30.0 } else { 3.0 };
+        for _ in 0..4 {
+            for &pitch in chord(element) {
+                player.press(pitch);
+            }
+            heard = heard.then(player.play(seconds));
+        }
+        // They last equally long at every rate, so that they cut the notes in the same places.
+        let part = (1 << 15) * rate.hertz() as usize / SAMPLE_RATE as usize;
+        let mut power = vec![0.0; part / 2];
+        for samples in heard.left.chunks_exact(part) {
+            for (sum, bin) in power.iter_mut().zip(spectrum(samples)) {
+                *sum += bin / (part * part) as f64;
+            }
+        }
+        let octaves = (0..8).map(|octave| 30 << octave..60 << octave);
+        let heard = octaves.take_while(|bins| bins.end < part * 2 / 5);
+        heard
+            .map(|bins| 10.0 * power[bins].iter().sum::<f64>().log10())
+            .collect()
+    }
+
+    #[test]
+    fn instruments_sound_the_same_at_every_rate() {
+        use InstrumentId::{PaperDrums, SkinDrums, SoftMachine};
+        // Thin bands of noise and short bursts of it, like the tap of some kits, are too uneven to
+        // compare. What the rate does to them is tested where the noise and the bands are made, and
+        // with the drums.
+        let is_even = |id: InstrumentId| {
+            let Definition {
+                element, profile, ..
+            } = id.definition();
+            let is_burst = matches!(id, PaperDrums | SkinDrums | SoftMachine);
+            *element != Element::TunedNoise && profile.air <= 0.0 && !is_burst
+        };
+        each(every(is_even), |id| {
+            let usual = octaves(id, Rate::CLOCK);
+            let loudest = usual.iter().copied().fold(f64::MIN, f64::max);
+            // At these, the parts are powers of two.
+            for rate in [12_000, 192_000].map(|hertz| Rate::new(hertz).expect("in the range")) {
+                for (octave, (heard, usual)) in octaves(id, rate).iter().zip(&usual).enumerate() {
+                    let is_heard = *usual > loudest - 40.0;
+                    assert!(
+                        !is_heard || (heard - usual).abs() < 0.5,
+                        "octave {octave} at {rate:?}: {heard} dB instead of {usual}"
+                    );
+                }
+            }
+        });
+    }
+    #[test]
+    fn nothing_folds_back_at_the_lowest_rate() {
+        let rate = Rate::new(Rate::LOWEST).expect("a rate in the range");
+        // One for each method with overtones as high as the rate allows.
+        for id in [
+            InstrumentId::SlowOrgan,
+            InstrumentId::SmallGlass,
+            InstrumentId::Velvet,
+        ] {
+            let mut player = Player::new(id).at_rate(rate);
+            player.profile.partials = [Partial::NONE; PARTIALS];
+            for (partial, ratio) in player.profile.partials.iter_mut().zip([1.0, 2.0]) {
+                *partial = Partial::steady(ratio, 1.0);
+            }
+            // The first overtone of this note is above half of the rate.
+            player.press(96);
+            let heard = player.play(1.0).left;
+            let hertz = player.music.frequency(Pitch(96));
+            // A sound of the usual rate is six times as fast.
+            let level = |hertz| level_at(&heard, 6.0 * hertz);
+            let folded = level(8_000.0 - 2.0 * hertz) - level(hertz);
+            assert!(folded < -60.0, "{id:?}: {folded} dB");
         }
     }
 }

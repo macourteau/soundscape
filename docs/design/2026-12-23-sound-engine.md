@@ -27,9 +27,21 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 ![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
 (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
-Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. A second, long echo of 1, 2 or 4 bars stays closed until the composer opens it for a phrase whose repeats fit the chords they meet. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
+Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. The return of an echo rises faster than its control and flattens, so that repeats are heard and no first repeat is louder than its note. Pads send nothing to the echoes: the held chord would cover its own repeats. A second, long echo of 1, 2 or 4 bars stays closed until the composer opens it for a phrase whose repeats fit the chords they meet. An instrument turns into one that resembles it on the same track. While any other one replaces it, its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
 
-A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
+An instrument can drive each note into a soft curve that adds harmonics. It bends every note on its own, before they are added, because a curve on several notes makes tones between them, some low enough to beat with the bass. The voices of an instrument can also differ in pitch and filter and wander slowly. In pitch, all partials of a voice move by the same few tenths of a hertz, so that two voices on one note beat slowly in every register.
+
+In a struck sound that curve is the pickup of an electric piano. Each partial is the speed of a tine, multiplied by the slope of a magnetic field where the tine is. The harder the stroke and the lower the key, the wider the tine swings, so strong notes get more harmonics, which fade before the note does. The keys differ slightly and always in the same way. A damper can fall on a released note. The whole sound can lean slowly from side to side: one side gets exactly what the other one loses, so that nothing moves on one speaker.
+
+A held sound made of sines can have breath: noise around the first four partials of each note, as wide and as bright as they are. It belongs to the note, so it follows the same envelope and goes through the same curve. Every note has noise of its own, because the same noise in two notes of a chord would add up. The partials can also be those of a pulse wave whose width moves slowly. While it moves, either the fundamental stays level, as a bass needs it, or the power of the whole, which keeps a chord equally loud.
+
+Noise that moves, like wind far away, changes its color and not its loudness, which stays in the listener's range. Every note reads another part of the white noise, so two that overlap while one instrument replaces another are independent, like any two sounds.
+
+A piano follows the physics of a real one. The contact of hammer and string is computed at every stroke, so a stronger one is brighter and not only louder. Its strings are stiff, which puts their partials a little above exact multiples, and its octaves are stretched to match. The strings of a key are tuned slightly apart and pull at one bridge, so a note fades quickly at first and slowly later. Knocks sound in a soundboard, and strings that nobody plays sound along. The pedal changes with the harmony.
+
+When the music changes an instrument by itself, it goes towards a distant one in up to three steps, through instruments that the listener allows. Some instruments weigh a third of the others whenever one is chosen, so they are heard less often, but one of them plays if nothing else is allowed. A step leads to an instrument that resembles the present one, or across a bridge: a listed pair that different methods make and that sounds nearly the same.
+
+A scene lists the instruments that it allows for every element, also for one that is off, so an instrument is heard only where a scene names it or the listener allows it. A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 
 **Session.** It owns the engine and everything about time: the control log, branches, snapshots, seeking, recording and export. For a seek it runs a second engine in the background until that one reaches the target, then fades between the two. Playback always comes first; seeks and exports use the time left over.
 
@@ -50,7 +62,7 @@ A scene change glides every control to the new scene's value and replaces the in
 
 | Boundary | Contract |
 |---|---|
-| Composer to mixer | Events carry exact sample times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
+| Composer to mixer | Events carry exact times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
 | Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
 | Effect | Stereo in, stereo out. Receives tempo and harmony, with the same state and memory rules. |
 | Page to session | One command per listener action in the feature set. An invalid command is refused with a reason and changes nothing. |
@@ -61,11 +73,21 @@ The control log stores results, not button presses: "Less of that" is stored as 
 
 ### Sound format
 
-Everything runs at 48 kHz. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
+Time is counted in ticks of 1/48,000 second. The composer, the transport, the controls, snapshots and saved times know no other unit, and everything advances in blocks of 128 ticks. The page plays one sample for each tick. Audio is 32-bit float; oscillator phase, and filter or feedback state that needs it, is 64-bit. Audio files are 24-bit. A recording longer than about four hours continues in a second file, because of the WAV size limit.
 
-The command line can convert finished audio files to 44.1, 88.2, 96, 176.4 or 192 kHz as it writes them. The engine does not know about it, so notes, MIDI, replay files and snapshots stay the same. Stems still add up to the mix before the master, and every file keeps its exact start and length. The converter runs on across the split of a long file, which comes after about two hours at 96 kHz and one at 192. A higher rate adds no sound above 24 kHz.
+The engine can generate the sound at any whole rate from 8,000 to 192,000 Hz. A block then has as many samples as fall into its 128 ticks, and a note starts at the sample nearest to its tick, so the notes and their times are the same at every rate. From 44,100 Hz up the sound is the same too, within about 0.2 dB in every octave up to 16 kHz:
 
-Stems have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
+- Instruments, equalizers and compressors compute their coefficients for the rate. Noise is shaped so that the filters behind it let the same through.
+- Reverb and echoes are networks of delays in whole samples, which another rate would tune differently. They run at 48 kHz, between two converters. What the converters add in latency is declared like any other.
+- Partials stop at 16 kHz, or at 45% of a lower rate, so that nothing folds back.
+
+A lower rate has no room for the highest sounds. Reverb and echoes end at 42% of it, and in the two octaves below half the rate, waves behind an open filter are up to 3 dB too loud. Noise keeps its level there too.
+
+What a rate above 48 kHz adds is only noise above 24 kHz, about 45 dB or more below the whole mix. The highest rate decides how much room a block takes; at four times as much, single precision no longer holds how little a slow filter changes from one sample to the next. In the browser the rate is a constant, so the page pays next to nothing for the others.
+
+The command line offers all of these rates. MIDI and replay files are the same at every one, stems still add up to the mix before the master, and every file keeps its exact start and length. A long file is split after about two hours at 96 kHz and one at 192.
+
+The master makes the mix 6 dB louder just before its limiter. The built-in scenes then come out at about -20 LUFS and do not reach the limiter. Stems are taken before the master, so their sum is 6 dB below the mix file. They have the same start and length as the mix. MIDI files follow a gliding tempo, mark instrument changes with text, and write each pitch as the nearest standard note.
 
 ### History
 
@@ -94,7 +116,7 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 Each seek starts at most one new branch, so "Return to where I was" keeps working. It starts at the first departure from the log: the second or third choice, or a control changed during replay. A control change keeps the remaining logged changes, except those for that control.
 
-An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice. A live recording captures what was heard, jumps included. A replay file holds the seed, the first settings, the whole control log of the timeline shown and the engine's version; the command line renders it again from the beginning.
+An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the musical position from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice, except that the notes of a finished piece end where they are released. A live recording captures what was heard, jumps included. A replay file holds the seed, the first settings, the whole control log of the timeline shown and the engine's version; the command line renders it again from the beginning.
 
 **Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
 
@@ -112,9 +134,9 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 | Unit | Tests cover | Coverage target |
 |---|---|---|
-| `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone | 90% |
-| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, no allocation | 85% |
-| `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size | 90% |
+| `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone, at least 80% of the pairs of an element connected in up to three steps, as a mean over the elements, and at least 40% for each element that a scene turns on | 90% |
+| `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, equal loudness of the instruments of an element, even morphs, the difference between the two sides of a bridge, no allocation | 85% |
+| `engine/mixer`, `engine/scenes` | Track replacement, sends, snapshot size, loudness of every scene, also at a low volume, and the limiter at rest | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |
 
@@ -140,5 +162,5 @@ As in the [feature set](../feature-set.md#first-version-and-later), with one add
 ## Out of scope
 
 - The page's interface and code stack: a separate design.
-- Stems from the page, and rain, wind, surf and gongs: later versions.
+- Stems from the page, and rain, surf and gongs: later versions.
 - Sharing a session by link: updates to the engine would change the sound.

@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { controlsFrom } from '../src/state/controls';
+import { instrumentsOf } from '../src/music';
+import { controlsFrom, ELEMENTS } from '../src/state/controls';
 import { SCENES } from '../src/state/own-scenes';
 import { linkTo, sceneFrom } from '../src/state/scene-link';
 import type { Command, ControlChange, Update } from './messages';
@@ -138,6 +139,14 @@ test.each(SCENES)('a link to the scene %s sets the engine to the same values', (
 
   expect(controls.tempo).not.toBe(99_000);
   expect(scene && controlsAfter({ changeScene: scene })).toEqual(controls);
+});
+
+test.each(ELEMENTS)('the engine has the instruments that the page offers for %s', (element) => {
+  const allowed = instrumentsOf(element);
+  const session = new LiveSession(1, [], false);
+  expect(() => {
+    session.execute({ setControl: { instruments: { element, allowed } } });
+  }).not.toThrow();
 });
 
 describe('an invalid command is refused with a reason', () => {

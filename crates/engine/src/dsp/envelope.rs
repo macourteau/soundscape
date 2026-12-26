@@ -36,7 +36,7 @@ enum Stage {
 /// A level that follows attack, decay, sustain and release without corners.
 ///
 /// Soft enough for slow swells and quick enough for plucks. It is computed once per stretch of
-/// samples; the caller draws a straight line between two levels.
+/// time; the caller draws a straight line between two levels.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Envelope {
     shape: Adsr,
@@ -56,26 +56,58 @@ impl Envelope {
         self.stage = Stage::Release;
     }
 
+    /// Changes the level that is held. The envelope moves there as slowly as it decays.
+    pub(crate) fn hold_at(&mut self, sustain: f32) {
+        self.shape.sustain = sustain;
+    }
+
     /// The present level, from 0 to 1.
     pub(crate) const fn level(&self) -> f32 {
         self.level.value()
     }
 
-    /// Moves on by some samples and returns the level then.
-    pub(crate) fn advance(&mut self, samples: usize) -> f32 {
+    /// Moves on by some ticks and returns the level then.
+    pub(crate) fn advance(&mut self, ticks: usize) -> f32 {
+        let attack = match self.stage {
+            Stage::Attack => self.attack(ticks),
+            _ => 0,
+        };
         let (target, seconds) = match self.stage {
-            Stage::Attack => (1.0, self.shape.attack / ATTACK_TIME),
+            Stage::Attack => return self.level(),
             Stage::Decay => (self.shape.sustain, self.shape.decay),
             Stage::Release => (0.0, self.shape.release),
         };
-        let level = self.level.towards(target, seconds, samples);
-        if self.stage == Stage::Attack && level > ATTACKED {
-            self.stage = Stage::Decay;
-        }
+        self.level.towards(target, seconds, ticks - attack);
         if self.is_silent() {
             self.level = Glide::default();
         }
         self.level()
+    }
+
+    /// Moves on by some ticks or to the end of the attack, and returns how many those are.
+    ///
+    /// The level still rises then, and in a quick attack it rises fast. If the decay started some
+    /// ticks later, it would start from a slower rise and the whole note would be quieter.
+    fn attack(&mut self, ticks: usize) -> usize {
+        let after = |ticks| {
+            let mut level = self.level;
+            level.towards(1.0, self.shape.attack / ATTACK_TIME, ticks);
+            level
+        };
+        let (mut before, mut end) = (0, ticks);
+        if after(ticks).value() > ATTACKED {
+            self.stage = Stage::Decay;
+            while end - before > 1 {
+                let middle = before.midpoint(end);
+                if after(middle).value() > ATTACKED {
+                    end = middle;
+                } else {
+                    before = middle;
+                }
+            }
+        }
+        self.level = after(end);
+        end
     }
 
     /// Whether it has faded and will not come back. Without sustain it does so by itself.
@@ -129,6 +161,27 @@ mod tests {
         assert!(!envelope.is_silent());
         assert!(seconds(&mut envelope, 4.0) <= 0.0);
         assert!(envelope.is_silent());
+    }
+
+    #[test]
+    fn dividing_the_time_hardly_changes_a_pluck() {
+        let level = |first: usize| {
+            let mut envelope = started(Adsr {
+                attack: 0.015,
+                decay: 2.0,
+                sustain: 0.0,
+                release: 1.0,
+            });
+            envelope.advance(first);
+            for _ in 0..50 {
+                envelope.advance(128);
+            }
+            envelope.advance(128 - first)
+        };
+        for first in (0..128).step_by(8) {
+            let change = level(first) / level(0);
+            assert!((change - 1.0).abs() < 0.01, "{first}: {change}");
+        }
     }
 
     #[test]

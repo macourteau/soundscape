@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    audio::Rate,
     echo::Repeats,
     harmony::{Chord, HarmonicPlan, Mode, PitchClass, Tuning},
     time::{SampleTime, Tempo},
@@ -12,6 +13,8 @@ use crate::{
 /// Everything an instrument or effect may know about the music around it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Music {
+    /// How many samples the sound has per second.
+    pub rate: Rate,
     /// The time, the beat and the tempo at the first sample about to be produced.
     pub transport: Transport,
     /// The current and next chord.
@@ -37,6 +40,7 @@ impl Default for Music {
         let key = PitchClass::D;
         let chord = Chord::new(key, &[7]);
         Self {
+            rate: Rate::CLOCK,
             transport: Transport::start(Tempo::from_bpm(60)),
             harmony: HarmonicPlan {
                 key,

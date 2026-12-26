@@ -129,13 +129,15 @@ impl Bass {
     }
 }
 
-/// Whether an instrument is made for a style: plucked patterns need notes that fade by themselves,
-/// long notes need the opposite.
+/// Whether an instrument is made for a style: long notes need one that does not fade by itself, and
+/// plucked patterns one that is quickly there. Some suit both.
 pub(super) fn suits(instrument: InstrumentId, style: BassStyle) -> bool {
-    let fades = instrument.definition().profile.sustain <= 0.0;
+    /// In seconds. Softer attacks would swell where a pattern needs a pluck.
+    const QUICK: f32 = 0.1;
+    let profile = &instrument.definition().profile;
     match style {
-        BassStyle::Long => !fades,
-        BassStyle::Plucked => fades,
+        BassStyle::Long => profile.sustain > 0.0,
+        BassStyle::Plucked => profile.attack < QUICK,
     }
 }
 
@@ -236,6 +238,7 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+    use crate::instruments::InstrumentSet;
 
     const REPEATS: u64 = 40 * SECTION;
 
@@ -254,6 +257,22 @@ mod tests {
     fn rhythm(style: BassStyle, pulse: u16, repeat: u64) -> Vec<(u64, Tone)> {
         let notes = notes(style, pulse, repeat).into_iter();
         notes.map(|(start, tone, _)| (start, tone)).collect()
+    }
+
+    #[test]
+    fn quick_basses_that_can_be_held_suit_both_styles() {
+        use InstrumentId::{Round, Rubber, Velvet};
+        let styles = |id| [BassStyle::Long, BassStyle::Plucked].map(|style| suits(id, style));
+        for (id, expected) in [
+            (Round, [true, false]),
+            (Rubber, [false, true]),
+            (Velvet, [true, true]),
+        ] {
+            assert_eq!(styles(id), expected, "{id:?}");
+        }
+        for id in InstrumentSet::all_for(Element::Bass).iter() {
+            assert!(styles(id).contains(&true), "{id:?} would never be heard");
+        }
     }
 
     #[test]

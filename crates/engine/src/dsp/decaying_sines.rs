@@ -3,7 +3,7 @@ use std::{array, f64::consts::TAU};
 use serde::{Deserialize, Serialize};
 
 use super::sum;
-use crate::audio::{SAMPLE_RATE, flush};
+use crate::audio::{Rate, flush};
 
 /// As many as a vector instruction computes at a time.
 const LANES: usize = 4;
@@ -30,13 +30,21 @@ impl DecayingSines {
 
     /// Starts one tone at the beginning of its cycle. `damping` is how fast it fades, in nepers
     /// (8.7 dB) per second.
-    pub(crate) fn start(&mut self, lane: usize, hertz: f64, level: f32, damping: f32) {
-        let angle = hertz / f64::from(SAMPLE_RATE) * TAU;
-        let decay = (-f64::from(damping) / f64::from(SAMPLE_RATE)).exp();
+    pub(crate) fn start(&mut self, lane: usize, hertz: f64, level: f32, damping: f32, rate: Rate) {
+        let rate = f64::from(rate.hertz());
+        let angle = hertz / rate * TAU;
+        let decay = (-f64::from(damping) / rate).exp();
         self.x[lane] = level;
         self.y[lane] = 0.0;
         self.turn_x[lane] = (angle.cos() * decay) as f32;
         self.turn_y[lane] = (angle.sin() * decay) as f32;
+    }
+
+    /// Makes all tones fade faster from now on: every sample leaves only this share of the level that
+    /// it would have.
+    pub(crate) fn damp(&mut self, decay: f32) {
+        self.turn_x = self.turn_x.map(|turn| turn * decay);
+        self.turn_y = self.turn_y.map(|turn| turn * decay);
     }
 
     /// Moves on by one sample.
@@ -61,6 +69,12 @@ impl DecayingSines {
         sum(self.x)
     }
 
+    /// The first tone alone, a quarter of a cycle ahead.
+    #[inline]
+    pub(crate) fn first_ahead(&self) -> f32 {
+        self.x[0]
+    }
+
     /// The sum of the squared levels of the tones.
     pub(crate) fn energy(&self) -> f32 {
         sum(array::from_fn(|lane| {
@@ -79,12 +93,13 @@ impl DecayingSines {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::SAMPLE_RATE;
 
     #[test]
     fn tone_keeps_its_frequency_and_fades_at_its_rate() {
         let mut tones = DecayingSines::default();
-        tones.start(0, 440.0, 0.5, 0.0);
-        tones.start(2, 100.0, 1.0, 2.0);
+        tones.start(0, 440.0, 0.5, 0.0, Rate::CLOCK);
+        tones.start(2, 100.0, 1.0, 2.0, Rate::CLOCK);
         for sample in 1..=10 * SAMPLE_RATE {
             tones.advance();
             if sample % (SAMPLE_RATE / 4) == 0 {
@@ -106,7 +121,7 @@ mod tests {
     #[test]
     fn faded_tones_end_in_silence_and_not_in_denormal_numbers() {
         let mut tones = DecayingSines::default();
-        tones.start(1, 3000.0, 1.0, 50.0);
+        tones.start(1, 3000.0, 1.0, 50.0, Rate::CLOCK);
         for _ in 0..3 * SAMPLE_RATE / 128 {
             for _ in 0..128 {
                 tones.advance();

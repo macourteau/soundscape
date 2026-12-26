@@ -20,15 +20,15 @@ The default sound is mostly texture, with a loose pulse, a slow steady bass, bel
 
 | Element | Description | Default scene |
 |---|---|---|
-| Noise | Broadband bed with adjustable tone, from off to strong | On, low |
-| Tuned noise | Noise filtered through the current chord, from airy to glassy | On, low |
+| Noise | Dark broadband bed with adjustable tone, from off to strong. Still, or moving slowly like wind far away | On, low |
+| Tuned noise | Noise filtered through the current chord, from dark and airy to high and glassy | On, low |
 | Drone | Root, fifth and octave, moving very slowly | On |
 | Pads | Wide, dark, slow to fade in and out | On |
 | Bass | Mono, warm, 3 to 5 notes, mostly root and fifth. Two styles: long smooth notes, and short plucked patterns | On, slow and steady |
-| Bells | Soft strikes with long tails, single or in short figures | On |
-| Leads | Soft plucks or gliding synths, in phrases of a few seconds followed by a gap | On, occasional |
+| Bells | Soft strikes on glass, metal or wood that ring on, single or in short figures | On |
+| Leads | Soft plucks, piano, tines and harp, or tones that glide, in phrases of a few seconds followed by a gap | On, occasional |
 | Muted percussion | Low thuds and kicks, some without a clear pitch, taps, brushed strokes and very muted hats, which sometimes feed the echoes. Rarely a crash or a reverse crash at a very low level. No crisp highs | Off |
-| Rain, wind, surf, gongs | Textures and rare low strikes | Later version |
+| Rain, surf, gongs | Textures and rare low strikes | Later version |
 
 Effects: a dark reverb, echoes timed to the beat (one of them leans gently to the left and right in turn, and a long one sometimes repeats a single phrase 1, 2 or 4 bars later), gentle saturation, and a limiter as a safety net.
 
@@ -40,25 +40,40 @@ Effects: a dark reverb, echoes timed to the beat (one of them leans gently to th
 - **Tempo** is steady and set by the listener, around 60 BPM by default. The system never drifts it. A changed tempo glides to its value. Whole to eighth notes, dotted notes, triplets and rests are all available.
 - **Pulse** runs from free-floating to clearly pulsed. The default is loose.
 - **Eventfulness** sets how many occasional events (bells, leads, rare strikes) happen. Repeating bass and percussion parts are not counted against it.
-- **Percussion** plays in regular stretches of 6 to 12 minutes, then rests for at least as long as one section. It never plays isolated random hits.
+- **Percussion** plays in regular stretches of 6 to 12 minutes, then rests for at least as long as one section. It never plays isolated random hits. By itself it changes its kit only while it rests.
 - **Mode and key** can each be allowed to change over time, with separate checkboxes. Each move alters at most one note of the scale.
 
 ## Evolving instruments
 
-An instrument profile holds the envelope (ADSR), harmonics, filtering, detune, motion, width and effect sends of a sound.
+An instrument profile holds the envelope (ADSR), harmonics or waveforms, filtering, detune, breath, motion, width and effect sends of a sound, how hard its notes are driven into a soft curve, how far they differ from each other in pitch and filter, and how a damper stops them.
+
+| Element | Instruments |
+|---|---|
+| Noise | Brown |
+| Tuned noise | Airy, Night air, Glassy, Aeolian, Frost |
+| Drone | Slow organ, Soft reed, Breathing organ, Breathing reed, Hollow pipe, Rubbed bowl, Blown bottle, Humming string |
+| Pads | Warm analogue, Bowed metal, Soft strings, Breath flutes, Hollow wood |
+| Bass, long notes | Round, Sub, Slow analogue, Warm sub, Hollow, Velvet, Reedy |
+| Bass, plucked patterns | Rubber, Upright, Palmed, Low tines, Velvet, Reedy |
+| Bells | Small glass, Bronze, Soft vibes, Singing bowl, Rubbed glass, Rosewood |
+| Leads | Soft pluck, Long pluck, Sine pluck, Felt piano, Felt upright, Grand piano, Electric piano, Soft tines, Thumb piano, Hollow harp, Gliding sine, Gliding string, Hollow glide |
+| Muted percussion | Felt drums, Hand drums, Paper drums, Wood drums |
+
+Each scene allows the ones that suit it. The listener can allow others. Some are chosen about a third as often as the rest: Soft strings, Blown bottle, Sub, Hollow, Low tines, Upright, Singing bowl, Soft vibes and Hollow glide.
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.
+- On the way to one that is less similar, an element may pass through up to two others that lie between. It takes one step at each change, and uses only instruments that the listener allows. A step is a morph, or a handover between two instruments that sound nearly the same. "Stay like this" and "Move on" go straight to the instrument they want.
 - Different instruments **hand over**: later notes use the incoming profile while earlier notes finish in the outgoing one. Pads hand over one voice at a time.
-- A note that is already sounding keeps its own envelope and harmonics.
+- A note that is held through a morph goes along with it: its harmonics get stronger or weaker, but never change their pitch. A struck note, or one that finishes in an outgoing instrument, keeps its own envelope and harmonics.
 - At most one layer changes instrument, enters or leaves in any 4 minutes. A soft noise swell may cover the change.
 
 ## Temperature
 
 Temperature sets how far and how often harmony and instruments change. It does not affect how many notes play, or the tempo. It works like a thermostat, showing both the set value and the current value.
 
-- **Stay like this** remembers the current harmony and instruments, lowers the temperature and pulls the sound back towards that moment. It holds for about 15 minutes, then eases back to the set value over about 30. Pressing it again renews it. Notes keep varying throughout.
-- **Move on** goes to a clearly different harmony and set of instruments, with a brief rise in temperature, then settles.
+- **Stay like this** remembers the current harmony and instruments, lowers the temperature and pulls the sound back towards that moment. It holds for about 15 minutes, then eases back to the set value over about 30. Pressing it again renews it. Notes keep varying throughout. The kit of the percussion comes back only after a rest, so it can miss the 15 minutes.
+- **Move on** goes to a clearly different harmony and set of instruments, with a brief rise in temperature, then settles. The kit changes only after a rest here too, so it may follow later or not at all.
 - The mode and key checkboxes still apply: temperature never causes a change they forbid.
 
 ## Controls
@@ -70,7 +85,7 @@ One step further: a slider per element, pulse, key and mode, instrument choices,
 - Each element slider is a fixed value or a range the system wanders within.
 - **Less of that** turns down the most noticeable recent sound, says which one it chose, and offers undo and the next most likely choice.
 - Every control responds within about two seconds, by sound where possible and otherwise by a visible acknowledgement.
-- Each sound is balanced once, in advance. The page does not level overall loudness automatically, because turning one sound down would raise the others.
+- Each sound is balanced once, in advance. The page does not level overall loudness automatically, because turning one sound down would raise the others. The one exception is the safety limiter: with nearly everything at its maximum it holds the sum down, and turning one sound down then lets the others rise.
 
 ## Scenes
 
@@ -107,9 +122,9 @@ Listeners can save their own scenes. They can also copy the current settings as 
 - **MIDI:** a stretch can also be exported as a standard MIDI file, with one track per melodic or percussive element, plus tempo and note strength. It carries the notes, not the sound: noise, timbre and effects are not part of it.
 - **Two ways to save a stretch,** for audio, separate tracks and MIDI alike:
   - **As heard** (default): exactly what played, including earlier notes and tails, with a fade of about 2 seconds at each end. In MIDI, a note already sounding starts with the file, and one still sounding at the end stops there.
-  - **As a finished piece:** starts from silence and builds up. Long notes already sounding start again with their normal attack; earlier bells, leads and percussion are left out. At the end no new notes begin, held notes are released, noise fades, and the effects ring out until nearly silent. The file is therefore longer than the selection.
-- **Separate tracks:** the command-line renderer can also write one audio file per sound element, plus one each for the reverb and the three echoes. Together they add up to the mix before the master's effects and limiter. An element that changes instrument stays in one file. The page may offer this in a later version.
-- **Sample rate:** the command-line renderer can write its audio files at 44.1, 88.2, 96, 176.4 or 192 kHz instead of 48, for a project or a device that needs it. The music is made at 48 kHz, so a higher rate adds no sound above 24 kHz.
+  - **As a finished piece:** starts from silence and builds up. Long notes already sounding start again with their normal attack; earlier bells, leads and percussion are left out. At the end no new notes begin, held notes are released, noise fades, and the effects ring out until nearly silent. Audio files are therefore longer than the selection, while MIDI ends with it.
+- **Separate tracks:** the command-line renderer can also write one audio file per sound element, plus one each for the reverb and the three echoes. Together they add up to the mix before the master's effects and limiter, which make it 6 dB louder. An element that changes instrument stays in one file. The page may offer this in a later version.
+- **Sample rate:** the command-line renderer can generate the sound at any whole rate from 8,000 to 192,000 Hz instead of 48,000, for a project or a device that needs it. The notes are the same at every rate. A rate above 48,000 Hz adds only faint noise above 24 kHz, higher than people can hear. One below 44,100 Hz leaves out the highest sounds.
 - **Replay file:** the page can save the recipe of the whole timeline, usually a few kilobytes: its seed, settings and every change the listener made. The command-line renderer turns it into audio, separate tracks or MIDI, in full or for a stretch. The same version of the engine is needed for the same music.
 - **If the engine fails,** the page offers to reload, to save a replay file that leads to the fault, and to start a new piece with the listener's settings. The file says nothing about the listener or the browser.
 - Long recordings are written to browser storage as they go, not held in memory. One is kept until the listener discards it.

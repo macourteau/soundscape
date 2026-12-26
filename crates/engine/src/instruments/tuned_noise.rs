@@ -10,23 +10,31 @@ use serde::{Deserialize, Serialize};
 
 use super::{Definition, Drift, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
 use crate::{
-    audio::{BLOCK, StereoMut},
-    dsp::{BANDS, Glide, Resonators, Swells, Tuning, spread, white},
+    audio::{MOST, StereoMut},
+    dsp::{BANDS, Glide, LowPasses, Resonators, Swells, Tuning, WhiteNoise, spread},
     element::Element,
     event::{Note, NoteId},
     harmony::Pitch,
     music::Music,
 };
 
-/// Wide bands: air that carries a hint of the chord.
+/// How tuned noise drifts.
+const DRIFT: Drift = Drift {
+    cutoff: 0.4,
+    motion: 0.15,
+    motion_time: 0.4,
+    ..Drift::NONE
+};
+
+/// Air that carries a hint of the chord. Its upper octaves are weak, because they are heard as hiss
+/// and not as notes.
 pub(super) const AIRY: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
         level: 0.123,
         attack: 5.0,
         release: 6.0,
-        partials: octaves([1.0, 0.8, 0.5, 0.3]),
-        detune: 70.0,
+        partials: bands([(1.0, 1.0), (2.0, 0.8), (4.0, 0.4), (8.0, 0.1)], NO_BANDS),
         cutoff: 1800.0,
         motion: 0.5,
         motion_time: 24.0,
@@ -34,24 +42,18 @@ pub(super) const AIRY: Definition = Definition {
         reverb_send: 0.25,
         ..Profile::PLAIN
     },
-    drift: Drift {
-        cutoff: 0.4,
-        motion: 0.15,
-        motion_time: 0.4,
-        ..Drift::NONE
-    },
+    drift: DRIFT,
     effects: &[],
 };
 
-/// Bands so narrow that they ring like the rims of glasses.
+/// Bands that ring like the rims of glasses.
 pub(super) const GLASSY: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
         level: 0.118,
         attack: 6.0,
         release: 7.0,
-        partials: octaves([0.5, 1.0, 0.6, 0.2]),
-        detune: 0.3,
+        partials: bands(NO_BANDS, [(1.0, 0.5), (2.0, 1.0), (4.0, 0.6), (8.0, 0.2)]),
         cutoff: 2400.0,
         motion: 0.4,
         motion_time: 30.0,
@@ -59,13 +61,88 @@ pub(super) const GLASSY: Definition = Definition {
         reverb_send: 0.5,
         ..Profile::PLAIN
     },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// Air from another room: dark, with half of it an octave lower. Its octaves shift against each other
+/// like wind that turns, and it stays a little below the others.
+pub(super) const NIGHT_AIR: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.158,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands([(1.0, 1.0), (2.0, 0.5), (4.0, 0.2), (0.5, 0.8)], NO_BANDS),
+        cutoff: 700.0,
+        motion: 0.5,
+        motion_time: 28.0,
+        gusts: 0.5,
+        width: 0.8,
+        reverb_send: 0.25,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// A wind harp: tones that take turns, with a fifth in every note.
+pub(super) const AEOLIAN: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.125,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands(NO_BANDS, [(1.0, 0.7), (2.0, 1.0), (4.0, 0.4), (3.0, 0.6)]),
+        cutoff: 1600.0,
+        motion: 0.75,
+        motion_time: 36.0,
+        width: 1.0,
+        reverb_send: 0.5,
+        ..Profile::PLAIN
+    },
     drift: Drift {
-        cutoff: 0.4,
-        motion: 0.15,
+        cutoff: 0.2,
         motion_time: 0.4,
         ..Drift::NONE
     },
     effects: &[],
+};
+
+/// A thin shimmer an octave above the other tones. It has no glare, because what lies above 2 kHz is
+/// faint.
+pub(super) const FROST: Definition = Definition {
+    element: Element::TunedNoise,
+    profile: Profile {
+        level: 0.094,
+        attack: 6.0,
+        release: 7.0,
+        partials: bands(
+            NO_BANDS,
+            [(1.0, 0.05), (2.0, 1.0), (4.0, 0.85), (8.0, 0.06)],
+        ),
+        cutoff: 2400.0,
+        motion: 0.4,
+        motion_time: 24.0,
+        width: 1.0,
+        reverb_send: 0.55,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// Widths of the bands in hertz: air, and tones that ring. The first partials of the profile are
+/// the bands of the one, and those after them the bands of the other.
+///
+/// One becomes the other by way of their levels. Noise trembles at rates up to the width of its
+/// band, so nothing may be between 1 and about 50 Hz wide.
+const WIDTHS: [f32; 2] = [70.0, 0.3];
+
+/// Far from its middle, a band falls like two low-passes.
+const SKIRTS: LowPasses = LowPasses {
+    stages: 2,
+    corner: WIDTHS[0],
 };
 
 /// The lowest band of any pitch class lies in the octave above this pitch.
@@ -77,22 +154,28 @@ const FOLLOW: f32 = 5.0;
 /// Presence at which a pitch class has gone.
 const ABSENT: f32 = 1e-5;
 
-/// Picks the noise that [`white`] returns.
+/// Picks the [`WhiteNoise`].
 const SOURCE: u8 = 2;
 
-/// One partial for each octave.
-const fn octaves(levels: [f32; BANDS]) -> [Partial; PARTIALS] {
+/// The ratios and levels of the bands of one width.
+type Bands = [(f32, f32); BANDS];
+
+const NO_BANDS: Bands = [(0.0, 0.0); BANDS];
+
+/// The partials of a profile, for each of [`WIDTHS`]. Octaves of the note keep their places in all
+/// profiles, so that they last while one instrument becomes another.
+const fn bands(air: Bands, ringing: Bands) -> [Partial; PARTIALS] {
     let mut partials = [Partial::NONE; PARTIALS];
-    let mut band = 0;
-    while band < BANDS {
-        partials[band] = Partial::steady((1 << band) as f32, levels[band]);
-        band += 1;
+    let mut index = 0;
+    while index < BANDS {
+        partials[index] = Partial::steady(air[index].0, air[index].1);
+        partials[index + BANDS] = Partial::steady(ringing[index].0, ringing[index].1);
+        index += 1;
     }
     partials
 }
 
-/// The instrument. It ignores the pitch of the note and follows the harmony, and uses only the
-/// first [`BANDS`] partials of the profile.
+/// The instrument. It ignores the pitch of the note and follows the harmony.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TunedNoise {
     note: HeldNote,
@@ -105,7 +188,8 @@ pub struct TunedNoise {
 struct Class {
     /// From 0, not in the chord, to 1.
     presence: Glide,
-    bands: Resonators,
+    /// For each of [`WIDTHS`].
+    bands: [Resonators; WIDTHS.len()],
 }
 
 impl Instrument for TunedNoise {
@@ -123,15 +207,16 @@ impl Instrument for TunedNoise {
         }
         let samples = out.left.len();
         let [near, far] = spread(profile.width);
-        let mut input = [[0.0; 2]; BLOCK];
-        for (index, input) in input[..samples].iter_mut().enumerate() {
-            let [a, b] = white(SOURCE, music.transport.time().0 + index as u64);
+        let mut input = [[0.0; 2]; MOST];
+        let mut noise = WhiteNoise::new(SOURCE, music.transport.time(), music.rate, SKIRTS);
+        for input in &mut input[..samples] {
+            let [a, b] = noise.draw();
             *input = [a * near + b * far, b * near + a * far];
         }
 
-        self.swells.advance(profile.motion_time, samples);
+        self.swells.advance(profile.motion_time, out.ticks);
         let filter = profile.filter(0.0);
-        let level = self.note.advance(samples);
+        let level = self.note.advance(profile, out.ticks);
 
         let chord = music.harmony.chord.tones;
         let mut power = 0.0;
@@ -141,11 +226,14 @@ impl Instrument for TunedNoise {
             } else {
                 0.0
             };
-            let presence = class.presence.towards(target, FOLLOW, samples);
+            let presence = class.presence.towards(target, FOLLOW, out.ticks);
             power += presence * presence;
         }
         // Chords of more notes are not louder.
         let level = level / power.max(1.0).sqrt();
+        // An octave of all notes together. The swells before these belong to the single notes.
+        let gusts: [f32; BANDS] =
+            array::from_fn(|band| self.swells.gain(12 * BANDS + band, profile.gusts));
 
         for (index, class) in self.classes.iter_mut().enumerate() {
             let pitch = Pitch(LOWEST.0 + index as u8);
@@ -156,15 +244,23 @@ impl Instrument for TunedNoise {
                 continue;
             }
             let lowest = music.frequency(pitch);
-            let partials: [Partial; BANDS] = array::from_fn(|band| profile.partials[band]);
-            let hertz = partials.map(|partial| lowest * f64::from(partial.ratio));
-            let gain = array::from_fn(|band| {
-                let swell = self.swells.gain(index * BANDS + band, profile.motion);
-                partials[band].level * filter.gain(hertz[band] as f32) * swell * presence * level
-            });
-            let tuning = Tuning::new(hertz, profile.detune);
-            let sides = [&mut *out.left, &mut *out.right];
-            class.bands.render(&input[..samples], &tuning, gain, sides);
+            let sets = profile.partials.as_chunks::<BANDS>().0.iter().zip(WIDTHS);
+            for (bands, (partials, width)) in class.bands.iter_mut().zip(sets) {
+                if !partials.iter().any(Partial::is_heard) {
+                    *bands = Resonators::default();
+                    continue;
+                }
+                let hertz = array::from_fn(|band| lowest * f64::from(partials[band].ratio));
+                let gain = array::from_fn(|band| {
+                    let swell =
+                        self.swells.gain(index * BANDS + band, profile.motion) * gusts[band];
+                    let strength = partials[band].level * swell * presence * level;
+                    strength * filter.gain(hertz[band] as f32)
+                });
+                let tuning = Tuning::new(hertz, width, &noise);
+                let sides = [&mut *out.left, &mut *out.right];
+                bands.render(&input[..samples], &tuning, [gain; 2], sides);
+            }
         }
     }
 
@@ -175,11 +271,32 @@ impl Instrument for TunedNoise {
 
 #[cfg(test)]
 mod tests {
+    use super::Profile;
     use crate::{
+        audio::SAMPLE_RATE,
         harmony::{Chord, PitchClass},
         instruments::{InstrumentId, testing::Player},
-        test_sound::Recording,
+        test_sound::{Recording, spectrum},
     };
+
+    /// Power of a sound from one frequency to another.
+    fn power(heard: &Recording, low: f64, high: f64) -> f64 {
+        const LENGTH: usize = 1 << 14;
+        let bin = |hertz: f64| (hertz * LENGTH as f64 / f64::from(SAMPLE_RATE)) as usize;
+        let parts = heard.left.as_chunks::<LENGTH>().0.iter();
+        parts
+            .map(|part| spectrum(part)[bin(low)..bin(high)].iter().sum::<f64>())
+            .sum()
+    }
+
+    /// A long stretch of an instrument that has reached its level.
+    fn stretch(id: InstrumentId, change: impl Fn(&mut Profile)) -> Recording {
+        let mut player = Player::new(id);
+        change(&mut player.profile);
+        player.press(60);
+        player.play(15.0);
+        player.play(120.0)
+    }
 
     /// Mean amplitude of the bands of some notes, given as semitones above A in several octaves.
     fn level(heard: &Recording, semitones: &[u8]) -> f32 {
@@ -228,5 +345,57 @@ mod tests {
         let outside = level(&heard, &[2, 9]);
         let ratio = inside / outside;
         assert!((1.5..6.0).contains(&ratio), "{ratio}");
+    }
+
+    #[test]
+    fn little_is_left_above_two_kilohertz() {
+        // Airy hisses there, and Frost glares, most of all in the bright scene that it is for.
+        for (id, brightness, limit) in [
+            (InstrumentId::Airy, 0.5, -26.0),
+            (InstrumentId::Frost, 0.8, -24.0),
+        ] {
+            let heard = stretch(id, |profile| profile.brightness = brightness);
+            let share = power(&heard, 2000.0, 20_000.0) / power(&heard, 20.0, 20_000.0);
+            let share = 10.0 * share.log10();
+            println!("{id:?}: {share:.1} dB");
+            assert!(share < limit, "{id:?}: {share} dB");
+        }
+    }
+
+    #[test]
+    fn night_air_shifts_like_slow_wind_and_stays_behind_the_others() {
+        /// Seconds of the parts that are compared.
+        const PART: usize = 6;
+        // How much stronger the lower octaves are than the upper ones, in decibels.
+        let colors = |heard: &Recording| -> Vec<f64> {
+            let parts = (0..120 / PART).map(|part| {
+                let start = (part * PART) as f32;
+                let part = heard.between(start, start + PART as f32);
+                10.0 * (power(&part, 100.0, 430.0) / power(&part, 430.0, 1700.0)).log10()
+            });
+            parts.collect()
+        };
+        let range = |colors: &[f64]| {
+            let mut sorted = colors.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            sorted[sorted.len() * 9 / 10] - sorted[sorted.len() / 10]
+        };
+        let night_air = stretch(InstrumentId::NightAir, |_| ());
+        let shifting = colors(&night_air);
+        let still = colors(&stretch(InstrumentId::NightAir, |profile| {
+            profile.gusts = 0.0;
+        }));
+        let steps = shifting.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+        let fastest = steps.fold(0.0, f64::max) / PART as f64;
+        let airy = stretch(InstrumentId::Airy, |_| ());
+        let [shift, chance] = [&shifting, &still].map(|colors| range(colors));
+        let quieter = airy.loudness() - night_air.loudness();
+        println!(
+            "{shift:.1} dB, {chance:.1} without gusts, up to {fastest:.2} dB per second, \
+             {quieter:.1} dB below Airy"
+        );
+        assert!(shift > chance * 1.5, "{shift} {chance}");
+        assert!(fastest < 2.0, "{fastest}");
+        assert!(quieter > 0.5, "{quieter}");
     }
 }

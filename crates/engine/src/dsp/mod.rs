@@ -1,13 +1,15 @@
 //! Building blocks for sound, shared by instruments and effects.
 //!
 //! Each block is a plain struct whose state can be serialized, or a function without state. None
-//! allocates memory, and none knows about notes, harmony, controls or the mixer. Where a kind of
-//! block has several implementations, each says what is particular about its sound and its cost.
+//! allocates memory, except for tables that are computed once before anything plays, and none knows
+//! about notes, harmony, controls or the mixer. Where a kind of block has several implementations,
+//! each says what is particular about its sound and its cost.
 //!
 //! Blocks that compute several values side by side do so in fixed arrays, so that the compiler can
 //! use vector instructions.
 
 mod compact;
+mod curve;
 mod decaying_sines;
 mod envelope;
 mod fixed_delay;
@@ -16,13 +18,19 @@ mod half_rate;
 mod low_pass_response;
 mod low_rate;
 mod noise;
+mod pickup;
+mod placed_sines;
+mod resampler;
 mod resonators;
+mod sine;
 mod sines;
 mod state_variable;
 mod stereo;
 mod swells;
+mod waves;
 
 pub(crate) use compact::Compact;
+pub(crate) use curve::{Curve, SlowHighPass};
 pub(crate) use decaying_sines::DecayingSines;
 pub(crate) use envelope::{Adsr, Envelope};
 pub(crate) use fixed_delay::{FixedDelay, StereoDelay};
@@ -30,12 +38,17 @@ pub(crate) use glide::Glide;
 pub(crate) use half_rate::{HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate};
 pub(crate) use low_pass_response::LowPassResponse;
 pub(crate) use low_rate::{LOW_RATE, LowRate};
-pub(crate) use noise::white;
+pub(crate) use noise::{LowPasses, WhiteNoise};
+pub(crate) use pickup::Pickup;
+pub(crate) use placed_sines::{Place, PlacedSines};
+pub(crate) use resampler::Resampler;
 pub(crate) use resonators::{BANDS, Resonators, Tuning};
+pub(crate) use sine::sine;
 pub(crate) use sines::{LANES, SinePairs};
-pub(crate) use state_variable::{FLAT, StateVariable};
-pub(crate) use stereo::spread;
+pub(crate) use state_variable::{FLAT, StateVariable, warped};
+pub(crate) use stereo::{centre_and_side, spread, width_at};
 pub(crate) use swells::Swells;
+pub(crate) use waves::{Oscillator, Tone, WAVES};
 
 /// Turns even progress from 0 to 1 into one that starts and ends gently.
 pub(crate) fn ease(progress: f32) -> f32 {

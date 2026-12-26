@@ -1,58 +1,110 @@
 //! The value of every control in every scene: the place to tune them.
 //!
 //! Levels, like all amounts, are in thousandths. Half of a level is 12 dB quieter. Every scene is
-//! about as loud as Everyday, which a test checks.
+//! about as loud as Everyday, also at a low volume, which a test checks.
 
 use super::{Amount, BassStyle, Controls, LevelRange};
+#[allow(
+    clippy::enum_glob_use,
+    reason = "the lists below name nearly all of them"
+)]
+use crate::instruments::InstrumentId::{self, *};
 use crate::{
     element::{Element, PerElement},
     harmony::{Mode, PitchClass},
-    instruments::{InstrumentId, InstrumentSet},
+    instruments::InstrumentSet,
     time::Tempo,
 };
 
-/// The lowest and the highest level of every element. It wanders between the two.
-struct Levels {
-    noise: (u16, u16),
-    tuned_noise: (u16, u16),
-    drone: (u16, u16),
-    pads: (u16, u16),
-    bass: (u16, u16),
-    bells: (u16, u16),
-    leads: (u16, u16),
-    percussion: (u16, u16),
+/// A value for every element, by name.
+struct Each<T> {
+    noise: T,
+    tuned_noise: T,
+    drone: T,
+    pads: T,
+    bass: T,
+    bells: T,
+    leads: T,
+    percussion: T,
 }
+
+impl<T> Each<T> {
+    fn map<U>(&self, value: impl Fn(&T) -> U) -> PerElement<U> {
+        PerElement::from_fn(|element| {
+            value(match element {
+                Element::Noise => &self.noise,
+                Element::TunedNoise => &self.tuned_noise,
+                Element::Drone => &self.drone,
+                Element::Pads => &self.pads,
+                Element::Bass => &self.bass,
+                Element::Bells => &self.bells,
+                Element::Leads => &self.leads,
+                Element::Percussion => &self.percussion,
+            })
+        })
+    }
+}
+
+/// The lowest and the highest level of every element. It wanders between the two.
+type Levels = Each<(u16, u16)>;
 
 const OFF: (u16, u16) = (0, 0);
 
 impl From<Levels> for PerElement<LevelRange> {
     fn from(levels: Levels) -> Self {
-        Self::from_fn(|element| {
-            let (low, high) = match element {
-                Element::Noise => levels.noise,
-                Element::TunedNoise => levels.tuned_noise,
-                Element::Drone => levels.drone,
-                Element::Pads => levels.pads,
-                Element::Bass => levels.bass,
-                Element::Bells => levels.bells,
-                Element::Leads => levels.leads,
-                Element::Percussion => levels.percussion,
-            };
-            LevelRange::between(low, high)
-        })
+        levels.map(|&(low, high)| LevelRange::between(low, high))
     }
 }
 
-/// Lets every element use all of its instruments, except that those with an instrument in this
-/// list use only what is listed.
-fn all_but_where_listed(list: &[InstrumentId]) -> PerElement<InstrumentSet> {
-    let list: InstrumentSet = list.iter().copied().collect();
-    PerElement::from_fn(|element| {
-        let all = InstrumentSet::all_for(element);
-        let listed = all.common(list);
-        if listed.is_empty() { all } else { listed }
-    })
+/// The instruments that every element may use, also one that is off: the listener can turn it on.
+type Instruments = Each<&'static [InstrumentId]>;
+
+impl From<Instruments> for PerElement<InstrumentSet> {
+    fn from(instruments: Instruments) -> Self {
+        instruments.map(|ids| ids.iter().copied().collect())
+    }
 }
+
+// For scenes that do not need a choice of their own for an element.
+const USUAL_BASSES: &[InstrumentId] = &[
+    Round,
+    Rubber,
+    Sub,
+    SlowAnalogue,
+    Upright,
+    Palmed,
+    LowTines,
+    Hollow,
+];
+const USUAL_BELLS: &[InstrumentId] = &[
+    SmallGlass,
+    Bronze,
+    SoftVibes,
+    SingingBowl,
+    RubbedGlass,
+    Rosewood,
+];
+const USUAL_LEADS: &[InstrumentId] = &[
+    SoftPluck,
+    GlidingSine,
+    LongPluck,
+    SinePluck,
+    FeltPiano,
+    FeltUpright,
+    GrandPiano,
+    ElectricPiano,
+    SoftTines,
+    ThumbPiano,
+    HollowHarp,
+];
+const USUAL_KITS: &[InstrumentId] = &[
+    FeltDrums,
+    HandDrums,
+    PaperDrums,
+    WoodDrums,
+    SkinDrums,
+    SoftMachine,
+];
 
 pub(super) fn everyday() -> Controls {
     Controls {
@@ -67,7 +119,35 @@ pub(super) fn everyday() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[InstrumentId::SlowOrgan, InstrumentId::SoftReed]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Airy, Glassy, NightAir, Aeolian],
+            drone: &[SlowOrgan, SoftReed, HollowPipe, RubbedBowl],
+            pads: &[
+                WarmAnalogue,
+                BowedMetal,
+                SoftStrings,
+                BreathFlutes,
+                HollowWood,
+                DriftingPulse,
+                DistantHorns,
+            ],
+            bass: &[
+                Round,
+                Rubber,
+                Sub,
+                SlowAnalogue,
+                Upright,
+                Palmed,
+                LowTines,
+                Hollow,
+                WarmSub,
+            ],
+            bells: USUAL_BELLS,
+            leads: USUAL_LEADS,
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(460),
         tempo: Tempo::from_bpm(60),
         eventfulness: Amount::permille(460),
@@ -79,7 +159,7 @@ pub(super) fn everyday() -> Controls {
         key_may_change: false,
         mode_may_change: true,
         reverb: Amount::permille(600),
-        echo: Amount::permille(350),
+        echo: Amount::permille(450),
     }
 }
 
@@ -97,10 +177,17 @@ pub(super) fn still() -> Controls {
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::BreathingOrgan,
-            InstrumentId::BreathingReed,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown, FarWind],
+            tuned_noise: &[Airy, Glassy, NightAir, Aeolian],
+            drone: &[BreathingOrgan, BreathingReed, RubbedBowl, BlownBottle],
+            pads: &[WarmAnalogue, BowedMetal, BreathFlutes, HollowWood],
+            bass: USUAL_BASSES,
+            bells: &[SmallGlass, Bronze, SingingBowl, RubbedGlass],
+            leads: USUAL_LEADS,
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(340),
         tempo: Tempo::from_bpm(52),
         eventfulness: Amount::permille(100),
@@ -124,17 +211,37 @@ pub(super) fn pulse() -> Controls {
             tuned_noise: (180, 380),
             drone: (220, 560),
             pads: (360, 840),
-            bass: (740, 800),
+            bass: (680, 740),
             bells: (350, 550),
             leads: (350, 550),
-            percussion: (550, 750),
+            percussion: (640, 850),
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Rubber,
-            InstrumentId::BreathingOrgan,
-            InstrumentId::BreathingReed,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Airy, Glassy, Aeolian],
+            drone: &[BreathingOrgan, BreathingReed, HollowPipe],
+            pads: &[
+                WarmAnalogue,
+                BowedMetal,
+                SoftStrings,
+                HollowWood,
+                DriftingPulse,
+                DistantHorns,
+            ],
+            bass: &[Rubber, Velvet, Reedy, Upright, Palmed, LowTines],
+            bells: &[SmallGlass, Bronze, SoftVibes, Rosewood],
+            leads: &[
+                SoftPluck,
+                FeltPiano,
+                ElectricPiano,
+                SoftTines,
+                ThumbPiano,
+                HollowHarp,
+            ],
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(550),
         tempo: Tempo::from_bpm(76),
         eventfulness: Amount::permille(350),
@@ -145,8 +252,8 @@ pub(super) fn pulse() -> Controls {
         mode: Mode::Dorian,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(450),
-        echo: Amount::permille(450),
+        reverb: Amount::permille(650),
+        echo: Amount::permille(500),
     }
 }
 
@@ -154,24 +261,36 @@ pub(super) fn pulse() -> Controls {
 pub(super) fn glass() -> Controls {
     Controls {
         levels: Levels {
-            noise: (80, 180),
+            noise: (130, 260),
             tuned_noise: (350, 550),
             drone: (200, 490),
-            pads: (360, 840),
+            pads: (400, 900),
             bass: (420, 500),
-            bells: (650, 900),
+            bells: (550, 760),
             leads: (500, 700),
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Glassy,
-            InstrumentId::BreathingOrgan,
-            InstrumentId::BreathingReed,
-            InstrumentId::BowedMetal,
-            InstrumentId::SmallGlass,
-            InstrumentId::GlidingSine,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown],
+            tuned_noise: &[Glassy, Aeolian, Frost],
+            drone: &[BreathingOrgan, BreathingReed, HummingString],
+            pads: &[BowedMetal, BreathFlutes, DriftingPulse],
+            bass: &[Round, Rubber, Sub, SlowAnalogue, Upright, Hollow],
+            bells: &[SmallGlass, SoftVibes, SingingBowl, RubbedGlass],
+            leads: &[
+                GlidingSine,
+                GlidingString,
+                LongPluck,
+                SinePluck,
+                ElectricPiano,
+                SoftTines,
+                HollowHarp,
+                HollowGlide,
+            ],
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(800),
         tempo: Tempo::from_bpm(58),
         eventfulness: Amount::permille(720),
@@ -183,7 +302,7 @@ pub(super) fn glass() -> Controls {
         key_may_change: false,
         mode_may_change: true,
         reverb: Amount::permille(750),
-        echo: Amount::permille(500),
+        echo: Amount::permille(400),
     }
 }
 
@@ -192,22 +311,36 @@ pub(super) fn deep() -> Controls {
     Controls {
         levels: Levels {
             noise: (150, 300),
-            tuned_noise: (100, 280),
+            tuned_noise: (300, 480),
             drone: (480, 680),
-            pads: (400, 650),
-            bass: (780, 880),
-            bells: (250, 400),
-            leads: (200, 350),
+            pads: (500, 740),
+            bass: (690, 780),
+            bells: (320, 480),
+            leads: (300, 450),
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Airy,
-            InstrumentId::SlowOrgan,
-            InstrumentId::SoftReed,
-            InstrumentId::WarmAnalogue,
-            InstrumentId::Bronze,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown, FarWind],
+            tuned_noise: &[Airy, NightAir],
+            drone: &[SlowOrgan, SoftReed, HollowPipe, RubbedBowl],
+            pads: &[WarmAnalogue, HollowWood, DistantHorns],
+            bass: &[
+                Round,
+                Rubber,
+                Sub,
+                Velvet,
+                Reedy,
+                SlowAnalogue,
+                Upright,
+                WarmSub,
+                Hollow,
+            ],
+            bells: &[Bronze, SingingBowl, Rosewood],
+            leads: &[GlidingSine, LongPluck, SinePluck, FeltPiano, FeltUpright],
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(120),
         tempo: Tempo::from_bpm(46),
         eventfulness: Amount::permille(220),
@@ -219,30 +352,45 @@ pub(super) fn deep() -> Controls {
         mode: Mode::Minor,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(700),
+        reverb: Amount::permille(850),
         echo: Amount::permille(250),
     }
 }
 
-/// Strong noise that covers a room, with few events and no leads.
+/// More noise than the other scenes, with few events and no leads. The noise is still soft enough
+/// for hours. The listener can raise it by up to 14 dB to hide a room.
 pub(super) fn cover() -> Controls {
     Controls {
         levels: Levels {
-            noise: (700, 800),
-            tuned_noise: (400, 580),
-            drone: (400, 600),
-            pads: (400, 600),
-            bass: (450, 500),
+            noise: (390, 480),
+            tuned_noise: (330, 480),
+            drone: (480, 700),
+            pads: (480, 700),
+            bass: (540, 590),
             bells: (300, 420),
             leads: OFF,
             percussion: OFF,
         }
         .into(),
-        instruments: all_but_where_listed(&[
-            InstrumentId::Airy,
-            InstrumentId::SlowOrgan,
-            InstrumentId::SoftReed,
-        ]),
+        instruments: Instruments {
+            noise: &[Brown, FarWind],
+            tuned_noise: &[Airy, NightAir],
+            drone: &[SlowOrgan, SoftReed, HollowPipe],
+            pads: &[
+                WarmAnalogue,
+                BowedMetal,
+                SoftStrings,
+                BreathFlutes,
+                HollowWood,
+                DriftingPulse,
+                DistantHorns,
+            ],
+            bass: USUAL_BASSES,
+            bells: USUAL_BELLS,
+            leads: USUAL_LEADS,
+            percussion: USUAL_KITS,
+        }
+        .into(),
         brightness: Amount::permille(400),
         tempo: Tempo::from_bpm(56),
         eventfulness: Amount::permille(120),
@@ -253,7 +401,7 @@ pub(super) fn cover() -> Controls {
         mode: Mode::Mixolydian,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(500),
+        reverb: Amount::permille(850),
         echo: Amount::permille(250),
     }
 }
@@ -266,38 +414,100 @@ mod tests {
     use crate::{
         Engine,
         audio::{BLOCK, SAMPLE_RATE},
+        mixer::BusId,
         scenes::Scene,
         test_sound::Recording,
     };
 
-    /// The loudness of a scene in LUFS, and the highest peak before the master's limiter.
-    fn measure(scene: Scene) -> (f32, f32) {
-        const SECONDS: usize = 60;
-        let mut engine = Engine::new(3, scene.controls());
-        let mut heard = Recording::default();
-        let mut peak: f32 = 0.0;
-        for _ in 0..SECONDS * SAMPLE_RATE as usize / BLOCK {
-            let block = engine.render();
-            heard.left.extend(block.left);
-            heard.right.extend(block.right);
-            peak = peak.max(engine.mix().peak());
+    const SECONDS: usize = 60;
+
+    /// The first minute of a piece: what comes out, and as much of the mix before the master.
+    fn play(seed: u32, controls: Controls) -> [Recording; 2] {
+        let mut engine = Engine::new(seed, controls);
+        let late = (engine.output_latency() - engine.mix_latency()) / BLOCK;
+        let blocks = SECONDS * SAMPLE_RATE as usize / BLOCK;
+        let [mut output, mut mix] = [(); 2].map(|()| Recording::default());
+        for block in 0..blocks + late {
+            engine.render();
+            if block >= late {
+                output.left.extend(&engine.output().left);
+                output.right.extend(&engine.output().right);
+            }
+            if block < blocks {
+                mix.left.extend(&engine.mix().left);
+                mix.right.extend(&engine.mix().right);
+            }
         }
+        [output, mix]
+    }
+
+    /// How loud a scene is.
+    #[derive(Debug, Clone, Copy)]
+    struct Measured {
+        /// In LUFS.
+        loudness: f32,
+        /// In decibels with the A-weighting.
+        at_low_volume: f32,
+        /// The highest before the master.
+        peak: f32,
+    }
+
+    fn measure(scene: Scene) -> Measured {
+        let [output, mix] = play(3, scene.controls());
         // The opening is quieter, because it swells.
-        (heard.between(20.0, SECONDS as f32).loudness(), peak)
+        let usual = output.between(20.0, SECONDS as f32);
+        Measured {
+            loudness: usual.loudness(),
+            at_low_volume: usual.a_weighted(),
+            peak: mix.peak(),
+        }
     }
 
     /// Each scene has its own test, so that they run side by side.
     fn assert_is_like_everyday(scene: Scene) {
-        static EVERYDAY: OnceLock<(f32, f32)> = OnceLock::new();
-        let usual = *EVERYDAY.get_or_init(|| measure(Scene::Everyday));
-        let (loudness, peak) = match scene {
-            Scene::Everyday => usual,
+        static EVERYDAY: OnceLock<Measured> = OnceLock::new();
+        let everyday = *EVERYDAY.get_or_init(|| measure(Scene::Everyday));
+        let it = match scene {
+            Scene::Everyday => everyday,
             _ => measure(scene),
         };
-        let (everyday, _) = usual;
-        println!("{scene:?}: {loudness:.1} LUFS, peak {peak:.2}; Everyday: {everyday:.1} LUFS");
-        assert!((loudness - everyday).abs() < 2.0, "{loudness} {everyday}");
-        assert!(peak < 0.5, "{peak}");
+        println!("{scene:?}: {it:.2?}; Everyday: {everyday:.2?}");
+        assert!((it.loudness - everyday.loudness).abs() < 2.0);
+        // Two scenes that are equally loud by the measure above are not so at a low volume if one
+        // of them has most of its power in the lows.
+        assert!((it.at_low_volume - everyday.at_low_volume).abs() < 4.0);
+        // The master doubles it, so the limiter, whose ceiling is 0.89, never acts.
+        assert!(it.peak < 0.44);
+    }
+
+    #[test]
+    fn one_slider_at_its_maximum_hardly_wakes_the_limiter() {
+        // The highest peaks of the first minute, out of 40 seeds and every slider of every scene.
+        for (scene, element, seed) in [
+            (Scene::Glass, Element::Drone, 32),
+            (Scene::Pulse, Element::Bells, 17),
+            (Scene::Glass, Element::Bells, 5),
+        ] {
+            let mut controls = scene.controls();
+            controls.levels[element] = LevelRange::between(1000, 1000);
+            let [output, mix] = play(seed, controls);
+            // Both sides get the same gain.
+            let blocks = output.left.chunks(BLOCK).zip(mix.left.chunks(BLOCK));
+            let power = |samples: &[f32]| samples.iter().map(|s| s * s).sum::<f32>();
+            let gains = blocks.map(|(output, mix)| 10.0 * (power(output) / power(mix)).log10());
+            let mut gains: Vec<_> = gains.collect();
+            gains.sort_by(f32::total_cmp);
+            // The usual gain is that of the master while its limiter rests.
+            let usual = gains[gains.len() / 2];
+            let limited = gains.partition_point(|&gain| gain < usual - 0.1);
+            let share = limited as f32 / gains.len() as f32;
+            let deepest = gains[0] - usual;
+            println!("{scene:?}, {element:?}: {share:.4} of the time, by up to {deepest:.1} dB");
+            // Other instruments bring the peaks to other seeds, and then this would test nothing.
+            assert!(share > 0.0, "{scene:?}, {element:?}: find a louder seed");
+            assert!(share < 0.02, "{scene:?}, {element:?}: {share}");
+            assert!(deepest > -2.0, "{scene:?}, {element:?}: {deepest}");
+        }
     }
 
     #[test]
@@ -331,16 +541,48 @@ mod tests {
     }
 
     #[test]
-    fn listed_instruments_limit_only_their_own_element() {
-        let allowed = all_but_where_listed(&[InstrumentId::Round, InstrumentId::Sub]);
-        for (element, &allowed) in allowed.iter() {
-            let all = InstrumentSet::all_for(element);
-            let expected = if element == Element::Bass {
-                all.without(InstrumentId::Rubber)
-            } else {
-                all
-            };
-            assert_eq!(allowed, expected);
+    fn noise_of_cover_leaves_the_music_in_front() {
+        let mut engine = Engine::new(3, Scene::Cover.controls());
+        let [mut noise, mut mix] = [(); 2].map(|()| Recording::default());
+        for _ in 0..SECONDS * SAMPLE_RATE as usize / BLOCK {
+            engine.render();
+            let noise_alone = engine.stem(BusId::Element(Element::Noise));
+            for (heard, block) in [(&mut noise, noise_alone), (&mut mix, engine.mix())] {
+                heard.left.extend(&block.left);
+                heard.right.extend(&block.right);
+            }
         }
+        let [noise, mix] = [noise, mix].map(|heard| heard.between(20.0, SECONDS as f32).loudness());
+        let below = mix - noise;
+        println!("{below:.1} dB below the mix");
+        // It still hides quiet sounds in the room. In Everyday it is about 20 dB below.
+        assert!((7.0..14.0).contains(&below), "{below}");
+    }
+
+    #[test]
+    fn every_element_of_every_scene_has_instruments_of_its_own() {
+        for scene in Scene::ALL {
+            for (element, &allowed) in scene.controls().instruments.iter() {
+                assert!(!allowed.is_empty(), "{scene:?}, {element:?}");
+                let own = InstrumentSet::all_for(element);
+                assert!(allowed.is_subset_of(own), "{scene:?}, {element:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_instrument_is_heard_in_some_scene() {
+        let is_heard = |id: InstrumentId| {
+            let element = id.definition().element;
+            Scene::ALL.into_iter().any(|scene| {
+                let controls = scene.controls();
+                controls.levels[element].is_on() && controls.instruments[element].contains(id)
+            })
+        };
+        let unheard: Vec<_> = InstrumentId::ALL
+            .into_iter()
+            .filter(|&id| !is_heard(id))
+            .collect();
+        assert!(unheard.is_empty(), "{unheard:?}");
     }
 }

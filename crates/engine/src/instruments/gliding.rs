@@ -2,27 +2,25 @@
 //!
 //! It has no vibrato and no resonances, which would make it resemble a voice.
 
-use std::f64::consts::TAU;
-
 use serde::{Deserialize, Serialize};
 
-use super::{Instrument, Profile};
+use super::{Instrument, Profile, struck::haste};
 use crate::{
-    audio::{SAMPLE_RATE, StereoMut},
-    dsp::{Adsr, Envelope, Glide},
+    audio::{MOST, StereoMut},
+    dsp::{Adsr, Envelope, Glide, sine},
     event::{Note, NoteId},
     music::Music,
 };
 
-/// Seconds until a glide has almost reached its note.
-const GLIDE: f32 = 0.35;
-
 /// Below this level, 40 dB below its peak, a phrase is over, and the next note starts at its own
 /// pitch.
-const PHRASE_OVER: f32 = 0.01;
+pub(super) const PHRASE_OVER: f32 = 0.01;
 
-/// Notes above this frequency become quieter, because the ear is more sensitive there.
-const MELLOW: f32 = 500.0;
+/// The gain of a note. High ones become quieter, because the ear is more sensitive there.
+pub(super) fn mellow(hertz: f32) -> f32 {
+    const MELLOW: f32 = 500.0;
+    (MELLOW / hertz).min(1.0).sqrt()
+}
 
 /// The instrument. It plays one note at a time.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -54,7 +52,8 @@ impl Instrument for Gliding {
         }
         self.envelope.start(Adsr {
             attack: profile.attack,
-            decay: profile.decay,
+            // As in struck sounds, so that a pluck made here can follow one made there.
+            decay: profile.decay / haste(self.note),
             sustain: profile.sustain,
             release: profile.release,
         });
@@ -67,39 +66,55 @@ impl Instrument for Gliding {
         }
     }
 
-    fn render(&mut self, profile: &Profile, _music: &Music, out: StereoMut<'_>) {
+    fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
         if self.is_silent() {
             return;
         }
-        let samples = out.left.len();
+        let (samples, ticks) = (out.left.len(), out.ticks);
         let mut pitch = self.pitch.value();
         let mut gain = self.gain;
-        let target = self.pitch.towards(self.note, GLIDE, samples);
-        self.gain = self.envelope.advance(samples)
-            * self.strength.towards(self.velocity, GLIDE, samples)
-            * (MELLOW / target).min(1.0).sqrt();
+        let target = self.pitch.towards(self.note, profile.glide, ticks);
+        self.gain = self.envelope.advance(ticks)
+            * self.strength.towards(self.velocity, profile.glide, ticks)
+            * mellow(target);
         let pitch_step = (target - pitch) / samples as f32;
         let gain_step = (self.gain - gain) / samples as f32;
 
         let filter = profile.filter(0.0);
         let [_, second, third, ..] = profile.partials;
-        let harmonic =
-            |level: f32, ratio: f32| level * filter.gain(target * ratio) / filter.gain(target);
-        let (second, third) = (harmonic(second.level, 2.0), harmonic(third.level, 3.0));
+        // They move with the pitch, which a quick glide changes much within one block.
+        let harmonics = |hertz: f32| {
+            let main = filter.gain(hertz);
+            [(second, 2.0), (third, 3.0)]
+                .map(|(partial, ratio)| partial.level * filter.gain(hertz * ratio) / main)
+        };
+        let [start, end] = [pitch, target].map(harmonics);
+        let [mut second, mut third] = start;
+        let [second_step, third_step] = [0, 1].map(|n| (end[n] - start[n]) / samples as f32);
 
-        for (left, right) in out.left.iter_mut().zip(out.right.iter_mut()) {
+        // Where the tones are has to be found one sample after the other. What they sound like is
+        // left to a loop of its own, which can use vector instructions.
+        let rate = f64::from(music.rate.hertz());
+        let mut places = [[0.0; 5]; MOST];
+        for place in &mut places[..samples] {
             pitch += pitch_step;
             gain += gain_step;
-            let turn = |hertz: f32| f64::from(hertz) / f64::from(SAMPLE_RATE);
+            second += second_step;
+            third += third_step;
+            let turn = |hertz: f32| f64::from(hertz) / rate;
             self.phase = (self.phase + turn(pitch)).fract();
             self.companion = (self.companion + turn(pitch + profile.detune)).fract();
-
+            let [phase, companion] = [self.phase, self.companion].map(|phase| phase as f32);
+            *place = [phase, companion, gain, second, third];
+        }
+        let sides = out.left.iter_mut().zip(out.right);
+        for ((left, right), &[phase, companion, gain, second, third]) in sides.zip(&places) {
             // The harmonics follow from the sine itself, without computing another.
-            let sine = (self.phase * TAU).sin() as f32;
-            let twice = 1.0 - 2.0 * sine * sine;
-            let thrice = sine * (3.0 - 4.0 * sine * sine);
-            let main = sine + twice * second + thrice * third;
-            let companion = (self.companion * TAU).sin() as f32 * profile.width;
+            let once = sine(phase);
+            let twice = 1.0 - 2.0 * once * once;
+            let thrice = once * (3.0 - 4.0 * once * once);
+            let main = once + twice * second + thrice * third;
+            let companion = sine(companion) * profile.width;
             *left += (main + companion) * gain;
             *right += (main - companion) * gain;
         }
@@ -215,17 +230,21 @@ mod tests {
 
     #[test]
     fn nothing_clicks_when_notes_start_change_and_end() {
-        let mut player = player();
-        player.strike(HIGH, 127);
-        let attack = player.play(1.0).sharpest_bend();
-        let held = player.play(1.0).sharpest_bend();
-        assert!(attack < held * 1.2, "{attack} {held}");
-        player.strike(LOW, 127);
-        assert!(player.play(0.5).sharpest_bend() < held * 1.1);
-        player.strike(HIGH, 127);
-        assert!(player.play(0.5).sharpest_bend() < held * 1.1);
-        player.release(HIGH);
-        assert!(player.play(5.0).sharpest_bend() < held * 1.1);
+        for id in [InstrumentId::GlidingSine, InstrumentId::SinePluck] {
+            let mut player = Player::new(id);
+            player.strike(HIGH, 127);
+            let start = player.play(0.05).sharpest_bend();
+            let full = player.play(1.0).sharpest_bend();
+            assert!(start < full * 1.2, "{id:?}: {start} {full}");
+            for pitch in [LOW, HIGH] {
+                player.strike(pitch, 127);
+                let change = player.play(0.5).sharpest_bend();
+                assert!(change < full * 1.1, "{id:?}: {change} {full}");
+            }
+            player.release(HIGH);
+            let end = player.play(5.0).sharpest_bend();
+            assert!(end < full * 1.1, "{id:?}: {end} {full}");
+        }
     }
 
     #[test]
@@ -280,22 +299,12 @@ mod tests {
     }
 
     #[test]
-    fn typical_phrase_is_as_loud_as_other_elements() {
-        let mut player = player();
-        let mut heard = player.play(0.0);
-        for pitch in [69, 72, 77, 74, 69, 72] {
-            player.strike(pitch, 100);
-            heard = heard.then(player.play(2.0));
-        }
-        let loudness = heard.loudness();
-        assert!((-24.5..-21.5).contains(&loudness), "{loudness}");
-    }
-
-    #[test]
     fn high_notes_are_quieter() {
         let peak = |pitch: u8| {
             let mut player = player();
             player.strike(pitch, 100);
+            // High notes decay sooner, so only the level that is held can be compared.
+            player.play(8.0);
             player.play(1.0).peak()
         };
         assert!((peak(48) / peak(LOW) - 1.0).abs() < 0.05);

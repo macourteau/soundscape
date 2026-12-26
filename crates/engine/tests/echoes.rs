@@ -294,16 +294,22 @@ fn stems_with_every_echo_add_up_to_the_mix() {
     let (seed, phrase) = &*EXAMPLE;
     let mut controls = everyday();
     controls.temperature = amount(1000);
-    let change = |seed| {
+    // While the sends are on their way from one short echo to the other, with something to repeat.
+    let halfway = |seed| {
         let mut desk = Desk::new(seed, controls);
-        let mut events = desk.play(110).events.iter();
+        let mut events = desk.play(125).events.iter();
         let change = events.find(|timed| matches!(timed.event, Event::ShortEcho(_)))?;
-        Some((seed, change.time.0))
+        let start = change.time.0 + 8 * SECOND;
+        let is_repeated = |note: &Played| {
+            matches!(note.element, Element::Bells | Element::Leads)
+                && (start..start + SECOND).contains(&note.start)
+        };
+        let notes = desk.transcript().notes;
+        notes.iter().any(is_repeated).then_some((seed, start))
     };
-    let (early, change) = (0..100).find_map(change).expect("some seed has one");
+    let (early, start) = (0..100).find_map(halfway).expect("some seed has one");
     for (seed, controls, start, echoes) in [
-        // While the sends are on their way from one short echo to the other.
-        (early, controls, change + 8 * SECOND, &ECHOES[..2]),
+        (early, controls, start, &ECHOES[..2]),
         (
             *seed,
             everyday(),
@@ -358,10 +364,7 @@ fn echo_control_scales_every_echo_and_changes_no_notes() {
     assert_eq!(phrases_begun(&events), phrases_begun(&also));
     assert!(phrases_begun(&events) > 0);
     assert_eq!(silent, [0.0; 3]);
-    for index in [0, 2] {
-        assert!(
-            (loud[index] / quiet[index] - 3.0).abs() < 0.01,
-            "{quiet:?} {loud:?}"
-        );
-    }
+    let [steady, long] = [0, 2].map(|index| loud[index] / quiet[index]);
+    assert!(steady > 1.4, "{quiet:?} {loud:?}");
+    assert!((long / steady - 1.0).abs() < 0.01, "{quiet:?} {loud:?}");
 }

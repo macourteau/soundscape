@@ -3,8 +3,10 @@
 //! To add one: write its module with a type that implements [`Effect`], then add it to
 //! [`EffectSettings`] and [`AnyEffect`]. The compiler points at every place that needs it.
 
+mod at_clock;
+mod compressor;
 mod echo;
-mod filter;
+mod equalizer;
 mod limiter;
 mod long_echo;
 mod mono_bass;
@@ -13,9 +15,15 @@ mod saturation;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{audio::StereoBlock, dsp::StereoDelay, music::Music};
+use crate::{
+    audio::{Rate, StereoBlock},
+    dsp::StereoDelay,
+    music::Music,
+};
+pub use at_clock::AtClock;
+pub use compressor::{Compressor, CompressorSettings};
 pub use echo::{Echo, EchoSettings, NoteValue};
-pub use filter::{Filter, FilterSettings, FilterShape};
+pub use equalizer::{BandSettings, BandShape, Equalizer, EqualizerSettings};
 pub use limiter::{Limiter, LimiterSettings};
 pub use long_echo::{LongEcho, LongEchoSettings};
 pub use mono_bass::MonoBass;
@@ -35,11 +43,13 @@ pub trait Effect {
 /// Names an effect and says how it is set. The same effect can be set differently in each slot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EffectSettings {
+    /// Evens out loud and quiet notes.
+    Compressor(CompressorSettings),
     /// Dark repeats in time with the beat.
     Echo(EchoSettings),
-    /// A low-pass or high-pass.
-    Filter(FilterSettings),
-    /// A safety net against overload, for the master.
+    /// Bells, shelves, low-passes and high-passes, one after the other.
+    Equalizer(EqualizerSettings),
+    /// The last gain, with a safety net against overload, for the master.
     Limiter(LimiterSettings),
     /// Repeats of a whole phrase, bars later.
     LongEcho(LongEchoSettings),
@@ -52,15 +62,16 @@ pub enum EffectSettings {
 }
 
 impl EffectSettings {
-    /// Creates the effect, silent.
+    /// Creates the effect, silent. Those that [need the clock](Self::needs_clock) ignore the rate.
     #[must_use]
-    pub fn build(self) -> AnyEffect {
+    pub fn build(self, rate: Rate) -> AnyEffect {
         match self {
+            Self::Compressor(settings) => AnyEffect::Compressor(Compressor::new(settings)),
             Self::Echo(settings) => AnyEffect::Echo(Echo::new(settings)),
-            Self::Filter(settings) => AnyEffect::Filter(Filter::new(settings)),
-            Self::Limiter(settings) => AnyEffect::Limiter(Limiter::new(settings)),
+            Self::Equalizer(settings) => AnyEffect::Equalizer(Equalizer::new(settings, rate)),
+            Self::Limiter(settings) => AnyEffect::Limiter(Limiter::new(settings, rate)),
             Self::LongEcho(settings) => AnyEffect::LongEcho(LongEcho::new(settings)),
-            Self::MonoBass => AnyEffect::MonoBass(MonoBass::default()),
+            Self::MonoBass => AnyEffect::MonoBass(MonoBass::new(rate)),
             Self::Reverb(settings) => AnyEffect::Reverb(Reverb::new(settings)),
             Self::Saturation(settings) => AnyEffect::Saturation(Saturation::new(settings)),
         }
@@ -68,14 +79,21 @@ impl EffectSettings {
 }
 
 impl EffectSettings {
-    /// Samples by which the effect holds back all of its sound, because it has to look ahead. The
+    /// Whether the effect only runs at the rate of the clock. That is for dark ones that hold much
+    /// memory: they sound the same at every rate and need no more of it.
+    const fn needs_clock(self) -> bool {
+        matches!(self, Self::Echo(_) | Self::LongEcho(_) | Self::Reverb(_))
+    }
+
+    /// Ticks by which the effect holds back all of its sound, because it has to look ahead. The
     /// mixer delays everything else by as much. A delay that is part of the sound does not count.
     #[must_use]
     pub const fn latency(self) -> usize {
         match self {
             Self::Limiter(_) => limiter::LATENCY,
-            Self::Echo(_)
-            | Self::Filter(_)
+            Self::Compressor(_)
+            | Self::Echo(_)
+            | Self::Equalizer(_)
             | Self::LongEcho(_)
             | Self::MonoBass
             | Self::Reverb(_)
@@ -84,9 +102,21 @@ impl EffectSettings {
     }
 }
 
-/// The latency of a whole chain.
-pub(crate) fn total_latency(chain: &[SlotSettings]) -> usize {
-    chain.iter().map(|slot| slot.effect.latency()).sum()
+/// Whether a whole chain runs at the rate of the clock, because one of its effects has to. Its
+/// filters then need no other form for each rate either.
+fn runs_at_clock(chain: &[SlotSettings], rate: Rate) -> bool {
+    !rate.is_clock() && chain.iter().any(|slot| slot.effect.needs_clock())
+}
+
+/// The latency of a whole chain, in samples.
+pub(crate) fn total_latency(chain: &[SlotSettings], rate: Rate) -> usize {
+    let latencies = chain.iter().map(|slot| rate.samples(slot.effect.latency()));
+    let converters = if runs_at_clock(chain, rate) {
+        AtClock::latency(rate)
+    } else {
+        0
+    };
+    latencies.sum::<usize>() + converters
 }
 
 /// Any effect, in a form a snapshot can hold.
@@ -94,10 +124,14 @@ pub(crate) fn total_latency(chain: &[SlotSettings]) -> usize {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum AnyEffect {
+    /// Effects at the rate of the clock, when the sound has another one.
+    AtClock(Box<AtClock>),
+    /// See [`EffectSettings::Compressor`].
+    Compressor(Compressor),
     /// See [`EffectSettings::Echo`].
     Echo(Echo),
-    /// See [`EffectSettings::Filter`].
-    Filter(Filter),
+    /// See [`EffectSettings::Equalizer`].
+    Equalizer(Equalizer),
     /// See [`EffectSettings::Limiter`].
     Limiter(Limiter),
     /// See [`EffectSettings::LongEcho`].
@@ -113,8 +147,10 @@ pub enum AnyEffect {
 impl AnyEffect {
     fn get_mut(&mut self) -> &mut dyn Effect {
         match self {
+            Self::AtClock(chain) => &mut **chain,
+            Self::Compressor(compressor) => compressor,
             Self::Echo(echo) => echo,
-            Self::Filter(filter) => filter,
+            Self::Equalizer(equalizer) => equalizer,
             Self::Limiter(limiter) => limiter,
             Self::LongEcho(echo) => echo,
             Self::MonoBass(mono_bass) => mono_bass,
@@ -150,11 +186,19 @@ pub struct EffectChain {
 impl EffectChain {
     /// Creates the effects, silent.
     #[must_use]
-    pub fn new(settings: &[SlotSettings]) -> Self {
+    pub fn new(settings: &[SlotSettings], rate: Rate) -> Self {
+        if runs_at_clock(settings, rate) {
+            let slot = Slot {
+                effect: AnyEffect::AtClock(Box::new(AtClock::new(settings, rate))),
+                mix: 1.0,
+                original: StereoDelay::new(0),
+            };
+            return Self { slots: vec![slot] };
+        }
         let slots = settings.iter().map(|settings| Slot {
-            effect: settings.effect.build(),
+            effect: settings.effect.build(rate),
             mix: settings.mix,
-            original: StereoDelay::new(settings.effect.latency()),
+            original: StereoDelay::new(rate.samples(settings.effect.latency())),
         });
         Self {
             slots: slots.collect(),
@@ -195,6 +239,8 @@ impl Slot {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
     use crate::{
         audio::{BLOCK, SAMPLE_RATE},
@@ -204,19 +250,29 @@ mod tests {
     };
 
     /// One of each, in a typical setting.
-    const EVERY_EFFECT: [EffectSettings; 7] = [
+    const EVERY_EFFECT: [EffectSettings; 8] = [
         EffectSettings::Echo(EchoSettings {
             interval: NoteValue::Eighth,
             feedback: 0.5,
             lean: 0.3,
         }),
-        EffectSettings::Filter(FilterSettings {
-            shape: FilterShape::LowPass,
-            cutoff: 2_000.0,
-            q: 0.7,
-            steep: false,
+        EffectSettings::Equalizer(EqualizerSettings {
+            bands: &[
+                BandSettings {
+                    shape: BandShape::HighPass,
+                    frequency: 30.0,
+                    q: 0.7,
+                },
+                BandSettings {
+                    shape: BandShape::Bell(-3.0),
+                    frequency: 700.0,
+                    q: 0.7,
+                },
+            ],
+            trim: 1.0,
         }),
         EffectSettings::Limiter(LimiterSettings {
+            boost: 1.0,
             ceiling: 0.5,
             release: 0.5,
         }),
@@ -230,6 +286,14 @@ mod tests {
             high_decay: 0.5,
         }),
         EffectSettings::Saturation(SaturationSettings { drive: 1.0 }),
+        EffectSettings::Compressor(CompressorSettings {
+            threshold: -20.0,
+            ratio: 2.0,
+            knee: 6.0,
+            attack: 0.02,
+            release: 0.25,
+            make_up: 2.0,
+        }),
     ];
 
     /// Music in which the long echo repeats what it hears.
@@ -258,11 +322,38 @@ mod tests {
             })
         };
         let heard = [0.5, 1.0].map(|mix| {
-            let mut chain = EffectChain::new(&[SlotSettings { effect, mix }]);
+            let mut chain = EffectChain::new(&[SlotSettings { effect, mix }], Rate::CLOCK);
             run_chain(&mut chain, quiet()).left
         });
         assert_eq!(heard[0][effect.latency()..], heard[1][effect.latency()..]);
         assert!(heard[0].iter().any(|s| s.abs() > 0.05));
+    }
+
+    #[test]
+    fn effects_change_a_tone_equally_at_every_rate() {
+        let level = |settings, hertz: u32| {
+            let rate = Rate::new(hertz).expect("a rate in the range");
+            let mut chain = EffectChain::new(&[SlotSettings::only(settings)], rate);
+            let mut power = 0.0;
+            for start in (0..375).map(|block| SampleTime(block * BLOCK as u64)) {
+                let mut block = StereoBlock::SILENCE;
+                block.silence(rate.block(start));
+                for (sample, left) in (rate.sample(start)..).zip(&mut *block.left) {
+                    let cycles = 600.0 * sample as f64 / f64::from(hertz);
+                    *left = 0.6 * (TAU * cycles).sin() as f32;
+                }
+                chain.process(&Music::default(), &mut block);
+                power += block.left.iter().map(|s| s * s).sum::<f32>();
+            }
+            10.0 * (power / hertz as f32).log10()
+        };
+        for settings in EVERY_EFFECT.into_iter().filter(|e| !e.needs_clock()) {
+            let usual = level(settings, SAMPLE_RATE);
+            for hertz in [Rate::LOWEST, 44_100, Rate::HIGHEST] {
+                let wrong = level(settings, hertz) - usual;
+                assert!(wrong.abs() < 0.05, "{settings:?} at {hertz}: {wrong} dB");
+            }
+        }
     }
 
     #[test]
@@ -272,10 +363,10 @@ mod tests {
             effect: EVERY_EFFECT[0],
             mix: 0.25,
         };
-        let mut chain = EffectChain::new(&[settings]);
+        let mut chain = EffectChain::new(&[settings], Rate::CLOCK);
         let mut audio = StereoBlock {
-            left: [0.8; BLOCK],
-            right: [-0.4; BLOCK],
+            left: [0.8; BLOCK].into(),
+            right: [-0.4; BLOCK].into(),
         };
         chain.process(&Music::default(), &mut audio);
         assert!(audio.left.iter().all(|s| (s - 0.6).abs() < 1e-6));
@@ -284,19 +375,22 @@ mod tests {
 
     #[test]
     fn slots_apply_in_order_with_their_own_settings() {
-        let low_pass = |cutoff| {
-            SlotSettings::only(EffectSettings::Filter(FilterSettings {
-                shape: FilterShape::LowPass,
-                cutoff,
+        let low_pass = |frequency| {
+            let band = BandSettings {
+                shape: BandShape::LowPass,
+                frequency,
                 q: 0.7,
-                steep: false,
+            };
+            SlotSettings::only(EffectSettings::Equalizer(EqualizerSettings {
+                bands: vec![band].leak(),
+                trim: 0.0,
             }))
         };
         let louder = SlotSettings::only(EffectSettings::Saturation(SaturationSettings {
             drive: 2.0,
         }));
         let level = |slots: &[SlotSettings]| {
-            let mut chain = EffectChain::new(slots);
+            let mut chain = EffectChain::new(slots, Rate::CLOCK);
             let blocks = sine(3_000.0, 0.5).map(|mut block| {
                 chain.process(&Music::default(), &mut block);
                 block.left
@@ -312,7 +406,7 @@ mod tests {
     #[test]
     fn every_effect_continues_exactly_from_a_snapshot_without_allocating() {
         for settings in EVERY_EFFECT {
-            let mut chain = EffectChain::new(&[SlotSettings::only(settings)]);
+            let mut chain = EffectChain::new(&[SlotSettings::only(settings)], Rate::CLOCK);
             let mut sound = noise(1.0, 2.0);
             let music = music();
             for mut block in sound.by_ref().take(300) {
@@ -334,7 +428,7 @@ mod tests {
     #[test]
     fn every_effect_ends_in_true_silence() {
         for settings in EVERY_EFFECT {
-            let mut effect = settings.build();
+            let mut effect = settings.build(Rate::CLOCK);
             let sound = noise(1.0, 0.5).chain(sine(0.0, 30.0));
             let peaks = sound.map(|mut block| {
                 effect.get_mut().process(&music(), &mut block);
