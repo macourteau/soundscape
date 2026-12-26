@@ -20,7 +20,7 @@ const SILENT: f64 = 1e-15;
 ///
 /// The structure is Andrew Simper's trapezoidal state variable filter. It stays accurate at low
 /// cutoffs and stable at any setting, and its double precision keeps deep cuts free of noise. It
-/// costs about 0.3 ms per second of sound in WebAssembly. Several in a row in the same loop cost
+/// costs about 0.2 ms per second of sound in WebAssembly. Several in a row in the same loop cost
 /// little more than one, because each mostly waits for its own last result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct StateVariable {
