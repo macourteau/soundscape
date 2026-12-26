@@ -8,8 +8,8 @@ const CHUNK = 1024;
 
 /**
  * How many times faster than playback the engine has to be. The design asks for 8 times on a
- * development machine slowed 4 times, so for 32 times without that. The machines in CI manage more
- * than twice as much.
+ * development machine slowed 4 times, so for 32 times without that. Other tests at the same time
+ * would slow the engine down, so `npm test` runs this one after them.
  */
 const ENOUGH = 32;
 

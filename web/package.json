@@ -12,7 +12,7 @@
     "pretypecheck": "npm run wasm",
     "typecheck": "tsc --build",
     "pretest": "npm run wasm",
-    "test": "vitest run",
+    "test": "vitest run --exclude '**/speed.test.ts' && vitest run audio/speed.test.ts",
     "prebuild": "npm run wasm",
     "build": "vite build",
     "pree2e": "npm run build && vite build --mode dev-page",
