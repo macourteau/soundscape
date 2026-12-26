@@ -182,7 +182,7 @@ pub enum InstrumentId {
     LowTines,
     /// A bass for long notes from a square wave.
     Hollow,
-    /// Dark air, as from another room.
+    /// Dark air, as from another room, that shifts like wind.
     NightAir,
     /// Noise as a thin, soft shimmer.
     Frost,
@@ -699,6 +699,7 @@ mod tests {
         Profile {
             motion: 0.0,
             tide: 0.0,
+            gusts: 0.0,
             waves: Waves {
                 movement: 0.0,
                 ..profile.waves

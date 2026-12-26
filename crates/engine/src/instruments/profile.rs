@@ -71,6 +71,9 @@ pub struct Profile {
     /// Octaves by which the filter opens and closes again every four bars, in time with the beat.
     /// It is furthest closed on the first beat, where the bass and new chords come in.
     pub tide: f32,
+    /// How far whole octaves of tuned noise swell and fade, each on its own, from 0 to 1. Like wind,
+    /// it then shifts between darker and brighter, about as fast as the swells of its bands.
+    pub gusts: f32,
     /// From 0, the same on both sides, to 1, as different as the method allows.
     pub width: f32,
 
@@ -107,6 +110,7 @@ impl Profile {
         motion: 0.0,
         motion_time: 30.0,
         tide: 0.0,
+        gusts: 0.0,
         width: 0.0,
         reverb_send: 0.0,
         echo_send: 0.0,
@@ -183,6 +187,7 @@ impl Profile {
             motion: line(from.motion, to.motion),
             motion_time: ratio(from.motion_time, to.motion_time),
             tide: line(from.tide, to.tide),
+            gusts: line(from.gusts, to.gusts),
             width: line(from.width, to.width),
             reverb_send: line(from.reverb_send, to.reverb_send),
             echo_send: line(from.echo_send, to.echo_send),

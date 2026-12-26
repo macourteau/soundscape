@@ -65,17 +65,19 @@ pub(super) const GLASSY: Definition = Definition {
     effects: &[],
 };
 
-/// Air from another room: dark, with half of it an octave lower.
+/// Air from another room: dark, with half of it an octave lower. Its octaves shift against each other
+/// like wind that turns, and it stays a little below the others.
 pub(super) const NIGHT_AIR: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
-        level: 0.15,
+        level: 0.158,
         attack: 6.0,
         release: 7.0,
         partials: bands([(1.0, 1.0), (2.0, 0.5), (4.0, 0.2), (0.5, 0.8)], NO_BANDS),
         cutoff: 700.0,
         motion: 0.5,
         motion_time: 28.0,
+        gusts: 0.5,
         width: 0.8,
         reverb_send: 0.25,
         ..Profile::PLAIN
@@ -229,6 +231,9 @@ impl Instrument for TunedNoise {
         }
         // Chords of more notes are not louder.
         let level = level / power.max(1.0).sqrt();
+        // An octave of all notes together. The swells before these belong to the single notes.
+        let gusts: [f32; BANDS] =
+            array::from_fn(|band| self.swells.gain(12 * BANDS + band, profile.gusts));
 
         for (index, class) in self.classes.iter_mut().enumerate() {
             let pitch = Pitch(LOWEST.0 + index as u8);
@@ -247,8 +252,8 @@ impl Instrument for TunedNoise {
                 }
                 let hertz = array::from_fn(|band| lowest * f64::from(partials[band].ratio));
                 let gain = array::from_fn(|band| {
-                    // Each octave swells as a whole.
-                    let swell = self.swells.gain(index * BANDS + band, profile.motion);
+                    let swell =
+                        self.swells.gain(index * BANDS + band, profile.motion) * gusts[band];
                     let strength = partials[band].level * swell * presence * level;
                     strength * filter.gain(hertz[band] as f32)
                 });
@@ -355,5 +360,42 @@ mod tests {
             println!("{id:?}: {share:.1} dB");
             assert!(share < limit, "{id:?}: {share} dB");
         }
+    }
+
+    #[test]
+    fn night_air_shifts_like_slow_wind_and_stays_behind_the_others() {
+        /// Seconds of the parts that are compared.
+        const PART: usize = 6;
+        // How much stronger the lower octaves are than the upper ones, in decibels.
+        let colors = |heard: &Recording| -> Vec<f64> {
+            let parts = (0..120 / PART).map(|part| {
+                let start = (part * PART) as f32;
+                let part = heard.between(start, start + PART as f32);
+                10.0 * (power(&part, 100.0, 430.0) / power(&part, 430.0, 1700.0)).log10()
+            });
+            parts.collect()
+        };
+        let range = |colors: &[f64]| {
+            let mut sorted = colors.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            sorted[sorted.len() * 9 / 10] - sorted[sorted.len() / 10]
+        };
+        let night_air = stretch(InstrumentId::NightAir, |_| ());
+        let shifting = colors(&night_air);
+        let still = colors(&stretch(InstrumentId::NightAir, |profile| {
+            profile.gusts = 0.0;
+        }));
+        let steps = shifting.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+        let fastest = steps.fold(0.0, f64::max) / PART as f64;
+        let airy = stretch(InstrumentId::Airy, |_| ());
+        let [shift, chance] = [&shifting, &still].map(|colors| range(colors));
+        let quieter = airy.loudness() - night_air.loudness();
+        println!(
+            "{shift:.1} dB, {chance:.1} without gusts, up to {fastest:.2} dB per second, \
+             {quieter:.1} dB below Airy"
+        );
+        assert!(shift > chance * 1.5, "{shift} {chance}");
+        assert!(fastest < 2.0, "{fastest}");
+        assert!(quieter > 0.5, "{quieter}");
     }
 }
