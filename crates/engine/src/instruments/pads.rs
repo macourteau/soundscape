@@ -80,19 +80,20 @@ pub(super) const BOWED_METAL: Definition = Definition {
 /// of the note a ninth above, and the fourth, eighth and twelfth ones within a fourth or a fifth.
 /// These are weak or nearly missing, and the pairs sway slowly for the same reason.
 ///
-/// A meter counts the lows for more than the ear does at a low volume, so this sound, which has few
-/// of them, is half a decibel below the others.
+/// At a low volume the ear counts the middle for more than a meter does. The second and third
+/// harmonics are therefore well below the first one, or the strings would stand out of the mix, and
+/// by the meter they are about a decibel below the other pads.
 pub(super) const SOFT_STRINGS: Definition = Definition {
     element: Element::Pads,
     profile: Profile {
-        level: 0.0395,
+        level: 0.041,
         attack: 2.5,
         release: 5.0,
         partials: harmonics(&[
-            0.8, 0.75, 0.64, 0.3, 0.08, 0.4, 0.4, 0.08, 0.02, 0.22, 0.22, 0.02, 0.15, 0.12,
+            1.0, 0.6, 0.4, 0.2, 0.06, 0.25, 0.25, 0.05, 0.02, 0.14, 0.14, 0.02, 0.1, 0.08,
         ]),
         detune: 0.35,
-        cutoff: 1700.0,
+        cutoff: 1500.0,
         motion: 0.4,
         motion_time: 11.0,
         width: 1.0,
@@ -145,3 +146,31 @@ pub(super) const HOLLOW_WOOD: Definition = Definition {
     drift: DRIFT,
     effects: &[],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instruments::{InstrumentSet, testing::Player};
+
+    #[test]
+    fn pads_are_equally_loud_at_a_low_volume_too() {
+        // By a meter that counts the lows for more, they are by the test of all held notes.
+        let levels: Vec<_> = InstrumentSet::all_for(Element::Pads)
+            .iter()
+            .map(|id| {
+                let mut player = Player::new(id);
+                for pitch in [53, 57, 60, 64] {
+                    player.press(pitch);
+                }
+                player.play(player.profile.attack * 2.5);
+                (id, player.play(60.0).a_weighted())
+            })
+            .collect();
+        let mean = levels.iter().map(|(_, level)| level).sum::<f32>() / levels.len() as f32;
+        println!("{levels:.1?}, mean {mean:.1}");
+        assert!(
+            levels.iter().all(|(_, level)| (level - mean).abs() < 1.0),
+            "{levels:.1?}"
+        );
+    }
+}
