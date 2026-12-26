@@ -58,6 +58,39 @@ To hear one instrument at a fixed level, pass a file with `--changes`:
 
 For a decision, compare blind. The [listening tool](../web/listen/README.md) plays versions from different branches or commits in step and at equal loudness, without saying which is which. Change one thing per block, give all other instruments a fixed choice, and use `hiddenPair` for small differences: if the same version gets two different verdicts, the difference is too small to decide on. Keep a session to a few blocks with short passages, and compare versions over the same few seconds: a block plays on while you listen. One fault was thought to be in the later of two versions only because it began a minute into both.
 
+## Show that a change is not heard
+
+Faster or tidier code should sound as before. Three programs compare two checkouts to show that it does. Put the version to compare with beside your own, for instance with `git worktree add ../before main`. Each program exits with 0 only if it finds no difference that counts.
+
+### Digests
+
+They compare every sample, for changes that leave the arithmetic as it is.
+
+```sh
+mkdir -p out
+cargo run --release -p soundscape-engine --example digests --manifest-path ../before/Cargo.toml > out/before.txt
+cargo run --release -p soundscape-engine --example digests > out/after.txt
+cargo run --release -p soundscape-engine --example digests -- out/before.txt out/after.txt
+```
+
+The two commands with an output file each play 15 minutes of every scene at 8,000, 44,100, 48,000 and 192,000 Hz, and print a digest for every minute of the events, each stem, the mix and the output. On the way, the scene changes, every element gets another instrument, and a snapshot takes the place of the engine three times. They use every processor core, unless you add `-- --jobs 6`: with six, one takes about two and a half minutes. Both builds need the same version of Rust. A version from before this program needs a copy of `crates/engine/examples/digests`.
+
+The last command says whether events and sound are the same. If not, it names the first minute that differs and the stems that differ in it. If only the mix and the output do, look at how the stems are added up. If all stems do, a single one can be the cause, because the compressor on the whole mix hears it and moves the others. The same-sound tool then tells by how much each one has changed.
+
+### Same sound
+
+This one is for changes of the arithmetic, which round differently. It says whether the difference stays 30 dB below the sound everywhere. Its [README](../tools/same-sound/README.md) tells how to run it, and what it misses. The events still have to be the same: the first line of the digests says so.
+
+### Speed
+
+```sh
+node web/speed/compare.ts ../before .
+```
+
+This builds both engines for WebAssembly and lets them take turns. Each plays a minute of Everyday ten times, and as often with every element off, which takes about a minute in all. What counts is the processor time of the fastest runs. If one of the two cases takes more than 2% longer than before, the program fails.
+
+The same code compared with itself gave differences of up to 0.3% in three trials, one of them on a very busy machine. For a result close to the limit, use `--rounds 30`. `--most 3` sets another limit, for instance for several steps together.
+
 ## What the tests hold on to
 
 - Scenes are within 2 dB of each other in loudness.

@@ -1,0 +1,17 @@
+flowchart LR
+  subgraph App["crates/engine, the music"]
+    Steering["Controls and scenes"] -- "no levels" --> Composer
+    Composer -- events --> Console
+    Steering -- levels --> Console
+  end
+  subgraph Sound["crates/sound, the audio core"]
+    Tracks["Tracks: layers with one instrument each"] --> Channels["Channels: effects, fader, sends, sidechains"]
+    Channels --> Master["Glue and master"]
+    Watch["Description and readings"]
+  end
+  Console -- "once: project" --> Channels
+  Console -- "timed commands" --> Tracks
+  Console -- "lanes, one value per block" --> Channels
+  Master -- blocks --> Out["Session, export"]
+  Channels -. reads .-> Watch
+  Watch -.-> View["Mixer view"]

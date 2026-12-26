@@ -12,3 +12,4 @@ node_modules/
 /release/
 /unpacked/
 /reference/
+__pycache__/
