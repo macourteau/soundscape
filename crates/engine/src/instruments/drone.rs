@@ -17,7 +17,7 @@ const STEADY: Drift = Drift {
 pub(super) const SLOW_ORGAN: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.0765,
+        level: 0.0714,
         attack: 3.0,
         release: 5.0,
         partials: harmonics(&[
@@ -40,7 +40,7 @@ pub(super) const SLOW_ORGAN: Definition = Definition {
 pub(super) const SOFT_REED: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.0809,
+        level: 0.0755,
         attack: 4.0,
         release: 5.0,
         partials: harmonics(&[
@@ -65,7 +65,7 @@ pub(super) const SOFT_REED: Definition = Definition {
 pub(super) const BREATHING_ORGAN: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.104,
+        level: 0.097,
         motion: 0.85,
         motion_time: 34.0,
         tide: 0.9,
@@ -84,7 +84,7 @@ pub(super) const BREATHING_ORGAN: Definition = Definition {
 pub(super) const BREATHING_REED: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.099,
+        level: 0.0924,
         motion: 0.85,
         motion_time: 30.0,
         tide: 0.9,
@@ -206,7 +206,10 @@ mod tests {
         time::Tempo,
     };
 
-    /// Eight bars of a held fifth, once both notes are at their level.
+    /// The E on which upper harmonics of both notes of a fifth on D settle, in hertz.
+    const UPPER: f64 = 1318.5;
+
+    /// Eight bars of that fifth, once both notes are at their level.
     fn eight_bars(id: InstrumentId, tempo: Tempo, tide: f32) -> Recording {
         let mut player = Player::new(id);
         player.profile.tide = tide;
@@ -231,7 +234,7 @@ mod tests {
                     let around = bar_line * bar - bar / 4..bar_line * bar + bar / 4;
                     level(&moving.left[around.clone()]) - level(&still.left[around])
                 };
-                let upper = |samples: &[f32]| level_at(samples, 6.0 * 220.0);
+                let upper = |samples: &[f32]| level_at(samples, UPPER);
                 let [open, between, closed] = [2, 3, 4].map(|bar_line| lift(bar_line, upper));
                 assert!((3.0..5.5).contains(&open), "{id:?}: {open}");
                 assert!(between.abs() < 0.6, "{id:?}: {between}");
@@ -287,7 +290,7 @@ mod tests {
         let lift = |second: f32| {
             let upper = |heard: &Recording| {
                 let around = heard.between(second - 1.0, second + 1.0);
-                level_at(&around.left, 6.0 * 220.0)
+                level_at(&around.left, UPPER)
             };
             upper(&moving) - upper(&still)
         };

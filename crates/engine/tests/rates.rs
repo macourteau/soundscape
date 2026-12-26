@@ -8,7 +8,7 @@ use common::{
 };
 use soundscape_engine::{
     Engine,
-    audio::{Rate, SAMPLE_RATE},
+    audio::{BLOCK, Rate, SAMPLE_RATE},
     element::Element,
     event::Event,
     instruments::InstrumentId,
@@ -92,13 +92,33 @@ fn stems(samples: u32) -> [Vec<f32>; STEMS.len()] {
 
 #[test]
 fn steady_sounds_and_echoes_are_the_same_sample_for_sample() {
-    let power = |samples: &mut dyn Iterator<Item = f32>| -> f64 {
-        samples.map(|sample| f64::from(sample).powi(2)).sum()
+    let product = |a: &[f32], b: &[f32]| -> f64 {
+        let products = a.iter().zip(b).map(|(a, b)| f64::from(*a) * f64::from(*b));
+        products.sum()
     };
     let [usual, other] = [1, 2].map(stems);
     for ((id, usual), other) in STEMS.iter().zip(usual).zip(other) {
-        let wrong = power(&mut usual.iter().zip(&other).map(|(a, b)| a - b));
-        let error = 10.0 * (wrong / power(&mut usual.iter().copied())).log10();
+        // The glue measures the sound block by block. The blocks of another rate lie elsewhere on the
+        // waves, because the reverb is late by something else, and low waves are longer than a
+        // block. So its gain ripples a little differently, and is compared apart.
+        let whole = product(&usual, &usual);
+        let (mut wrong, mut largest) = (0.0, 0.0_f64);
+        let [blocks, others] = [&usual, &other].map(|heard| heard.as_chunks::<BLOCK>().0);
+        let blocks = blocks.iter().zip(others);
+        for (block, (usual, other)) in blocks.enumerate() {
+            let power = product(usual, usual);
+            let gain = product(usual, other) / power.max(1e-12);
+            wrong += product(other, other) - gain * gain * power;
+            // The first notes decide what is usual, within a few blocks. Where there is hardly any
+            // sound, the gain says nothing.
+            let usual_power = whole / (30 * SECOND) as f64;
+            if block > 2 * SECOND && power > 0.1 * usual_power {
+                largest = largest.max((20.0 * gain.log10()).abs());
+            }
+        }
+        let error = 10.0 * (wrong / whole).log10();
+        println!("{id:?}: {error:.1} dB, gain within {largest:.2} dB");
         assert!(error < -45.0, "{id:?}: {error} dB");
+        assert!(largest < 0.8, "{id:?}: {largest} dB");
     }
 }

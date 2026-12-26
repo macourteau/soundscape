@@ -89,6 +89,19 @@ impl Oscillator {
         }
     }
 
+    /// A silent one at the same place in the cycle.
+    pub(crate) fn in_step(&self) -> Self {
+        Self {
+            phase: self.phase,
+            tone: Tone {
+                sawtooth: 0.0,
+                triangle: 0.0,
+                pulse: 0.0,
+                ..self.tone
+            },
+        }
+    }
+
     /// Adds the next samples. Meanwhile the tone moves in a straight line to its new value.
     pub(crate) fn render(&mut self, tone: Tone, rate: Rate, out: &mut [f32]) {
         let ends = [mem::replace(&mut self.tone, tone), tone];
@@ -350,7 +363,7 @@ mod tests {
             // The exact one ends at another harmonic, high above what is compared.
             for difference in &mut difference {
                 for filter in &mut filters {
-                    *difference = filter.split([*difference, 0.0]).low[0];
+                    *difference = filter.low([*difference, 0.0])[0];
                 }
             }
             let error = peak(&difference);

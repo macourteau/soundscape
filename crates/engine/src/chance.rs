@@ -26,10 +26,14 @@ impl Chance {
     /// apart the decisions an element makes in the same slot.
     #[must_use]
     pub fn draw(self, element: Element, slot: u64, purpose: &str) -> u64 {
+        self.draw_for(element as u64, slot, purpose)
+    }
+
+    fn draw_for(self, who: u64, slot: u64, purpose: &str) -> u64 {
         let purpose = purpose.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
-        [u64::from(self.seed), element as u64, slot]
+        [u64::from(self.seed), who, slot]
             .into_iter()
             .fold(purpose, |hash, part| mix(hash ^ mix(part)))
     }
@@ -37,8 +41,7 @@ impl Chance {
     /// An evenly distributed choice from 0 to `count - 1`.
     #[must_use]
     pub fn choose(self, element: Element, slot: u64, purpose: &str, count: u32) -> u32 {
-        let high_bits = self.draw(element, slot, purpose) >> 32;
-        ((high_bits * u64::from(count)) >> 32) as u32
+        one_of(count, self.draw(element, slot, purpose))
     }
 
     /// Where a value that moves slowly by itself is at a moment, from 0 to 1.
@@ -47,11 +50,32 @@ impl Chance {
     /// an instant. It needs no stored state. It is for sound only: it is not a whole number.
     #[must_use]
     pub fn wander(self, element: Element, purpose: &str, period: u64, time: SampleTime) -> f32 {
-        let point = |slot| self.choose(element, slot, purpose, 1 << 16) as f32 / 65_535.0;
+        self.wander_for(element as u64, purpose, period, time)
+    }
+
+    /// The same for something that belongs to no element. Values with other numbers for `path` go
+    /// other ways.
+    pub(crate) fn wander_along(
+        self,
+        path: u16,
+        purpose: &str,
+        period: u64,
+        time: SampleTime,
+    ) -> f32 {
+        self.wander_for(path.into(), purpose, period, time)
+    }
+
+    fn wander_for(self, who: u64, purpose: &str, period: u64, time: SampleTime) -> f32 {
+        let point = |slot| one_of(1 << 16, self.draw_for(who, slot, purpose)) as f32 / 65_535.0;
         let slot = time.0 / period;
         let progress = (time.0 % period) as f32 / period as f32;
         point(slot) + (point(slot + 1) - point(slot)) * ease(progress)
     }
+}
+
+/// An evenly distributed choice from 0 to `count - 1`, from such a 64-bit value.
+fn one_of(count: u32, drawn: u64) -> u32 {
+    (((drawn >> 32) * u64::from(count)) >> 32) as u32
 }
 
 /// The `SplitMix64` step: every input bit affects every output bit.

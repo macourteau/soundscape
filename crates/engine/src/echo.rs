@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    effects::NoteValue,
     element::Element,
     time::{Tempo, seconds},
     transport::Transport,
@@ -21,6 +22,15 @@ pub enum ShortEcho {
 }
 
 impl ShortEcho {
+    /// Time between its repeats.
+    #[must_use]
+    pub const fn interval(self) -> NoteValue {
+        match self {
+            Self::Steady => NoteValue::Quarter,
+            Self::PingPong => NoteValue::DottedEighth,
+        }
+    }
+
     /// The one that is not this one.
     #[must_use]
     pub const fn other(self) -> Self {

@@ -21,6 +21,9 @@ pub(crate) struct Adsr {
     pub(crate) sustain: f32,
     /// From the release until 1% is left.
     pub(crate) release: f32,
+    /// How much the level falls from the end of the attack on, as when a string is let go, from 0
+    /// to 1. At 0 it goes on rising for a while after a quick attack, to more than its full level.
+    pub(crate) pluck: f32,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -31,6 +34,8 @@ enum Stage {
     /// Released, or never started.
     #[default]
     Release,
+    /// Released, and quickly, because another note takes over.
+    GiveWay,
 }
 
 /// A level that follows attack, decay, sustain and release without corners.
@@ -56,6 +61,16 @@ impl Envelope {
         self.stage = Stage::Release;
     }
 
+    /// Starts a release that takes this many seconds instead.
+    pub(crate) fn give_way(&mut self, seconds: f32) {
+        self.shape.release = seconds;
+        self.stage = Stage::GiveWay;
+    }
+
+    pub(crate) fn gives_way(&self) -> bool {
+        self.stage == Stage::GiveWay
+    }
+
     /// Changes the level that is held. The envelope moves there as slowly as it decays.
     pub(crate) fn hold_at(&mut self, sustain: f32) {
         self.shape.sustain = sustain;
@@ -75,7 +90,7 @@ impl Envelope {
         let (target, seconds) = match self.stage {
             Stage::Attack => return self.level(),
             Stage::Decay => (self.shape.sustain, self.shape.decay),
-            Stage::Release => (0.0, self.shape.release),
+            Stage::Release | Stage::GiveWay => (0.0, self.shape.release),
         };
         self.level.towards(target, seconds, ticks - attack);
         if self.is_silent() {
@@ -107,6 +122,17 @@ impl Envelope {
             }
         }
         self.level = after(end);
+        if self.stage == Stage::Decay {
+            let Adsr {
+                decay,
+                sustain,
+                pluck,
+                ..
+            } = self.shape;
+            // Squared, because the rise is faster after a shorter attack. The height of a note then
+            // changes evenly while a sound that swells turns into a plucked one.
+            self.level.fall(sustain, decay, (1.0 - pluck).powi(2));
+        }
         end
     }
 
@@ -115,7 +141,7 @@ impl Envelope {
         let ends = match self.stage {
             Stage::Attack => false,
             Stage::Decay => self.shape.sustain <= 0.0,
-            Stage::Release => true,
+            Stage::Release | Stage::GiveWay => true,
         };
         ends && self.level() < SILENT
     }
@@ -131,6 +157,7 @@ mod tests {
         decay: 1.0,
         sustain: 0.4,
         release: 2.0,
+        pluck: 0.0,
     };
 
     fn seconds(envelope: &mut Envelope, seconds: f32) -> f32 {
@@ -171,6 +198,7 @@ mod tests {
                 decay: 2.0,
                 sustain: 0.0,
                 release: 1.0,
+                pluck: 0.0,
             });
             envelope.advance(first);
             for _ in 0..50 {
@@ -182,6 +210,32 @@ mod tests {
             let change = level(first) / level(0);
             assert!((change - 1.0).abs() < 0.01, "{first}: {change}");
         }
+    }
+
+    #[test]
+    fn plucked_level_falls_from_the_end_of_its_attack() {
+        // Every 10 ms for a second.
+        let levels = |pluck: f32| -> Vec<_> {
+            let mut envelope = started(Adsr {
+                attack: 0.01,
+                decay: 2.0,
+                sustain: 0.0,
+                release: 1.0,
+                pluck,
+            });
+            (0..100).map(|_| seconds(&mut envelope, 0.01)).collect()
+        };
+        let plucked = levels(1.0);
+        assert!((0.9..0.96).contains(&plucked[0]), "{}", plucked[0]);
+        // The same share is lost in each of them: 99% in twice the time constants of a decay.
+        for pair in plucked.windows(2) {
+            let kept = pair[1] / pair[0];
+            assert!((kept - (-0.0332_f32).exp()).abs() < 1e-3, "{kept}");
+        }
+        let highest = |levels: Vec<f32>| levels.into_iter().fold(0.0, f32::max);
+        let [swelling, halfway] = [0.0, 0.5].map(|pluck| highest(levels(pluck)));
+        println!("{swelling} {halfway}");
+        assert!(swelling > 2.0 && (1.0..1.3).contains(&halfway));
     }
 
     #[test]

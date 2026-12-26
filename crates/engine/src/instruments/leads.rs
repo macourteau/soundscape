@@ -110,7 +110,7 @@ pub(super) const GLIDING_SINE: Definition = Definition {
 pub(super) const GLIDING_STRING: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.1,
+        level: 0.102,
         attack: 0.3,
         decay: 4.0,
         sustain: 0.65,
@@ -121,7 +121,9 @@ pub(super) const GLIDING_STRING: Definition = Definition {
             ..Waves::NONE
         },
         detune: 0.15,
-        cutoff: 500.0,
+        drive: 2.0,
+        cutoff: 760.0,
+        resonance: 1.2,
         width: 0.15,
         reverb_send: 0.5,
         echo_send: 0.35,
@@ -241,7 +243,9 @@ pub(super) const HOLLOW_GLIDE: Definition = Definition {
             ..Waves::NONE
         },
         detune: 0.15,
-        cutoff: 1000.0,
+        drive: 1.6,
+        cutoff: 1600.0,
+        resonance: 1.0,
         motion_time: 14.0,
         width: 0.15,
         reverb_send: 0.55,
@@ -261,7 +265,7 @@ const FADING: [Partial; PARTIALS] = ringing(&[(1.0, 1.0, 0.9)]);
 pub(super) const FELT_UPRIGHT: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.275,
+        level: 0.265,
         attack: 0.016,
         partials: FADING,
         case: Case {
@@ -269,7 +273,7 @@ pub(super) const FELT_UPRIGHT: Definition = Definition {
             felt: 0.6,
             knock: 0.085,
         },
-        detune: 0.17,
+        detune: 0.14,
         cutoff: 1800.0,
         width: 0.45,
         reverb_send: 0.4,
@@ -284,7 +288,7 @@ pub(super) const FELT_UPRIGHT: Definition = Definition {
 pub(super) const GRAND_PIANO: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.25,
+        level: 0.24,
         attack: 0.009,
         partials: FADING,
         case: Case {
@@ -292,7 +296,7 @@ pub(super) const GRAND_PIANO: Definition = Definition {
             felt: 0.0,
             knock: 0.06,
         },
-        detune: 0.14,
+        detune: 0.115,
         cutoff: 3000.0,
         width: 0.9,
         reverb_send: 0.45,

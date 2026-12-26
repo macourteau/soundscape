@@ -8,7 +8,9 @@ use std::array;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Definition, Drift, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote};
+use super::{
+    Definition, Drift, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote, noise::ahead,
+};
 use crate::{
     audio::{MOST, StereoMut},
     dsp::{BANDS, Glide, LowPasses, Resonators, Swells, Tuning, WhiteNoise, spread},
@@ -34,7 +36,7 @@ pub(super) const AIRY: Definition = Definition {
         level: 0.123,
         attack: 5.0,
         release: 6.0,
-        partials: bands([(1.0, 1.0), (2.0, 0.8), (4.0, 0.4), (8.0, 0.1)], NO_BANDS),
+        partials: bands([(1.0, 1.0), (2.0, 0.8), (4.0, 0.45), (8.0, 0.18)], NO_BANDS),
         cutoff: 1800.0,
         motion: 0.5,
         motion_time: 24.0,
@@ -179,6 +181,8 @@ const fn bands(air: Bands, ringing: Bands) -> [Partial; PARTIALS] {
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct TunedNoise {
     note: HeldNote,
+    /// How far ahead of the time the note reads the noise, in ticks.
+    ahead: u64,
     swells: Swells,
     classes: [Class; 12],
 }
@@ -195,6 +199,7 @@ struct Class {
 impl Instrument for TunedNoise {
     fn note_on(&mut self, note: Note, profile: &Profile, _music: &Music) {
         self.note.start(note, profile);
+        self.ahead = ahead(note.id);
     }
 
     fn note_off(&mut self, id: NoteId) {
@@ -208,7 +213,8 @@ impl Instrument for TunedNoise {
         let samples = out.left.len();
         let [near, far] = spread(profile.width);
         let mut input = [[0.0; 2]; MOST];
-        let mut noise = WhiteNoise::new(SOURCE, music.transport.time(), music.rate, SKIRTS);
+        let start = music.transport.time() + self.ahead;
+        let mut noise = WhiteNoise::new(SOURCE, start, music.rate, SKIRTS);
         for input in &mut input[..samples] {
             let [a, b] = noise.draw();
             *input = [a * near + b * far, b * near + a * far];
@@ -235,9 +241,11 @@ impl Instrument for TunedNoise {
         let gusts: [f32; BANDS] =
             array::from_fn(|band| self.swells.gain(12 * BANDS + band, profile.gusts));
 
+        let presences = self.classes.each_ref().map(|class| class.presence.value());
         for (index, class) in self.classes.iter_mut().enumerate() {
             let pitch = Pitch(LOWEST.0 + index as u8);
-            let presence = class.presence.value();
+            let presence = presences[index];
+            let above = presences.get(index + 1).copied().unwrap_or(0.0);
             if presence < ABSENT && !chord.contains(pitch.class()) {
                 // Emptied, so that it starts from silence when it returns.
                 *class = Class::default();
@@ -254,7 +262,9 @@ impl Instrument for TunedNoise {
                 let gain = array::from_fn(|band| {
                     let swell =
                         self.swells.gain(index * BANDS + band, profile.motion) * gusts[band];
-                    let strength = partials[band].level * swell * presence * level;
+                    // In the lowest octave, tones a semitone apart beat 13 to 17 times a second.
+                    let clash = if width < 1.0 && band == 0 { above } else { 0.0 };
+                    let strength = partials[band].level * swell * presence * (1.0 - clash) * level;
                     strength * filter.gain(hertz[band] as f32)
                 });
                 let tuning = Tuning::new(hertz, width, &noise);
@@ -336,6 +346,23 @@ mod tests {
     }
 
     #[test]
+    fn neighbouring_notes_do_not_meet_in_the_lowest_octave() {
+        // D major with its seventh, C sharp.
+        let mut player = Player::new(InstrumentId::Glassy);
+        player.music.harmony.chord = Chord::new(PitchClass::D, &[4, 7, 11]);
+        player.press(60);
+        player.play(12.0);
+        let heard = player.play(12.0);
+        let level = |hertz: f64| {
+            let points = (-6..=6).map(|step| heard.amplitude(hertz + f64::from(step) * 0.1));
+            points.sum::<f32>()
+        };
+        let [seventh, root] = [277.2, 293.7].map(level);
+        assert!(seventh < root * 0.03, "{seventh} {root}");
+        assert!(level(554.4) > root * 0.3, "it is heard an octave higher");
+    }
+
+    #[test]
     fn airy_only_hints_at_the_chord() {
         let mut player = Player::new(InstrumentId::Airy);
         player.press(60);
@@ -348,17 +375,43 @@ mod tests {
     }
 
     #[test]
+    fn notes_that_overlap_do_not_play_the_same_noise() {
+        use InstrumentId::{Aeolian, Airy, Frost, Glassy, NightAir};
+        for ids in [[Glassy, Frost], [Glassy, Aeolian], [Airy, NightAir]] {
+            let mut note = 0;
+            let [one, other] = ids.map(|id| {
+                let mut player = Player::new(id);
+                note += 1;
+                player.press(note);
+                player.play(15.0);
+                player.play(120.0)
+            });
+            let add = |(a, b): (&f32, &f32)| a + b;
+            let both = Recording {
+                left: one.left.iter().zip(&other.left).map(add).collect(),
+                right: one.right.iter().zip(&other.right).map(add).collect(),
+            };
+            let power = |heard: &Recording| heard.left.iter().map(|s| s * s).sum::<f32>();
+            // Next to two sounds that have nothing in common.
+            let louder = 10.0 * (power(&both) / (power(&one) + power(&other))).log10();
+            println!("{ids:?}: {louder:.2} dB");
+            assert!(louder.abs() < 0.5, "{ids:?}: {louder} dB");
+        }
+    }
+
+    #[test]
     fn little_is_left_above_two_kilohertz() {
-        // Airy hisses there, and Frost glares, most of all in the bright scene that it is for.
-        for (id, brightness, limit) in [
-            (InstrumentId::Airy, 0.5, -26.0),
-            (InstrumentId::Frost, 0.8, -24.0),
+        // Airy hisses there, but with less than this it is hardly air. Frost glares, most of all in
+        // the bright scene that it is for.
+        for (id, brightness, expected) in [
+            (InstrumentId::Airy, 0.5, -27.5..-23.5),
+            (InstrumentId::Frost, 0.8, f64::MIN..-24.0),
         ] {
             let heard = stretch(id, |profile| profile.brightness = brightness);
             let share = power(&heard, 2000.0, 20_000.0) / power(&heard, 20.0, 20_000.0);
             let share = 10.0 * share.log10();
             println!("{id:?}: {share:.1} dB");
-            assert!(share < limit, "{id:?}: {share} dB");
+            assert!(expected.contains(&share), "{id:?}: {share} dB");
         }
     }
 

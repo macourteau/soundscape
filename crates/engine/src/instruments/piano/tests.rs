@@ -5,9 +5,12 @@ use super::{
 };
 use crate::{
     audio::{Rate, SAMPLE_RATE},
+    echo::ShortEcho,
     element::Element,
     harmony::{Chord, PitchClass},
     test_sound::{Recording, each, spectrum},
+    time::Tempo,
+    transport::Transport,
 };
 
 const PIANOS: [InstrumentId; 2] = [InstrumentId::FeltUpright, InstrumentId::GrandPiano];
@@ -69,14 +72,29 @@ fn partials_lie_where_those_of_real_pianos_do() {
     ];
     each(measured, |(id, pitch, stiffness)| {
         // Later the two tones of a partial can cancel, which splits its line in two.
-        let heard = note(id, pitch, 110, 0.7);
+        let mut player = player(id);
+        // An echo pulls each partial by up to half a cycle between two repeats, which are far apart
+        // at this tempo.
+        let tempo = Tempo::from_bpm(30);
+        player.music.transport = Transport::start(tempo);
+        let pull = 0.5 / player.music.short_echo.interval().seconds(tempo);
+        player.strike(pitch, 110);
+        let heard = player.play(0.7);
         let (main, _) = tone_near(&heard, hertz(pitch));
         for partial in 2..=5 {
             let n = f64::from(partial);
             let at = |b: f64| main * n * ((1.0 + b * n * n) / (1.0 + b)).sqrt();
             let (found, _) = tone_near(&heard, at(stiffness));
             let cents = 1200.0 * (found / at(stiffness)).log2();
-            assert!(cents.abs() < 3.0, "{id:?} {pitch}, {partial}: {cents:.1}");
+            let pulled = 1200.0 * (1.0 + pull / found).log2();
+            assert!(
+                pulled < 1.0,
+                "the pull would hide a wrong stiffness: {pulled}"
+            );
+            assert!(
+                cents.abs() < 3.0 + pulled,
+                "{id:?} {pitch}, {partial}: {cents:.1}"
+            );
         }
     });
 }
@@ -167,8 +185,9 @@ fn harder_strike_is_brighter_and_not_only_louder() {
     each(PIANOS, |id| {
         for pitch in [60, 67, 74] {
             let shares = [50, 90, 127].map(|velocity| {
-                let heard = note(id, pitch, velocity, 0.5).mono();
-                heard.share(hertz(pitch) * 3.5, 12_000.0) - heard.share(0.0, 1.2 * hertz(pitch))
+                // The highest partials, which change the most, are gone soon.
+                let heard = note(id, pitch, velocity, 0.2).mono();
+                heard.share(hertz(pitch) * 4.5, 12_000.0) - heard.share(0.0, 1.2 * hertz(pitch))
             });
             println!("{id:?} {pitch}: {shares:.1?}");
             assert!(shares[1] > shares[0] + 1.0, "{id:?} {pitch}: {shares:?}");
@@ -316,23 +335,70 @@ fn damper_falls_on_a_released_note_that_leaves_the_harmony() {
     assert!(after(true, &[3, 7]) < 0.05 * rings);
 }
 
+/// Leaves only what the notes have set in motion.
+fn silence_keys(player: &mut Player) {
+    let AnyInstrument::Piano(piano) = &mut player.instrument else {
+        unreachable!("it is a piano");
+    };
+    piano.voices.fill(Voice::default());
+}
+
 #[test]
 fn other_strings_sound_along_and_only_those_that_fit() {
     let mut player = player(InstrumentId::GrandPiano);
     player.strike(60, 110);
     player.play(1.0);
-    let AnyInstrument::Piano(piano) = &mut player.instrument else {
-        unreachable!("it is a piano");
-    };
-    piano
-        .voices
-        .iter_mut()
-        .for_each(|voice| *voice = Voice::default());
+    silence_keys(&mut player);
     let heard = player.play(1.0);
     let level = |pitch| heard.amplitude(hertz(pitch));
     // The octave takes over the second partial. The C sharp next to it has nothing to take over.
     assert!(level(72) > 10.0 * level(73), "{} {}", level(72), level(73));
     assert!(level(72) > 1e-4, "{}", level(72));
+}
+
+#[test]
+fn other_strings_are_pulled_by_the_echo_like_the_keys() {
+    let mut player = player(InstrumentId::GrandPiano);
+    player.music.transport = Transport::start(Tempo::from_bpm(120));
+    let mut furthest = 0.0_f64;
+    for key in [64, 65, 67, 69, 71, 72, 74, 76, 77, 79] {
+        let mut player = player.clone();
+        player.strike(key, 110);
+        player.play(2.0);
+        silence_keys(&mut player);
+        let (found, _) = tone_near(&player.play(2.0), hertz(key));
+        let own = partials(Pitch(key), &player.profile, &player.music)[0];
+        let cents = f64::from(stretch(key, player.profile.case.size));
+        furthest = furthest.max((own - hertz(key) * (cents / 1200.0).exp2()).abs());
+        println!("{key}: {found:.2} Hz for {own:.2}");
+        // A string answers only to what is within a tenth of a hertz.
+        assert!((found - own).abs() < 0.1, "{key}: {found} Hz for {own}");
+    }
+    assert!(furthest > 0.5, "the echo pulls some of them: {furthest} Hz");
+}
+
+#[test]
+fn octaves_still_answer_when_the_echo_pulls_them() {
+    for id in PIANOS {
+        let profile = &id.definition().profile;
+        for (bpm, short_echo) in [30, 60, 77, 96, 120]
+            .into_iter()
+            .flat_map(|bpm| [ShortEcho::Steady, ShortEcho::PingPong].map(|echo| (bpm, echo)))
+        {
+            let music = Music {
+                transport: Transport::start(Tempo::from_bpm(bpm)),
+                short_echo,
+                ..Music::default()
+            };
+            for key in 60..=67 {
+                let second = partials(Pitch(key), profile, &music)[1];
+                let octave = partials(Pitch(key + 12), profile, &music)[0];
+                // A string answers only to what is within a tenth of a hertz.
+                let away = (second - octave).abs();
+                assert!(away < 0.05, "{id:?} {key}, {bpm} {short_echo:?}: {away} Hz");
+            }
+        }
+    }
 }
 
 #[test]
@@ -354,6 +420,24 @@ fn new_note_makes_no_click_and_takes_the_place_of_the_quietest() {
         assert!(ringing.count() <= RINGING);
         println!("{id:?}: {single}");
         assert!(single < 0.03, "{id:?}: {single}");
+    });
+}
+
+#[test]
+fn knock_does_not_click_ahead_of_a_dark_note() {
+    each(PIANOS, |id| {
+        for brightness in [0.0, 0.15, 0.3, 0.5, 1.0] {
+            for pitch in [60, 64, 69, 74, 79] {
+                let mut player = player(id);
+                player.profile.brightness = brightness;
+                player.strike(pitch, 90);
+                let start = player.play(0.012).sharpest_bend();
+                // The time in which a click would stand out.
+                let contrast = start / player.play(0.027).sharpest_bend();
+                println!("{id:?} {brightness} {pitch}: {contrast:.1}");
+                assert!(contrast < 2.0, "{id:?} {brightness} {pitch}: {contrast}");
+            }
+        }
     });
 }
 
@@ -380,7 +464,14 @@ fn sound_is_the_same_at_every_rate() {
 fn stretched_tuning_goes_with_chords_that_are_tuned_exactly() {
     let pads = InstrumentId::ALL.into_iter();
     let pads = pads.filter(|id| id.definition().element == Element::Pads);
-    each(pads, |pad| {
+    let echoes = [
+        (60, ShortEcho::Steady),
+        (60, ShortEcho::PingPong),
+        (90, ShortEcho::PingPong),
+        (120, ShortEcho::Steady),
+    ];
+    let cases = pads.flat_map(|pad| echoes.map(|echo| (pad, echo)));
+    each(cases, |(pad, (bpm, short_echo))| {
         let mut held = Player::new(pad);
         for pitch in [60, 64, 67, 71] {
             held.press(pitch);
@@ -396,6 +487,8 @@ fn stretched_tuning_goes_with_chords_that_are_tuned_exactly() {
             ]
             .map(|id| {
                 let mut player = player(id);
+                player.music.transport = Transport::start(Tempo::from_bpm(bpm));
+                player.music.short_echo = short_echo;
                 for key in keys {
                     player.strike(key, 100);
                 }
@@ -406,10 +499,12 @@ fn stretched_tuning_goes_with_chords_that_are_tuned_exactly() {
                 let heard = heard.between(0.3, 4.0);
                 [heard.tremble(), heard.flutter()]
             });
-            println!("{pad:?} {keys:?}: {other:.3?} {felt:.3?} {grand:.3?}");
+            println!("{pad:?} {bpm} {keys:?}: {other:.3?} {felt:.3?} {grand:.3?}");
             for [tremble, flutter] in [felt, grand] {
-                assert!(tremble < 0.025, "{pad:?} {keys:?}: {tremble}");
-                assert!(flutter < 0.03, "{pad:?} {keys:?}: {flutter}");
+                assert!(tremble < 0.025, "{pad:?} {bpm} {keys:?}: {tremble}");
+                // At 90 and 120 beats a minute, the frequencies that suit the echo can be 2 Hz
+                // apart. The partials that two keys share then beat faster, by up to 0.3 dB.
+                assert!(flutter < 0.04, "{pad:?} {bpm} {keys:?}: {flutter}");
             }
         }
     });

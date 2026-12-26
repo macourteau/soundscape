@@ -239,6 +239,22 @@ impl StereoBlock {
         }
     }
 
+    /// Whether there is nothing at all to hear.
+    pub(crate) fn is_silent(&self) -> bool {
+        let is_zero = |channel: &[f32]| channel.iter().all(|&sample| sample == 0.0);
+        is_zero(&self.left) && is_zero(&self.right)
+    }
+
+    /// Applies a gain.
+    pub(crate) fn scale(&mut self, gain: Gain) {
+        let gain = gain.over(self.left.len());
+        for (i, (left, right)) in self.left.iter_mut().zip(&mut self.right).enumerate() {
+            let gain = gain(i);
+            *left *= gain;
+            *right *= gain;
+        }
+    }
+
     /// The largest absolute sample value.
     #[must_use]
     pub fn peak(&self) -> f32 {

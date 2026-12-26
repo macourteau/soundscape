@@ -26,6 +26,7 @@ impl HeldNote {
             decay: profile.decay,
             sustain: profile.sustain,
             release: profile.release,
+            pluck: profile.pluck,
         });
     }
 
@@ -35,6 +36,20 @@ impl HeldNote {
             self.id = None;
             self.envelope.release();
         }
+    }
+
+    /// Lets the note give way to one with this attack, released or not.
+    ///
+    /// It is almost gone after twice the attack. The two are then never more than 1.5 dB louder or
+    /// quieter together than the one before and the one after.
+    pub(super) fn give_way(&mut self, attack: f32) {
+        self.id = None;
+        self.envelope.give_way(2.0 * attack);
+    }
+
+    /// Whether the note is giving way and still sounds.
+    pub(super) fn gives_way(&self) -> bool {
+        self.envelope.gives_way() && !self.is_silent()
     }
 
     /// Moves on by some ticks and returns the level then. The note follows the level and the
@@ -49,6 +64,11 @@ impl HeldNote {
         self.envelope.level()
     }
 
+    /// How hard the note is played, as a share of the hardest.
+    pub(super) const fn strength(&self) -> f32 {
+        self.strength
+    }
+
     pub(super) fn is_silent(&self) -> bool {
         self.envelope.is_silent()
     }
@@ -59,6 +79,19 @@ impl HeldNote {
         let held = self.id.is_some() && !self.is_silent();
         self.height() + if held { 2.0 } else { 0.0 }
     }
+}
+
+/// What a repeated note goes on from in step, given the notes, the frequencies and something else of
+/// all voices: that of the loudest one that gives way to it. At a random distance in the cycle, the
+/// two would cancel or double each other.
+pub(super) fn repeated<'a, T>(
+    voices: impl Iterator<Item = (&'a HeldNote, f32, T)>,
+    hertz: f32,
+) -> Option<T> {
+    voices
+        .filter(|(note, own, _)| note.gives_way() && own.to_bits() == hertz.to_bits())
+        .max_by(|(a, ..), (b, ..)| a.weight().total_cmp(&b.weight()))
+        .map(|(.., rest)| rest)
 }
 
 #[cfg(test)]

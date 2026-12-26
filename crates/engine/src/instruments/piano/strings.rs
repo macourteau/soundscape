@@ -1,7 +1,8 @@
 //! The strings of one key: how they are built and tuned, how the hammer sets them in motion, and
 //! how they hand their motion to the soundboard and to each other.
 //!
-//! The numbers are those of measured pianos, the sources are in the design's decisions.
+//! Most numbers are those of measured pianos. Decision 286 of the design names the sources, and says
+//! which numbers were not checked against theirs.
 
 use std::{
     array,
@@ -220,34 +221,44 @@ impl Strings {
         let hertz = self.hertz * self.ratio(partial);
         // Losses in the string itself and to the air.
         let own = 0.35 + 2.0e-7 * hertz * hertz;
-        // A hammer never hits all strings equally. That gives the slow tone a part that is a
-        // quarter of a cycle away from the quick one. Without it the two would cancel for a moment
-        // when they are equally loud, about a second after the strike.
-        let uneven = choice(self.key, partial, "uneven") - 0.5;
-        let uneven = (0.4 + 0.3 * uneven.abs()).copysign(uneven);
+        // A hammer never hits all strings equally.
+        let uneven = 0.4 + 0.3 * (choice(self.key, partial, "uneven") - 0.5).abs();
         let half = PI * apart * partial as f32;
         let half = half.min(bridge.hypot(PI * FASTEST));
 
         let square = bridge * bridge - half * half;
         let root = square.abs().sqrt().max(0.2 * bridge);
-        let (slow, offset, dampings) = if square > 0.0 {
-            let slow = [(root - bridge) / (2.0 * root), half * uneven / (2.0 * root)];
-            (slow, 0.0, [bridge + root, bridge - root])
-        } else {
-            let slow = [0.5 + half * uneven / (2.0 * root), bridge / (2.0 * root)];
-            (slow, root / TAU, [bridge; 2])
-        };
-        let quick = [1.0 - slow[0], -slow[1]];
+        if square > 0.0 {
+            // The long tone would start against the quick one. An echo of the note would then take
+            // it away when it arrives, and the two would cancel for a moment about a second after
+            // the strike. So it is as strong as it should be, but starts with the quick one.
+            let long = ((root - bridge) / (2.0 * root)).hypot(half * uneven / (2.0 * root));
+            return [
+                Tone {
+                    start: [1.0 - long, 0.0],
+                    offset: 0.0,
+                    damping: own + bridge + root,
+                },
+                Tone {
+                    start: [long, 0.0],
+                    offset: 0.0,
+                    damping: own + bridge - root,
+                },
+            ];
+        }
+        // Strings that are further apart beat instead.
+        let start = [0.5 + half * uneven / (2.0 * root), bridge / (2.0 * root)];
+        let damping = own + bridge;
         [
             Tone {
-                start: quick,
-                offset: -offset,
-                damping: own + dampings[0],
+                start: [1.0 - start[0], -start[1]],
+                offset: -root / TAU,
+                damping,
             },
             Tone {
-                start: slow,
-                offset,
-                damping: own + dampings[1],
+                start,
+                offset: root / TAU,
+                damping,
             },
         ]
     }

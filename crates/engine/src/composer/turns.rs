@@ -288,8 +288,14 @@ fn step(style: &Style, tones: PitchClassSet, from: Pitch, steps: i8) -> Option<P
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::harmony::PitchClass;
+    use super::{super::plan::Wishes, *};
+    use crate::{
+        composer::{cast::Cast, plan::Harmony},
+        harmony::PitchClass,
+        instruments::InstrumentId::{Bronze, SmallGlass},
+        scenes::{Course, Scene},
+        time::seconds,
+    };
 
     /// Every figure of an element for many turns, with its notes in ticks from the turn's start.
     fn figures(style: &Style, pulse: u16) -> Vec<Vec<(f64, f64, Planned)>> {
@@ -374,6 +380,48 @@ mod tests {
         assert_eq!(written(2, &[&[12, -12], &[24]]), [(0, 12), (24, 60)]);
         assert_eq!(written(1, &[&[8, 8, 8]]), [(0, 36)]);
         assert_eq!(written(8, &[&[48]]), [(0, 48), (48, 96), (96, 144)]);
+    }
+
+    #[test]
+    fn bell_that_grows_out_of_another_one_may_ring_as_long_as_that() {
+        let mut controls = Scene::Everyday.controls();
+        for (element, allowed) in controls.instruments.iter_mut() {
+            *allowed = if element == Element::Bells {
+                [SmallGlass, Bronze].into_iter().collect()
+            } else {
+                allowed.iter().take(1).collect()
+            };
+        }
+        let now = Transport::start(controls.tempo);
+        let controls = controls.musical(Course::Free);
+        let chance = Chance::new(1);
+        // The cast counts blocks until the next change, so one in a second is enough.
+        let mut cast = Cast::default();
+        let start = (0..1_000_000)
+            .map(|second| SampleTime(seconds(second)))
+            .find(|&time| {
+                let mut turns = cast.follow(time, controls, chance).into_iter().flatten();
+                turns.any(|turn| turn.gradual && turn.instrument == Bronze)
+            });
+        let start = start.expect("the bells change");
+        let stage = Stage {
+            now,
+            controls,
+            chance,
+            harmony: &Harmony::new(now, Wishes::of(controls, now.time()), chance),
+            cast: &cast,
+            next_note: &mut 0,
+            events: &mut Vec::new(),
+        };
+        let moment = Moment {
+            start,
+            end: start,
+            tone: Anywhere(0),
+            previous: None,
+        };
+        let [glass, bronze] = [SmallGlass, Bronze].map(|id| id.faded(start, start));
+        assert!(glass > bronze);
+        assert_eq!(faded(&BELLS, &stage, moment), Some(glass));
     }
 
     #[test]

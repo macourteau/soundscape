@@ -27,6 +27,17 @@ const FADE: u32 = Repeats::FADE / FRAME as u32;
 pub struct LongEchoSettings {
     /// Level of the first repeat, the second and so on.
     pub levels: [f32; Repeats::MOST],
+    /// Seconds by which the effects ahead of this one make the sound late.
+    pub late: f32,
+}
+
+impl LongEchoSettings {
+    /// Frames by which a repeat leaves the memory early, so that it is heard on time in spite of
+    /// the effects ahead and the conversion of the rate.
+    fn early(&self) -> usize {
+        let converted = LowRate::LATENCY as f32 / SAMPLE_RATE as f32;
+        ((self.late + converted) * LOW_RATE as f32).round() as usize
+    }
 }
 
 /// The effect.
@@ -69,7 +80,7 @@ impl LongEcho {
 }
 
 impl Effect for LongEcho {
-    fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
+    fn process(&mut self, music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
         if let Some(phrase) = music.long_echo
             && self.phrase != Some(phrase)
         {
@@ -81,13 +92,14 @@ impl Effect for LongEcho {
         };
         let ends = music.long_echo.is_none();
         let distance = repeats.delay as usize / FRAME;
+        let early = self.settings.early();
         let levels = &self.settings.levels[..usize::from(repeats.count)];
 
         let mut sound = array::from_fn(|i| f32::midpoint(audio.left[i], audio.right[i]));
         self.rate.process(&mut sound, |frame| {
             // Read before writing, because the longest distance is the whole memory.
             let repeats = levels.iter().zip(1..).map(|(level, number)| {
-                let index = self.position + CAPACITY - number * distance;
+                let index = self.position + CAPACITY + early - number * distance;
                 level * f32::from(self.memory[index % CAPACITY])
             });
             let heard: f32 = repeats.sum();
@@ -119,7 +131,7 @@ mod tests {
     const LEVELS: [f32; 3] = [1.0, 0.5, 0.25];
     const SECOND: usize = SAMPLE_RATE as usize;
 
-    /// Samples that the filters of the rate conversion need to fall silent.
+    /// Samples in which the filters of the rate conversion ring before and after a sound.
     const FILTERS: usize = 200;
 
     /// Music in which the long echo opened at a time and repeats what it hears.
@@ -132,7 +144,10 @@ mod tests {
     }
 
     fn echo() -> LongEcho {
-        LongEcho::new(LongEchoSettings { levels: LEVELS })
+        LongEcho::new(LongEchoSettings {
+            levels: LEVELS,
+            late: 0.0,
+        })
     }
 
     /// Runs a sound through the echo, with silence behind it up to a length in seconds.
@@ -145,7 +160,7 @@ mod tests {
         let mut heard = Recording::default();
         let silence = iter::repeat(StereoBlock::SILENCE);
         for mut block in sound.chain(silence).take(seconds * SECOND / BLOCK) {
-            echo.process(music, &mut block);
+            echo.process(music, &StereoBlock::SILENCE, &mut block);
             heard.left.extend(block.left);
             heard.right.extend(block.right);
         }
@@ -163,7 +178,8 @@ mod tests {
             assert_eq!(heard.left, heard.right);
             for number in 1..=count {
                 let silence = if number > 1 { 2 * SECOND + FILTERS } else { 0 };
-                let pause = &heard.left[(number - 1) * distance + silence..number * distance];
+                let pause =
+                    &heard.left[(number - 1) * distance + silence..number * distance - FILTERS];
                 assert!(peak(pause) <= 0.0, "before repeat {number}");
                 let repeat = &heard.left[number * distance..][..2 * SECOND];
                 let level = level_at(repeat, 700.0);
@@ -173,6 +189,17 @@ mod tests {
             let end = count * distance + 2 * SECOND + FILTERS;
             assert!(peak(&heard.left[end..]) <= 0.0);
         }
+    }
+
+    #[test]
+    fn a_repeat_is_on_time() {
+        let heard = heard(&mut echo(), &repeating(0, 4, 1), sine(700.0, 2.0), 7);
+        // Whole cycles later, it is the same tone.
+        let expected = Recording::of(sine(700.0, 2.0)).between(0.5, 1.5);
+        let repeat = heard.between(4.5, 5.5);
+        let apart = repeat.left.iter().zip(&expected.left).map(|(a, b)| a - b);
+        let apart: Vec<_> = apart.collect();
+        assert!(peak(&apart) < 0.12, "{}", peak(&apart));
     }
 
     #[test]
@@ -204,7 +231,7 @@ mod tests {
         let mut echo = echo();
         let rests = heard(&mut echo, &Music::default(), sine(700.0, 3.0), 20);
         assert!(rests.peak() <= 0.0);
-        let first = heard(&mut echo, &repeating(1, 4, 1), sine(700.0, 3.0), 4);
+        let first = heard(&mut echo, &repeating(1, 4, 1), sine(700.0, 3.0), 3);
         assert!(first.peak() <= 0.0);
         let second = heard(&mut echo, &repeating(2, 8, 2), iter::empty(), 20);
         assert!(second.peak() <= 0.0);

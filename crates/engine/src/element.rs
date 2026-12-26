@@ -39,6 +39,12 @@ impl Element {
         Self::Leads,
         Self::Percussion,
     ];
+
+    /// Whether one player plays it, on whom every note ends the one before. The others let theirs
+    /// overlap.
+    pub(crate) const fn is_one_player(self) -> bool {
+        matches!(self, Self::Bass)
+    }
 }
 
 /// One value for each element, indexed by [`Element`].

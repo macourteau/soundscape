@@ -26,8 +26,7 @@ const UP_HISTORY: usize = 2 * SIDE.len() - 1;
 
 /// The filters of both directions.
 ///
-/// Sound up to 6 kHz stays as it is, fades out between there and 12 kHz, and arrives 14 samples late
-/// after going down and up. That costs about 0.1 ms per second of sound in WebAssembly.
+/// Sound up to 6 kHz stays as it is and fades out between there and 12 kHz. Going down and up costs about 0.1 ms per second of sound in WebAssembly.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct HalfRate {
     down: [[f32; DOWN_HISTORY]; 2],
@@ -35,6 +34,9 @@ pub(crate) struct HalfRate {
 }
 
 impl HalfRate {
+    /// Samples by which sound is late after going down and up.
+    pub(crate) const LATENCY: usize = 4 * SIDE.len() - 2;
+
     pub(crate) fn down(&mut self, audio: &StereoBlock) -> HalfBlock {
         let mut half = [[0.0; HALF_BLOCK]; 2];
         for (c, input) in [&audio.left, &audio.right].into_iter().enumerate() {

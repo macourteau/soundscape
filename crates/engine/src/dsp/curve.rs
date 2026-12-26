@@ -46,18 +46,30 @@ pub(crate) struct SlowHighPass {
 
 impl SlowHighPass {
     pub(crate) fn process(&mut self, rate: Rate, [first, second]: [&mut [f32]; 2]) {
-        /// Share of the average that is left after a tick.
-        const KEPT: f32 = 0.999;
-        let kept = KEPT.powf(rate.per_tick().recip() as f32);
+        let kept = Self::kept(rate);
         // Each step waits for the one before it. Taking both signals together saves half of that.
         for (first, second) in first.iter_mut().zip(second) {
             for (average, sample) in self.average.iter_mut().zip([first, second]) {
-                *average = *average * kept + *sample * (1.0 - kept);
-                *sample -= *average;
+                *sample = without_average(*sample, average, kept);
             }
         }
         self.average = self.average.map(flush);
     }
+
+    /// Share of the average that is left after a sample.
+    pub(super) fn kept(rate: Rate) -> f32 {
+        /// The same after a tick.
+        const KEPT: f32 = 0.999;
+        KEPT.powf(rate.per_tick().recip() as f32)
+    }
+}
+
+/// One sample of a [`SlowHighPass`], which says how much of the average is
+/// [`kept`](SlowHighPass::kept). The average has to pass through [`flush`] now and then.
+#[inline]
+pub(super) fn without_average(sample: f32, average: &mut f32, kept: f32) -> f32 {
+    *average = *average * kept + sample * (1.0 - kept);
+    sample - *average
 }
 
 #[cfg(test)]

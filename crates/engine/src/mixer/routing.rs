@@ -8,6 +8,7 @@ use std::ops::{Index, IndexMut};
 
 use serde::{Deserialize, Serialize};
 
+use super::glue::GlueSettings;
 use crate::{effects::SlotSettings, element::Element};
 
 /// A place where sound is added up, processed and passed on.
@@ -55,7 +56,9 @@ impl<T: Copy> PerBus<T> {
     pub(super) const fn all(value: T) -> Self {
         Self([value; BusId::COUNT])
     }
+}
 
+impl<T> PerBus<T> {
     /// Computes the value of every bus.
     pub(super) fn from_fn(mut value: impl FnMut(BusId) -> T) -> Self {
         let mut ids = BusId::all();
@@ -98,23 +101,33 @@ impl Route {
     fn feeds(&self, id: BusId) -> bool {
         self.destination == Destination::Bus(id) || self.sends.iter().any(|&(to, _)| to == id)
     }
+
+    fn listens_to(&self, id: BusId) -> bool {
+        self.effects
+            .iter()
+            .any(|slot| slot.listens_to.contains(&id))
+    }
 }
 
 /// The connections and effects of the whole mixer.
 #[derive(Clone, Copy)]
 pub(super) struct Routing {
     pub(super) bus: fn(BusId) -> Route,
+    pub(super) glue: Option<GlueSettings>,
     pub(super) master: &'static [SlotSettings],
 }
 
 impl Routing {
-    /// Every bus, each after all those that feed it.
+    /// Every bus, each after all those that feed it and those that its effects listen to.
     pub(super) fn order(&self) -> Result<Vec<BusId>, RoutingLoop> {
         let mut waiting: Vec<_> = BusId::all().collect();
         let mut order = Vec::with_capacity(waiting.len());
         while !waiting.is_empty() {
-            let is_fed = |&id: &BusId| waiting.iter().any(|&from| (self.bus)(from).feeds(id));
-            let Some(next) = waiting.iter().position(|id| !is_fed(id)) else {
+            let has_to_wait = |&id: &BusId| {
+                let mut others = waiting.iter();
+                others.any(|&from| (self.bus)(from).feeds(id) || (self.bus)(id).listens_to(from))
+            };
+            let Some(next) = waiting.iter().position(|id| !has_to_wait(id)) else {
                 return Err(RoutingLoop(waiting));
             };
             order.push(waiting.remove(next));
@@ -123,7 +136,7 @@ impl Routing {
     }
 }
 
-/// Buses feed each other in a circle.
+/// Buses feed or listen to each other in a circle.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the routing has a loop among these buses, or ahead of them: {0:?}")]
 pub(super) struct RoutingLoop(Vec<BusId>);
@@ -131,6 +144,7 @@ pub(super) struct RoutingLoop(Vec<BusId>);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::effects::EffectSettings;
 
     const DRONE: BusId = BusId::Element(Element::Drone);
     const PADS: BusId = BusId::Element(Element::Pads);
@@ -144,7 +158,11 @@ mod tests {
     }
 
     const fn routing(bus: fn(BusId) -> Route) -> Routing {
-        Routing { bus, master: &[] }
+        Routing {
+            bus,
+            glue: None,
+            master: &[],
+        }
     }
 
     #[test]
@@ -189,6 +207,57 @@ mod tests {
         for routing in [by_send, by_destination] {
             assert_eq!(routing.order(), Err(RoutingLoop(vec![BusId::Echo])));
         }
+    }
+
+    /// A route for a bus with an effect that listens to others.
+    const fn listening(effects: &'static [SlotSettings]) -> Route {
+        Route {
+            effects,
+            ..route(Destination::Master, &[])
+        }
+    }
+
+    const TO_DRONE: &[SlotSettings] =
+        &[SlotSettings::only(EffectSettings::MonoBass).listening_to(&[DRONE])];
+    const TO_PADS: &[SlotSettings] =
+        &[SlotSettings::only(EffectSettings::MonoBass).listening_to(&[BusId::Echo, PADS])];
+
+    #[test]
+    fn a_bus_comes_after_those_that_it_listens_to() {
+        let routing = routing(|id| match id {
+            BusId::Element(Element::Noise) => listening(TO_PADS),
+            PADS => listening(TO_DRONE),
+            _ => route(Destination::Master, &[]),
+        });
+        let order = routing.order().expect("no loop");
+        let place = |id| order.iter().position(|&other| other == id);
+        let noise = place(BusId::Element(Element::Noise));
+        assert!(place(DRONE) < place(PADS) && place(PADS) < noise);
+        assert!(place(BusId::Echo) < noise);
+    }
+
+    #[test]
+    fn listening_in_a_circle_is_refused() {
+        let itself = routing(|id| match id {
+            DRONE => listening(TO_DRONE),
+            _ => route(Destination::Master, &[]),
+        });
+        assert_eq!(itself.order(), Err(RoutingLoop(vec![DRONE])));
+        let each_other = routing(|id| match id {
+            DRONE => listening(TO_PADS),
+            PADS => listening(TO_DRONE),
+            _ => route(Destination::Master, &[]),
+        });
+        assert_eq!(each_other.order(), Err(RoutingLoop(vec![DRONE, PADS])));
+        // The drone would hear what it plays itself.
+        let what_it_feeds = routing(|id| match id {
+            DRONE => Route {
+                sends: &[(PADS, 0.1)],
+                ..listening(TO_PADS)
+            },
+            _ => route(Destination::Master, &[]),
+        });
+        assert_eq!(what_it_feeds.order(), Err(RoutingLoop(vec![DRONE, PADS])));
     }
 
     #[test]

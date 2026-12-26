@@ -19,6 +19,8 @@ wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 allocation-counter.workspace = true
+proptest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -4,6 +4,7 @@ use std::{
     f64::consts::TAU,
     fmt::Debug,
     iter,
+    ops::Range,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Mutex,
     thread,
@@ -98,13 +99,10 @@ pub(crate) fn run_chain(
     chain: &mut EffectChain,
     sound: impl Iterator<Item = StereoBlock>,
 ) -> Recording {
-    let mut heard = Recording::default();
-    for mut block in sound {
+    Recording::of(sound.map(|mut block| {
         chain.process(&Music::default(), &mut block);
-        heard.left.extend(block.left);
-        heard.right.extend(block.right);
-    }
-    heard
+        block
+    }))
 }
 
 /// The largest absolute sample value. A sample that is not a number counts as infinite.
@@ -159,23 +157,60 @@ pub(crate) fn spectrum(samples: &[f32]) -> Vec<f64> {
     half.map(|[re, im]| re * re + im * im).collect()
 }
 
+/// The [`spectrum`] of the mean power of two sides, for the price of one.
+pub(crate) fn stereo_spectrum(sides: [&[f32]; 2]) -> Vec<f64> {
+    let length = sides[0].len();
+    let pairs = sides[0].iter().zip(sides[1]).enumerate();
+    let windowed = pairs.map(|(i, (&left, &right))| {
+        let window = 1.0 - (TAU * i as f64 / length as f64).cos();
+        [left, right].map(|sample| f64::from(sample) * window)
+    });
+    // One side is the real part and the other the imaginary one. The two halves of the result hold
+    // their sum and their difference.
+    let bins = transform(&windowed.collect::<Vec<_>>());
+    let power = |at: usize| {
+        bins[at % length]
+            .iter()
+            .map(|part| part * part)
+            .sum::<f64>()
+    };
+    let half = 0..length / 2;
+    half.map(|bin| (power(bin) + power(length - bin)) / 4.0)
+        .collect()
+}
+
 /// The discrete Fourier transform of a power of two of complex numbers.
 fn transform(input: &[[f64; 2]]) -> Vec<[f64; 2]> {
-    if input.len() == 1 {
-        return input.to_vec();
-    }
-    let every_second = |start| input.iter().skip(start).step_by(2).copied();
-    let even = transform(&every_second(0).collect::<Vec<_>>());
-    let odd = transform(&every_second(1).collect::<Vec<_>>());
     let half = input.len() / 2;
+    let turn = |k| (-TAU * k as f64 / input.len() as f64).sin_cos();
+    let turns: Vec<_> = (0..half).map(turn).collect();
     let mut output = vec![[0.0; 2]; input.len()];
-    for (k, ([a, b], [c, d])) in even.into_iter().zip(odd).enumerate() {
-        let (sin, cos) = (-TAU * k as f64 / input.len() as f64).sin_cos();
-        let (re, im) = (c * cos - d * sin, c * sin + d * cos);
-        output[k] = [a + re, b + im];
-        output[k + half] = [a - re, b - im];
-    }
+    transform_every(1, input, &turns, &mut output);
     output
+}
+
+/// Transforms every so many numbers of the input. `turns` holds the first half of a turn in as many
+/// steps as the whole input has numbers, as sines and cosines.
+fn transform_every(
+    stride: usize,
+    input: &[[f64; 2]],
+    turns: &[(f64, f64)],
+    output: &mut [[f64; 2]],
+) {
+    if output.len() == 1 {
+        output[0] = input[0];
+        return;
+    }
+    let (even, odd) = output.split_at_mut(output.len() / 2);
+    transform_every(stride * 2, input, turns, even);
+    transform_every(stride * 2, &input[stride..], turns, odd);
+    let turns = turns.iter().step_by(stride);
+    for ((even, odd), (sin, cos)) in even.iter_mut().zip(odd).zip(turns) {
+        let ([a, b], [c, d]) = (*even, *odd);
+        let (re, im) = (c * cos - d * sin, c * sin + d * cos);
+        *even = [a + re, b + im];
+        *odd = [a - re, b - im];
+    }
 }
 
 /// What an instrument played, or what came out of an effect.
@@ -186,6 +221,11 @@ pub(crate) struct Recording {
 }
 
 impl Recording {
+    pub(crate) const EMPTY: Self = Self {
+        left: Vec::new(),
+        right: Vec::new(),
+    };
+
     pub(crate) fn peak(&self) -> f32 {
         peak(&self.left).max(peak(&self.right))
     }
@@ -236,13 +276,41 @@ impl Recording {
         self
     }
 
+    /// All the blocks of a sound one after the other.
+    pub(crate) fn of(sound: impl Iterator<Item = StereoBlock>) -> Self {
+        let mut heard = Self::EMPTY;
+        sound.for_each(|block| heard.push(&block));
+        heard
+    }
+
+    /// The whole blocks of the recording.
+    pub(crate) fn blocks(&self) -> impl Iterator<Item = StereoBlock> {
+        let sides = [&self.left, &self.right].map(|side| side.as_chunks::<BLOCK>().0.iter());
+        let [left, right] = sides;
+        left.zip(right).map(|(left, right)| StereoBlock {
+            left: left.into(),
+            right: right.into(),
+        })
+    }
+
+    /// Adds a block at the end.
+    pub(crate) fn push(&mut self, block: &StereoBlock) {
+        self.left.extend_from_slice(&block.left);
+        self.right.extend_from_slice(&block.right);
+    }
+
+    /// Some of the samples.
+    pub(crate) fn samples(&self, range: Range<usize>) -> Self {
+        Self {
+            left: self.left[range.clone()].to_vec(),
+            right: self.right[range].to_vec(),
+        }
+    }
+
     /// The part from one second to another.
     pub(crate) fn between(&self, start: f32, end: f32) -> Self {
         let [start, end] = [start, end].map(|time| (time * SAMPLE_RATE as f32) as usize);
-        Self {
-            left: self.left[start..end].to_vec(),
-            right: self.right[start..end].to_vec(),
-        }
+        self.samples(start..end)
     }
 
     /// Depth of the strongest regular change of level at 2 to 8 times per second, as a share of the
@@ -267,6 +335,53 @@ impl Recording {
         (20..=80)
             .map(|tenths| depth(f64::from(tenths) / 10.0))
             .fold(0.0, f64::max)
+    }
+
+    /// The level and phase of the left side around one frequency, `rate` times per second: points
+    /// whose distance from the middle is the amplitude. Anything 20 Hz away or more is left out.
+    pub(crate) fn course(&self, hertz: f64, rate: usize) -> Vec<[f64; 2]> {
+        const WINDOW: usize = SAMPLE_RATE as usize / 10;
+        let hop = SAMPLE_RATE as usize / rate;
+        let window: Vec<_> = (0..WINDOW)
+            .map(|at| (1.0 - (TAU * at as f64 / WINDOW as f64).cos()) * 2.0 / WINDOW as f64)
+            .collect();
+        let step = TAU * hertz / f64::from(SAMPLE_RATE);
+        let (turn_y, turn_x) = step.sin_cos();
+        let parts = self.left.windows(WINDOW).step_by(hop).enumerate();
+        parts
+            .map(|(part, samples)| {
+                let (mut y, mut x) = (step * (part * hop) as f64).sin_cos();
+                let mut sum = [0.0; 2];
+                for (&sample, window) in samples.iter().zip(&window) {
+                    let sample = f64::from(sample) * window;
+                    sum[0] += sample * x;
+                    sum[1] -= sample * y;
+                    (x, y) = (x * turn_x - y * turn_y, x * turn_y + y * turn_x);
+                }
+                sum
+            })
+            .collect()
+    }
+
+    /// What the thirds of an octave of the left side do over time.
+    pub(crate) fn levels_in_bands(&self) -> Bands {
+        const LENGTH: usize = 4096;
+        let mut levels = vec![Vec::new(); 18];
+        let hop = SAMPLE_RATE as usize / Bands::RATE;
+        for samples in self.left.windows(LENGTH).step_by(hop) {
+            let mut powers = vec![0.0; levels.len()];
+            for (bin, power) in spectrum(samples).into_iter().enumerate().skip(1) {
+                let hertz = bin as f64 * f64::from(SAMPLE_RATE) / LENGTH as f64;
+                let band = ((hertz / 100.0).log2() * 3.0).floor();
+                if (0.0..powers.len() as f64).contains(&band) {
+                    powers[band as usize] += power;
+                }
+            }
+            for (levels, power) in levels.iter_mut().zip(powers) {
+                levels.push(power);
+            }
+        }
+        Bands(levels)
     }
 
     /// The [`tremble`](Self::tremble) of what lies above about 800 Hz. The ear hears it apart from
@@ -339,19 +454,13 @@ impl Recording {
         ]
     }
 
-    /// Level in decibels with the A-weighting, which is close to the ear at a low volume. The lows
+    /// Level in decibels with the A-weighting, which is close to the [`ear`] at a low volume. The lows
     /// then count for much less than in [`loudness`](Self::loudness).
     pub(crate) fn a_weighted(&self) -> f32 {
-        let powers = self.weighted_powers(&[
-            Biquad::high_pass(20.6),
-            Biquad::high_pass(20.6),
-            Biquad::high_pass(107.7),
-            Biquad::high_pass(737.9),
-            Biquad::low_pass(12_194.0),
-            Biquad::low_pass(12_194.0),
-        ]);
-        // The weighting leaves 1 kHz as it is, where the filters take 2 dB.
-        (10.0 * mean(&powers).log10() + 2.0) as f32
+        let lows = EAR_HIGH_PASSES.map(Biquad::high_pass);
+        let highs = EAR_LOW_PASSES.map(Biquad::low_pass);
+        let powers = self.weighted_powers(&[&lows[..], &highs].concat());
+        (10.0 * (mean(&powers) * EAR_GAIN.powi(2)).log10()) as f32
     }
 
     /// Power of every sample behind these filters, both sides together.
@@ -369,6 +478,57 @@ impl Recording {
             weighted.map(|sample| sample * sample).sum()
         });
         power.collect()
+    }
+}
+
+/// The A-weighting of IEC 61672-1 is a row of gentle filters with these corners, in hertz.
+const EAR_HIGH_PASSES: [f64; 4] = [20.6, 20.6, 107.7, 737.9];
+const EAR_LOW_PASSES: [f64; 2] = [12_194.0; 2];
+/// It leaves 1 kHz as it is, where the filters take 2 dB.
+const EAR_GAIN: f64 = 1.2589;
+
+/// How loud a tone is to the ear at a low volume compared with one at 1 kHz: the A-weighting as a
+/// factor.
+pub(crate) fn ear(hertz: f64) -> f64 {
+    let lows = EAR_HIGH_PASSES.map(|corner| hertz / hertz.hypot(corner));
+    let highs = EAR_LOW_PASSES.map(|corner| corner / hertz.hypot(corner));
+    lows.iter().chain(&highs).product::<f64>() * EAR_GAIN
+}
+
+/// Powers of the thirds of an octave from 100 Hz to 6 kHz, [`RATE`](Self::RATE) times per second.
+pub(crate) struct Bands(pub(crate) Vec<Vec<f64>>);
+
+impl Bands {
+    const RATE: usize = 40;
+
+    pub(crate) fn means(&self) -> impl Iterator<Item = f64> {
+        self.0.iter().map(|powers| mean(powers))
+    }
+
+    /// Depth of the strongest regular change of level between two rates, in any band that is at
+    /// most 30 dB below the loudest one. It counts for less in a weak band, because strong ones
+    /// hide it from the ear.
+    pub(crate) fn waver(&self, slowest: f64, fastest: f64) -> f64 {
+        let loudest = self.means().fold(0.0, f64::max);
+        let depth = |levels: &[f64], mean: f64, hertz: f64| {
+            let (mut cos, mut sin) = (0.0, 0.0);
+            for (at, level) in levels.iter().enumerate() {
+                let hann = 1.0 - (TAU * at as f64 / levels.len() as f64).cos();
+                let (y, x) = (TAU * hertz * at as f64 / Self::RATE as f64).sin_cos();
+                cos += (level / mean - 1.0) * hann * x;
+                sin += (level / mean - 1.0) * hann * y;
+            }
+            cos.hypot(sin) / levels.len() as f64
+        };
+        let steps = ((fastest - slowest) * 10.0) as usize;
+        let bands = self.0.iter().zip(self.means());
+        let bands = bands.filter(|(_, mean)| *mean > loudest / 1000.0);
+        let depths = bands.flat_map(|(levels, mean)| {
+            let share = (mean / loudest).powf(0.25);
+            let rates = (0..=steps).map(move |step| slowest + step as f64 / 10.0);
+            rates.map(move |hertz| share * depth(levels, mean, hertz))
+        });
+        depths.fold(0.0, f64::max)
     }
 }
 
@@ -448,13 +608,13 @@ mod tests {
             (1_000.0, 0.0),
             (4_000.0, 1.0),
         ] {
-            let mut heard = Recording::default();
-            for block in sine(hertz, 1.0) {
-                heard.left.extend(block.left);
-                heard.right.extend(block.right);
-            }
-            let level = heard.a_weighted();
+            let level = Recording::of(sine(hertz, 1.0)).a_weighted();
             assert!((level - expected).abs() < 0.3, "{hertz} Hz: {level}");
+            let level = 20.0 * ear(hertz).log10();
+            assert!(
+                (level - f64::from(expected)).abs() < 0.1,
+                "{hertz} Hz: {level}"
+            );
         }
     }
 }

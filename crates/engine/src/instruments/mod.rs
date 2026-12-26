@@ -23,6 +23,7 @@ mod subtractive;
 #[cfg(test)]
 mod testing;
 mod tuned_noise;
+mod unison;
 
 use std::mem::discriminant;
 
@@ -47,6 +48,7 @@ pub use profile::{Case, Drift, PARTIALS, Partial, Profile, Waves, harmonics};
 use struck::Struck;
 use subtractive::Subtractive;
 use tuned_noise::TunedNoise;
+pub use unison::Unison;
 
 /// Pairs of instruments that sound nearly the same although different methods make them. One hands
 /// over to the other almost unnoticed, so this links two groups that turn into each other.
@@ -70,6 +72,10 @@ pub trait Instrument {
     /// instrument, releases reach both the outgoing and the incoming one.
     fn note_off(&mut self, id: NoteId);
 
+    /// Lets every note give way to one that starts now with this attack, in seconds. The new one may
+    /// be on another instrument. Most instruments let their notes overlap and ignore it.
+    fn give_way(&mut self, _attack: f32) {}
+
     /// Adds the next `out.left.len()` samples to `out`.
     ///
     /// The length varies up to one block, because blocks are split where events happen.
@@ -83,6 +89,14 @@ pub trait Instrument {
     fn short_echoes(&self) -> [f32; 2] {
         [1.0; 2]
     }
+}
+
+/// The voice that is missed least when another note needs its place.
+fn quietest<'a, V>(
+    voices: impl Iterator<Item = &'a mut V>,
+    energy: impl Fn(&V) -> f32,
+) -> Option<&'a mut V> {
+    voices.min_by(|a, b| energy(a).total_cmp(&energy(b)))
 }
 
 /// What an instrument is made of.
@@ -219,6 +233,12 @@ pub enum InstrumentId {
     FeltUpright,
     /// A grand piano, played softly.
     GrandPiano,
+}
+
+/// The frequencies of the partials of a piano note, from the lowest.
+#[cfg(test)]
+pub(crate) fn piano_partials(id: InstrumentId, key: u8, music: &Music) -> Vec<f64> {
+    piano::partials(crate::harmony::Pitch(key), &id.definition().profile, music)
 }
 
 impl InstrumentId {
@@ -704,7 +724,10 @@ mod tests {
                 heard.loudest() - usual
             });
             println!("{id:?}: {as_it_is:+.1} dB, with its drift {low:+.1} and {high:+.1}");
-            assert!(as_it_is.abs() < 1.0, "{id:?}: {as_it_is} dB");
+            // A plain companion tone starts in step with its partial and adds to the strike. Those of
+            // unison do not, which takes 0.4 dB from the loudest moment and nothing from the whole.
+            let limit = 1.0 + 0.4 * definition.profile.unison.amount;
+            assert!(as_it_is.abs() < limit, "{id:?}: {as_it_is} dB");
             // The attack of a note that fades by itself also decides how loud it gets.
             for drifted in [low, high] {
                 let louder = drifted - as_it_is;
@@ -1069,6 +1092,39 @@ mod tests {
     }
 
     #[test]
+    fn repeated_note_goes_on_in_step_with_the_one_that_gives_way_to_it() {
+        /// Where the second note starts depends on how long the first one has lasted, or on the name
+        /// of the note.
+        const TAKES: u32 = 12;
+        // One for each method whose notes give way.
+        each([InstrumentId::Round, InstrumentId::Velvet], |id| {
+            for take in 0..TAKES {
+                let mut player = Player::new(id);
+                // The level stays the same, but for what the two do to each other.
+                player.profile.sustain = 1.0;
+                player.profile.sweep = 0.0;
+                player.press(38);
+                player.play(3.0 + 0.017 * take as f32);
+                let hertz = player.music.frequency(Pitch(38));
+                let steady = player.play(0.5).amplitude(hertz);
+                player.take = 1 + take;
+                let attack = player.profile.attack;
+                player.instrument.get_mut().give_way(attack);
+                player.press(38);
+                let levels = [0; 20].map(|_| player.play(0.05).amplitude(hertz) / steady);
+                let [lowest, highest] = [f32::min, f32::max].map(|pick| {
+                    let level = levels.into_iter().fold(levels[0], pick);
+                    20.0 * level.log10()
+                });
+                let what = format!("{id:?} {take}: {lowest:.1} to {highest:.1} dB");
+                println!("{what}");
+                // Out of step, some of them would fall by 6 to 9 dB.
+                assert!(lowest > -1.0 && highest < 4.0, "{what}");
+            }
+        });
+    }
+
+    #[test]
     fn restored_instrument_continues_exactly_and_is_small() {
         // Halfway to another one, a noise plays both of its kinds of bands.
         let halfway = InstrumentId::ALL.into_iter().filter_map(|id| {
@@ -1080,8 +1136,7 @@ mod tests {
         each(every.into_iter().chain(halfway), |[id, other]| {
             let [from, to] = [id, other].map(|id| &id.definition().profile);
             let mut profile = from.blend(to, 0.5);
-            // Voices then differ in every instrument that can set them apart, and breathe.
-            profile.tolerance = 1.0;
+            // Every instrument that can have breath then has some.
             profile.air = 0.5;
             let mut player = playing(id);
             player.profile = profile;
@@ -1138,6 +1193,8 @@ mod tests {
     /// Power in the octaves from 44 Hz up to 11 kHz that the rate has room for, in decibels.
     fn octaves(id: InstrumentId, rate: Rate) -> Vec<f64> {
         let mut player = Player::new(id).at_rate(rate);
+        // A burst of noise is too uneven to compare.
+        player.profile.finger = 0.0;
         let mut heard = Recording::default();
         let element = id.definition().element;
         // Noise takes longer to show its level.
@@ -1191,6 +1248,7 @@ mod tests {
             }
         });
     }
+
     #[test]
     fn nothing_folds_back_at_the_lowest_rate() {
         let rate = Rate::new(Rate::LOWEST).expect("a rate in the range");

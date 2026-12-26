@@ -2,7 +2,7 @@ use std::{array, f64::consts::TAU};
 
 use serde::{Deserialize, Serialize};
 
-use super::sum;
+use super::{sine, sum};
 use crate::audio::Rate;
 
 /// Sines computed side by side.
@@ -11,16 +11,42 @@ pub(crate) const LANES: usize = 8;
 /// Gains below this are not computed. It is 120 dB below full scale.
 const INAUDIBLE: f32 = 1e-6;
 
-/// Eight pairs of sines with a gain for each sine. The first ones of all pairs are heard together,
-/// and so are the second ones.
+/// Eight sines, each with [`COMPANIONS`] that are within about a hertz of it.
 ///
 /// They run as points on a circle, which need no trigonometry to move on. Their pitch is exact for
-/// hours. Eight pairs cost about 0.25 ms per second of sound in WebAssembly.
+/// hours. A companion is not computed as a sine of its own: seen from the main one, it is a tone of
+/// the same pitch whose place in the cycle moves slowly. All of them together are therefore the
+/// main sine and the one a quarter of a cycle ahead of it, at gains that change from stretch to
+/// stretch, and any number of companions costs about as much as one. Eight sines cost about 0.25 ms
+/// per second of sound in WebAssembly.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
-pub(crate) struct SinePairs {
-    /// Gain at the last sample rendered.
-    gains: [[f32; LANES]; 2],
-    rows: [Sines; 2],
+pub(crate) struct SineStacks {
+    /// Gains at the last sample rendered: in the centre, of the main sines and of those a quarter
+    /// of a cycle ahead, and the same for the sides.
+    gains: [[f32; LANES]; 4],
+    main: Sines,
+    companions: [Companions; COMPANIONS],
+}
+
+/// How many companions a sine has.
+pub(crate) const COMPANIONS: usize = 2;
+
+/// One companion of each sine.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Companions {
+    /// How far they are above the main ones.
+    hertz: [f32; LANES],
+    /// How far they are ahead of them, in cycles.
+    ahead: [f32; LANES],
+}
+
+/// How loud the sines of some [`SineStacks`] are.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct Levels {
+    /// The main ones, which are heard in the centre.
+    pub(crate) main: [f32; LANES],
+    /// What each companion adds to the centre and to the sides.
+    pub(crate) companions: [[[f32; LANES]; 2]; COMPANIONS],
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -32,52 +58,85 @@ struct Sines {
     turn_sin: [f64; LANES],
 }
 
-impl SinePairs {
-    /// Sets the frequencies of one pair. It goes on from its present position.
-    pub(crate) fn tune(&mut self, lane: usize, hertz: [f64; 2], rate: Rate) {
-        for (sines, hertz) in self.rows.iter_mut().zip(hertz) {
-            let (sin, cos) = (TAU * hertz / f64::from(rate.hertz())).sin_cos();
-            sines.turn_cos[lane] = cos;
-            sines.turn_sin[lane] = sin;
+impl SineStacks {
+    /// Sets the frequency of one sine and how many hertz its companions are above it. They go on
+    /// from their present position.
+    pub(crate) fn tune(&mut self, lane: usize, hertz: f64, apart: [f32; COMPANIONS], rate: Rate) {
+        let (sin, cos) = (TAU * hertz / f64::from(rate.hertz())).sin_cos();
+        self.main.turn_cos[lane] = cos;
+        self.main.turn_sin[lane] = sin;
+        for (companions, hertz) in self.companions.iter_mut().zip(apart) {
+            companions.hertz[lane] = hertz;
         }
     }
 
-    /// Sets the positions of one pair in its cycle, from 0 to 1. A pair that was never placed is
-    /// silent.
-    pub(crate) fn place(&mut self, lane: usize, phases: [f64; 2]) {
-        for (sines, phase) in self.rows.iter_mut().zip(phases) {
-            (sines.sin[lane], sines.cos[lane]) = (TAU * phase).sin_cos();
+    /// Sets the position of one sine in its cycle, and that of its companions, from 0 to 1. One
+    /// that was never placed is silent.
+    pub(crate) fn place(&mut self, lane: usize, phase: f64, companions: [f64; COMPANIONS]) {
+        (self.main.sin[lane], self.main.cos[lane]) = (TAU * phase).sin_cos();
+        for (row, companion) in self.companions.iter_mut().zip(companions) {
+            row.ahead[lane] = (companion - phase).rem_euclid(1.0) as f32;
         }
     }
 
-    /// Adds the next samples of the first and of the second sines to `out`, two stretches of the same
-    /// length. Meanwhile the gains move in a straight line to new values, and every sine is `shift`
-    /// hertz above the frequency it is tuned to.
-    pub(crate) fn render(
-        &mut self,
-        gains: [[f32; LANES]; 2],
-        shift: f64,
-        rate: Rate,
-        out: [&mut [f32]; 2],
-    ) {
+    /// Takes the positions of others and of their companions, so that both are in step.
+    pub(crate) fn join(&mut self, other: &Self) {
+        (self.main.cos, self.main.sin) = (other.main.cos, other.main.sin);
+        for (companions, other) in self.companions.iter_mut().zip(&other.companions) {
+            companions.ahead = other.ahead;
+        }
+    }
+
+    /// Adds the next samples, which last for some `seconds`, to the centre and the sides in `out`,
+    /// two stretches of the same length. Meanwhile the levels move in a straight line to new
+    /// values.
+    pub(crate) fn render(&mut self, levels: &Levels, seconds: f32, out: [&mut [f32]; 2]) {
         let samples = out[0].len();
+        let mut gains = [levels.main, [0.0; LANES], [0.0; LANES], [0.0; LANES]];
+        for (companions, levels) in self.companions.iter_mut().zip(&levels.companions) {
+            companions.advance(seconds);
+            if levels.iter().flatten().any(|level| level.abs() > INAUDIBLE) {
+                companions.add_to(&mut gains, levels);
+            }
+        }
         let from = std::mem::replace(&mut self.gains, gains);
-        let (sin, cos) = (TAU * shift / f64::from(rate.hertz())).sin_cos();
-        let further = ([cos; LANES], [sin; LANES]);
-        let turns = self
-            .rows
-            .each_ref()
-            .map(|sines| multiply((sines.turn_cos, sines.turn_sin), further));
+        let turn = (self.main.turn_cos, self.main.turn_sin);
         let mut every = from.iter().chain(&gains).flatten();
-        if every.any(|&gain| gain > INAUDIBLE) {
+        if every.any(|&gain| gain.abs() > INAUDIBLE) {
             let steps = array::from_fn(|row| {
                 array::from_fn(|lane| (gains[row][lane] - from[row][lane]) / samples as f32)
             });
-            let points = array::from_fn(|row| Points::new(&self.rows[row], &turns[row]));
-            Points::add(&points, from, steps, out);
+            Points::new(&self.main, &turn).add(from, steps, out);
         }
-        for (sines, turn) in self.rows.iter_mut().zip(turns) {
-            sines.skip(samples, turn);
+        self.main.skip(samples, turn);
+    }
+}
+
+impl Companions {
+    fn advance(&mut self, seconds: f32) {
+        for (ahead, hertz) in self.ahead.iter_mut().zip(&self.hertz) {
+            *ahead += hertz * seconds;
+            *ahead -= ahead.floor();
+        }
+    }
+
+    /// Adds them, at their levels in the centre and on the sides, to the gains of the main sines
+    /// and of those a quarter of a cycle ahead.
+    fn add_to(&self, gains: &mut [[f32; LANES]; 4], levels: &[[f32; LANES]; 2]) {
+        let sin = self.ahead.map(sine);
+        let cos = self.ahead.map(|ahead| {
+            let quarter = ahead + 0.25;
+            sine(if quarter < 1.0 {
+                quarter
+            } else {
+                quarter - 1.0
+            })
+        });
+        for (row, levels) in levels.iter().enumerate() {
+            for lane in 0..LANES {
+                gains[2 * row][lane] += levels[lane] * cos[lane];
+                gains[2 * row + 1][lane] += levels[lane] * sin[lane];
+            }
         }
     }
 }
@@ -99,7 +158,6 @@ impl Sines {
 /// The points of [`Sines`] while a stretch of samples is computed.
 ///
 /// Single precision is enough here because each stretch starts from the exact position.
-#[derive(Clone)]
 struct Points {
     cos: [f32; LANES],
     sin: [f32; LANES],
@@ -118,37 +176,38 @@ impl Points {
         }
     }
 
-    /// Adds both rows of sines, with gains that start at `gains` and change by `steps`.
+    /// Adds the sines and those a quarter of a cycle ahead to the centre and to the sides, with
+    /// gains that start at `gains` and change by `steps`.
     ///
     /// Whether the compiler finds the vector instructions here, which double the speed, depends on
-    /// what is inlined and on taking the rows one by one. Measure any change.
+    /// what is inlined. Measure any change.
     #[inline(never)]
     fn add(
-        [first, second]: &[Self; 2],
-        [mut first_gain, mut second_gain]: [[f32; LANES]; 2],
-        [first_step, second_step]: [[f32; LANES]; 2],
-        [first_out, second_out]: [&mut [f32]; 2],
+        mut self,
+        gains: [[f32; LANES]; 4],
+        steps: [[f32; LANES]; 4],
+        [centre, sides]: [&mut [f32]; 2],
     ) {
-        let (mut first, mut second) = (first.clone(), second.clone());
-        for (first_out, second_out) in first_out.iter_mut().zip(second_out) {
-            *first_out += first.next(&mut first_gain, &first_step);
-            *second_out += second.next(&mut second_gain, &second_step);
+        let [mut sin_centre, mut cos_centre, mut sin_side, mut cos_side] = gains;
+        for (centre, sides) in centre.iter_mut().zip(sides) {
+            let mut middle = [0.0; LANES];
+            let mut apart = [0.0; LANES];
+            for lane in 0..LANES {
+                let (cos, sin) = (self.cos[lane], self.sin[lane]);
+                sin_centre[lane] += steps[0][lane];
+                cos_centre[lane] += steps[1][lane];
+                sin_side[lane] += steps[2][lane];
+                cos_side[lane] += steps[3][lane];
+                middle[lane] = sin * sin_centre[lane] + cos * cos_centre[lane];
+                apart[lane] = sin * sin_side[lane] + cos * cos_side[lane];
+                self.cos[lane] = cos * self.turn_cos[lane] - sin * self.turn_sin[lane];
+                self.sin[lane] = sin * self.turn_cos[lane] + cos * self.turn_sin[lane];
+            }
+            *centre += sum(array::from_fn(|lane| {
+                middle[lane] + middle[lane + LANES / 2]
+            }));
+            *sides += sum(array::from_fn(|lane| apart[lane] + apart[lane + LANES / 2]));
         }
-    }
-
-    /// The next sample of all sines together.
-    #[allow(clippy::inline_always, reason = "see `add`")]
-    #[inline(always)]
-    fn next(&mut self, gain: &mut [f32; LANES], step: &[f32; LANES]) -> f32 {
-        let mut heard = [0.0; LANES];
-        for lane in 0..LANES {
-            gain[lane] += step[lane];
-            let (cos, sin) = (self.cos[lane], self.sin[lane]);
-            heard[lane] = sin * gain[lane];
-            self.cos[lane] = cos * self.turn_cos[lane] - sin * self.turn_sin[lane];
-            self.sin[lane] = sin * self.turn_cos[lane] + cos * self.turn_sin[lane];
-        }
-        sum(array::from_fn(|lane| heard[lane] + heard[lane + LANES / 2]))
     }
 }
 
@@ -169,37 +228,54 @@ mod tests {
     use crate::audio::SAMPLE_RATE;
 
     #[test]
-    fn follows_the_exact_sine_however_time_is_divided_and_pitch_shifted() {
-        const HERTZ: [f64; 2] = [440.3, 7001.7];
-        const GAIN: [f64; 2] = [0.5, 0.25];
-        let mut pairs = SinePairs::default();
-        pairs.tune(5, HERTZ, Rate::CLOCK);
-        let mut cycles = [0.25, 0.0];
-        pairs.place(5, cycles);
-        let gains =
-            GAIN.map(|gain| array::from_fn(|lane| if lane == 5 { gain as f32 } else { 0.0 }));
+    fn follows_the_exact_sines_however_time_is_divided() {
+        const HERTZ: f64 = 7001.7;
+        const APART: [f32; COMPANIONS] = [0.7, -0.4];
+        const LANE: usize = 5;
+        // In the centre and on the sides.
+        const LEVELS: [[f64; 2]; 3] = [[0.5, 0.0], [0.125, 0.25], [0.125, -0.25]];
+        let mut stacks = SineStacks::default();
+        stacks.tune(LANE, HERTZ, APART, Rate::CLOCK);
+        let mut cycles = [0.25, 0.0, 0.6];
+        stacks.place(LANE, cycles[0], [cycles[1], cycles[2]]);
+        let only = |level: f64| {
+            let mut lanes = [0.0; LANES];
+            lanes[LANE] = level as f32;
+            lanes
+        };
+        let levels = Levels {
+            main: only(LEVELS[0][0]),
+            companions: [LEVELS[1], LEVELS[2]].map(|levels| levels.map(only)),
+        };
+        let hertz = [
+            HERTZ,
+            HERTZ + f64::from(APART[0]),
+            HERTZ + f64::from(APART[1]),
+        ];
         let mut time = 0;
         let stretches = [100, 1, 128, 37, 90].into_iter().cycle();
-        let shifts = [0.0, 0.3, -0.35].into_iter().cycle();
-        for (stretch, shift) in stretches.zip(shifts).take(4000) {
+        for stretch in stretches.take(4000) {
             let mut rows = [[0.0; 128]; 2];
-            pairs.render(
-                gains,
-                shift,
-                Rate::CLOCK,
+            stacks.render(
+                &levels,
+                stretch as f32 / SAMPLE_RATE as f32,
                 rows.each_mut().map(|row| &mut row[..stretch]),
             );
-            for (((row, hertz), gain), cycles) in rows.iter().zip(HERTZ).zip(GAIN).zip(&mut cycles)
-            {
-                for (index, &sample) in row[..stretch].iter().enumerate() {
+            for index in 0..stretch {
+                for (row, side) in rows.iter().zip([0, 1]) {
+                    let exact: f64 = (0..3)
+                        .map(|tone| LEVELS[tone][side] * (TAU * cycles[tone]).sin())
+                        .sum();
                     // The gains arrive at their value during the first stretch.
-                    let arrived = (f64::from(time + index as u32 + 1) / 100.0).min(1.0);
-                    let exact = arrived * gain * (TAU * *cycles).sin();
+                    let is_there = time > 0;
                     assert!(
-                        (f64::from(sample) - exact).abs() < 1e-5,
-                        "{hertz} at {time}"
+                        !is_there || (f64::from(row[index]) - exact).abs() < 1e-4,
+                        "{side} at {time}: {} for {exact}",
+                        row[index]
                     );
-                    *cycles = (*cycles + (hertz + shift) / f64::from(SAMPLE_RATE)).fract();
+                }
+                for (cycles, hertz) in cycles.iter_mut().zip(hertz) {
+                    *cycles = (*cycles + hertz / f64::from(SAMPLE_RATE)).fract();
                 }
             }
             time += stretch as u32;

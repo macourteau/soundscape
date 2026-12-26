@@ -2,7 +2,10 @@
 //!
 //! All are in the middle, where low sound belongs, and nearly dry.
 
-use super::{Definition, Drift, PARTIALS, Partial, Profile, Waves, harmonics, profile::sawtooth};
+use super::{
+    Definition, Drift, PARTIALS, Partial, Profile, Waves, harmonics, profile::sawtooth,
+    struck::ringing,
+};
 use crate::element::Element;
 
 /// How the held basses with a slow attack drift, and those with a quick one.
@@ -119,18 +122,19 @@ pub(super) const SLOW_ANALOGUE: Definition = Definition {
 pub(super) const VELVET: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.124,
-        attack: 0.06,
-        decay: 1.8,
+        level: 0.126,
+        attack: 0.035,
+        decay: 1.6,
         sustain: 0.8,
         release: 1.1,
         waves: Waves {
             sawtooth: 1.0,
             ..Waves::NONE
         },
-        cutoff: 185.0,
-        resonance: 0.9,
-        sweep: 1.1,
+        drive: 2.4,
+        cutoff: 350.0,
+        resonance: 2.8,
+        sweep: 1.6,
         sweep_time: 0.7,
         reverb_send: 0.05,
         ..Profile::PLAIN
@@ -143,8 +147,8 @@ pub(super) const VELVET: Definition = Definition {
 pub(super) const REEDY: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.118,
-        attack: 0.08,
+        level: 0.1175,
+        attack: 0.035,
         decay: 2.2,
         sustain: 0.85,
         release: 1.3,
@@ -154,8 +158,10 @@ pub(super) const REEDY: Definition = Definition {
             movement: 0.1,
             ..Waves::NONE
         },
-        cutoff: 190.0,
-        sweep: 0.7,
+        drive: 2.0,
+        cutoff: 320.0,
+        resonance: 1.4,
+        sweep: 0.9,
         sweep_time: 1.0,
         motion_time: 24.0,
         reverb_send: 0.05,
@@ -166,21 +172,38 @@ pub(super) const REEDY: Definition = Definition {
 };
 
 /// A double bass, plucked: long and woody. As in the real one, whose body is small for its lowest
-/// notes, the octave is stronger than the note itself, and it stays while the pluck above it is gone
-/// at once. The fifth harmonic is missing because the string is plucked at a fifth of its length.
+/// notes, the octave is as strong as the note itself. The higher a harmonic, the sooner it is gone,
+/// so that the note begins bright and is dark after a tenth of a second. The fifth one is weak
+/// because the string is plucked at a fifth of its length.
 pub(super) const UPRIGHT: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0695,
-        attack: 0.045,
-        decay: 2.1,
+        level: 0.163,
+        attack: 0.008,
+        decay: 3.2,
         sustain: 0.0,
-        release: 0.6,
-        partials: damped(0.5, &[1.0, 1.4, 0.35, 0.15, 0.0, 0.2, 0.1, 0.1]),
-        cutoff: 220.0,
-        resonance: 1.3,
-        sweep: 1.2,
-        sweep_time: 0.08,
+        release: 0.5,
+        pluck: 1.0,
+        finger: 0.2,
+        partials: ringing(&[
+            (1.0, 1.0, 0.0),
+            (2.0, 1.1, 0.8),
+            (3.0, 0.22, 2.0),
+            (4.0, 0.12, 4.0),
+            (5.0, 0.08, 10.0),
+            (6.0, 0.14, 12.0),
+            (7.0, 0.12, 15.0),
+            (8.0, 0.12, 18.0),
+            (9.0, 0.12, 24.0),
+            (10.0, 0.11, 28.0),
+            (11.0, 0.1, 32.0),
+            (12.0, 0.1, 36.0),
+            (13.0, 0.09, 40.0),
+            (14.0, 0.08, 44.0),
+            (15.0, 0.08, 48.0),
+            (16.0, 0.07, 52.0),
+        ]),
+        cutoff: 500.0,
         reverb_send: 0.08,
         echo_send: 0.05,
         ..Profile::PLAIN
@@ -295,7 +318,7 @@ mod tests {
         audio::SAMPLE_RATE,
         element::Element,
         instruments::{InstrumentId, InstrumentSet, testing::Player},
-        test_sound::each,
+        test_sound::{Recording, each},
     };
 
     /// The lowest D of a double bass with an extension, in hertz.
@@ -347,6 +370,36 @@ mod tests {
             println!("{id:?}: {seconds:.3} s");
             assert!(seconds < 0.1, "{id:?}: {seconds} s");
         });
+    }
+
+    #[test]
+    fn upright_starts_at_once_and_bright_and_then_only_fades() {
+        // As recordings of a real one do, which are at half of their height after 8 ms and have
+        // lost most of what lies above the fourth harmonic after a tenth of a second.
+        for pitch in [33, 38, 45] {
+            let mut player = Player::new(InstrumentId::Upright);
+            player.press(pitch);
+            let heard = player.play(1.0);
+            let half = heard.peak() * 0.5;
+            let there = heard.left.iter().position(|sample| sample.abs() > half);
+            let there = there.expect("it has a peak") as f32 / SAMPLE_RATE as f32;
+            assert!(there < 0.015, "{pitch}: {there} s");
+
+            let parts = [0.0, 0.1, 0.2, 0.3, 0.4].map(|start| heard.between(start, start + 0.1));
+            let peaks = parts.each_ref().map(Recording::peak);
+            assert!(peaks.is_sorted_by(|a, b| a > b), "{pitch}: {peaks:?}");
+            // Decibels of what lies above the fourth harmonic in a part, next to the whole of it.
+            let fifth = 4.5 * D * ((f64::from(pitch) - 38.0) / 12.0).exp2();
+            let [start, later] = [(0.0, 0.03), (0.1, 0.13)].map(|(from, to)| {
+                let part = heard.between(from, to);
+                part.share(fifth, 4000.0)
+            });
+            println!("{pitch}: half after {there:.3} s, {start:.1} dB is high, then {later:.1}");
+            assert!(
+                start > -25.0 && later < start - 10.0,
+                "{pitch}: {start} {later}"
+            );
+        }
     }
 
     #[test]

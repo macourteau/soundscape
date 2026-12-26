@@ -145,7 +145,6 @@ impl Track {
     }
 
     /// The settings that the next note gets.
-    #[cfg(test)]
     pub(super) const fn profile(&self) -> &Profile {
         &self.tuned.profile
     }
@@ -199,6 +198,11 @@ impl Track {
     pub(super) fn note_on(&mut self, note: Note, brightness: f32, music: &Music) {
         let profile = brightened(&self.tuned.profile, brightness);
         self.instrument.get_mut().note_on(note, &profile, music);
+    }
+
+    /// Lets every note give way to one that starts now with this attack, on this track or another.
+    pub(super) fn give_way(&mut self, attack: f32) {
+        self.instrument.get_mut().give_way(attack);
     }
 
     pub(super) fn note_off(&mut self, id: NoteId) {

@@ -85,7 +85,7 @@ const PARTS: [[f32; FRAMES]; RATIO] = {
 
 /// The filters of both directions, for one channel.
 ///
-/// Sound up to 2.4 kHz stays as it is, and arrives 71 samples late after going down and up.
+/// Sound up to 2.4 kHz stays as it is.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct LowRate {
     /// The last samples that came in, oldest first. In parts, because longer arrays cannot be
@@ -98,6 +98,9 @@ pub(crate) struct LowRate {
 }
 
 impl LowRate {
+    /// Samples by which sound is late after going down and up.
+    pub(crate) const LATENCY: usize = TAPS - 1;
+
     /// Hands every frame to `convert`, and replaces the sound by what that returns.
     pub(crate) fn process(
         &mut self,
