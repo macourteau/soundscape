@@ -143,7 +143,10 @@ class SessionHost {
       });
     };
     this.#guard(() => {
-      for (let i = 0; i < CHUNKS; i++) this.#send(this.#fill(newChunk()));
+      // Playback begins with the first chunk that arrives. The engine is at its slowest here, while the
+      // browser still compiles it, so all of the reserve has to be ready by then.
+      const reserve = Array.from({ length: CHUNKS }, () => this.#fill(newChunk()));
+      for (const chunk of reserve) this.#send(chunk);
       this.#report();
     });
   }
