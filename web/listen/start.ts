@@ -54,7 +54,7 @@ async function main(): Promise<void> {
   if (path === undefined || positionals.length > 1) throw new Error(USAGE);
   // npm runs scripts in the folder of the package. Paths count from where it was called.
   const file = resolve(process.env.INIT_CWD ?? '.', path);
-  const session = parseSession(JSON.parse(readFileSync(file, 'utf8')));
+  const session = readSession(file);
   const engines = buildEngines(session);
   await rehearseAll(session, engines);
   const served = JSON.stringify(serve(session, engines));
@@ -79,6 +79,14 @@ async function main(): Promise<void> {
     },
   });
   console.log(`Listening session "${session.title}": ${server.resolvedUrls?.local[0] ?? ''}`);
+}
+
+function readSession(file: string): Session {
+  try {
+    return parseSession(JSON.parse(readFileSync(file, 'utf8')));
+  } catch (error) {
+    throw new Error(`Cannot use ${file}. ${messageOf(error)}`, { cause: error });
+  }
 }
 
 /** Builds every engine of the session. Returns the folder of each, by the name of its build. */
@@ -171,9 +179,8 @@ async function rehearseAll({ blocks }: Session, engines: Map<string, string>): P
       try {
         rehearse(engine, version);
       } catch (error) {
-        const reason = error instanceof Error ? error.message : String(error);
         const name = `version ${version.id} of block ${block.id}`;
-        problems.push(`The build ${version.build} cannot play ${name}: ${reason}`);
+        problems.push(`The build ${version.build} cannot play ${name}: ${messageOf(error)}`);
       }
     }
   }
@@ -228,7 +235,11 @@ function sessionFiles(session: string): Plugin {
   };
 }
 
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : error);
+  console.error(messageOf(error));
   process.exitCode = 1;
 });
