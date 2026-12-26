@@ -4,9 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use super::Effect;
 use crate::{
-    audio::{Rate, StereoBlock},
+    audio::{BLOCK, Rate, StereoBlock},
     dsp::{StateVariable, warped},
     music::Music,
+    time::seconds,
 };
 
 /// Settings of [`EffectSettings::Equalizer`](super::EffectSettings::Equalizer).
@@ -20,7 +21,7 @@ pub struct EqualizerSettings {
 }
 
 /// One band of an equalizer.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BandSettings {
     /// What the band does.
     pub shape: BandShape,
@@ -30,10 +31,14 @@ pub struct BandSettings {
     /// From 0.5 to 20. For a bell, how narrow it is. For a pass, the height of the peak at the
     /// cutoff. A pass or a shelf has no bump up to 0.707.
     pub q: f32,
+    /// Where it goes while the bass is switched on, if not to the same place.
+    pub beside_bass: Option<BesideBass>,
+    /// How it moves by itself, if it does.
+    pub movement: Option<Movement>,
 }
 
 /// What a band does. Gains are in decibels, from -18 to 18.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum BandShape {
     /// Raises or lowers what lies around the frequency.
     Bell(f32),
@@ -47,53 +52,178 @@ pub enum BandShape {
     HighPass,
 }
 
+/// Another place for a band.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct BesideBass {
+    /// As in [`BandSettings`].
+    pub frequency: f32,
+    /// Decibels that the band adds to its gain there. For a pass, that is the gain of what it keeps,
+    /// so a high-pass can make up for the loudness that it takes.
+    pub gain: f32,
+}
+
+/// A slow way without an end that never repeats. It follows from the seed and the time alone.
+///
+/// Frequency, gain and Q each go from one drawn place to the next, and take different times for it,
+/// so that they never turn around together.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Movement {
+    /// Picks the way. Bands with the same number move alike.
+    pub path: u16,
+    /// Seconds from one place to the next for the frequency. The gain takes 1.3 times as long and Q
+    /// 1.7 times.
+    pub seconds: f32,
+    /// How far the frequency moves to either side, in octaves.
+    pub octaves: f32,
+    /// The same for the gain, in decibels.
+    pub gain: f32,
+    /// The same for Q, in octaves: 1 lets it get half and twice as high.
+    pub q: f32,
+}
+
+impl BandSettings {
+    /// A band that stays as it is.
+    #[must_use]
+    pub const fn new(shape: BandShape, frequency: f32, q: f32) -> Self {
+        Self {
+            shape,
+            frequency,
+            q,
+            beside_bass: None,
+            movement: None,
+        }
+    }
+
+    /// Where the band is at the end of the block that starts now.
+    fn place(&self, music: &Music) -> Place {
+        let gain = match self.shape {
+            BandShape::Bell(gain) | BandShape::LowShelf(gain) | BandShape::HighShelf(gain) => gain,
+            BandShape::LowPass | BandShape::HighPass => 0.0,
+        };
+        let mut place = Place {
+            frequency: self.frequency,
+            q: self.q,
+            gain,
+        };
+        if let Some(beside) = self.beside_bass {
+            place.frequency *= (beside.frequency / self.frequency).powf(music.bass);
+            place.gain += beside.gain * music.bass;
+        }
+        if let Some(movement) = self.movement {
+            let end = music.transport.time() + BLOCK as u64;
+            let moved = |name, slower: f32| {
+                let period = (f64::from(movement.seconds * slower) * seconds(1) as f64) as u64;
+                2.0 * music.chance.wander_along(movement.path, name, period, end) - 1.0
+            };
+            place.frequency *= (movement.octaves * moved("band frequency", 1.0)).exp2();
+            place.gain += movement.gain * moved("band gain", 1.3);
+            place.q *= (movement.q * moved("band q", 1.7)).exp2();
+        }
+        place
+    }
+}
+
+/// Where a band is at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Place {
+    frequency: f32,
+    q: f32,
+    /// In decibels, for a pass that of what it keeps.
+    gain: f32,
+}
+
 /// The effect.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Equalizer {
     bands: Vec<Band>,
     gain: f64,
+    rate: Rate,
 }
 
 /// One band that is running.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Band {
+    settings: BandSettings,
+    /// Where it is at the end of the block heard last.
+    place: Place,
     filter: StateVariable,
     /// How much of the input, of what lies around the frequency and of what lies below it add up to
     /// the output.
     mix: [f64; 3],
+    /// How far the gains of the filter and the mix move with every sample of this block.
+    #[serde(skip)]
+    steps: [[f64; 3]; 2],
+}
+
+/// A silent filter and the mix that make a curve. The curves are those of the "Audio EQ Cookbook" by
+/// Robert Bristow-Johnson.
+fn design(shape: BandShape, place: Place, rate: Rate) -> (StateVariable, [f64; 3]) {
+    let warped = warped(place.frequency, rate);
+    let damping = 1.0 / f64::from(place.q);
+    // The amplitude at half the decibels.
+    let half = 10.0_f64.powf(f64::from(place.gain) / 40.0);
+    let full = half * half;
+    let (warped, damping, mix) = match shape {
+        BandShape::Bell(_) => {
+            // A cut then undoes a boost of the same size.
+            let damping = damping / half;
+            (warped, damping, [1.0, damping * (full - 1.0), 0.0])
+        }
+        BandShape::LowShelf(_) => {
+            let mix = [1.0, damping * (half - 1.0), full - 1.0];
+            (warped / half.sqrt(), damping, mix)
+        }
+        BandShape::HighShelf(_) => {
+            let mix = [full, damping * (1.0 - half) * half, 1.0 - full];
+            (warped * half.sqrt(), damping, mix)
+        }
+        BandShape::LowPass => (warped, damping, [0.0, 0.0, full]),
+        BandShape::HighPass => (warped, damping, [full, -damping * full, -full]),
+    };
+    (StateVariable::from_prototype(warped, damping), mix)
 }
 
 impl Band {
-    /// A silent band. The curves are those of the "Audio EQ Cookbook" by Robert Bristow-Johnson.
+    /// A silent band.
     fn new(settings: BandSettings, rate: Rate) -> Self {
-        let warped = warped(settings.frequency, rate);
-        let damping = 1.0 / f64::from(settings.q);
-        // The amplitude at half the decibels. The full gain is its square.
-        let half = |decibels: f32| 10.0_f64.powf(f64::from(decibels) / 40.0);
-        let (warped, damping, mix) = match settings.shape {
-            BandShape::Bell(decibels) => {
-                let half = half(decibels);
-                // A cut then undoes a boost of the same size.
-                let damping = damping / half;
-                (warped, damping, [1.0, damping * (half * half - 1.0), 0.0])
-            }
-            BandShape::LowShelf(decibels) => {
-                let half = half(decibels);
-                let mix = [1.0, damping * (half - 1.0), half * half - 1.0];
-                (warped / half.sqrt(), damping, mix)
-            }
-            BandShape::HighShelf(decibels) => {
-                let half = half(decibels);
-                let full = half * half;
-                let mix = [full, damping * (1.0 - half) * half, 1.0 - full];
-                (warped * half.sqrt(), damping, mix)
-            }
-            BandShape::LowPass => (warped, damping, [0.0, 0.0, 1.0]),
-            BandShape::HighPass => (warped, damping, [1.0, -damping, -1.0]),
-        };
+        let place = settings.place(&Music::default());
+        let (filter, mix) = design(settings.shape, place, rate);
         Self {
-            filter: StateVariable::from_prototype(warped, damping),
+            settings,
+            place,
+            filter,
             mix,
+            steps: [[0.0; 3]; 2],
+        }
+    }
+
+    /// Finds the way through the next block, which has some number of samples. Returns whether the
+    /// band moves.
+    ///
+    /// The numbers behind the curve go there in straight lines. New ones for every block would be
+    /// heard as steps.
+    fn set_out(&mut self, music: &Music, rate: Rate, samples: usize) -> bool {
+        let place = self.settings.place(music);
+        if place == self.place {
+            self.steps = [[0.0; 3]; 2];
+            return false;
+        }
+        let (mut filter, mix) = design(self.settings.shape, place, rate);
+        let step = |to: &[f64; 3], from: &[f64; 3]| {
+            std::array::from_fn(|i| (to[i] - from[i]) / samples as f64)
+        };
+        self.steps = [
+            step(filter.gains_mut(), self.filter.gains_mut()),
+            step(&mix, &self.mix),
+        ];
+        self.place = place;
+        true
+    }
+
+    fn step(&mut self) {
+        let numbers = self.filter.gains_mut().iter_mut().chain(&mut self.mix);
+        for (number, step) in numbers.zip(self.steps.as_flattened()) {
+            *number += step;
         }
     }
 
@@ -109,20 +239,38 @@ impl Equalizer {
         Self {
             bands: bands.map(|&band| Band::new(band, rate)).collect(),
             gain: 10.0_f64.powf(f64::from(settings.trim) / 20.0),
+            rate,
         }
     }
-}
 
-impl Effect for Equalizer {
-    fn process(&mut self, _music: &Music, audio: &mut StereoBlock) {
+    fn run<const MOVES: bool>(&mut self, audio: &mut StereoBlock) {
         for (left, right) in audio.left.iter_mut().zip(&mut audio.right) {
             let mut sample = [*left, *right].map(f64::from);
             for band in &mut self.bands {
+                if MOVES {
+                    band.step();
+                }
                 for (channel, sample) in sample.iter_mut().enumerate() {
                     *sample = band.next(channel, *sample);
                 }
             }
             [*left, *right] = sample.map(|sample| (sample * self.gain) as f32);
+        }
+    }
+}
+
+impl Effect for Equalizer {
+    fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
+        let samples = audio.left.len();
+        let mut moves = false;
+        for band in &mut self.bands {
+            moves |= band.set_out(music, self.rate, samples);
+        }
+        // Most bands never move, and then the extra work would be for nothing.
+        if moves {
+            self.run::<true>(audio);
+        } else {
+            self.run::<false>(audio);
         }
         for band in &mut self.bands {
             band.filter.flush();
@@ -137,17 +285,157 @@ mod tests {
     use super::*;
     use crate::{
         audio::SAMPLE_RATE,
+        chance::Chance,
         dsp::FLAT,
         effects::EffectSettings,
-        test_sound::{noise, peak, run, sine},
+        test_sound::{level_at, noise, peak, run, sine},
+        time::SampleTime,
     };
 
-    const fn band(shape: BandShape, frequency: f32, q: f32) -> BandSettings {
-        BandSettings {
-            shape,
-            frequency,
-            q,
+    const MOVEMENT: Movement = Movement {
+        path: 3,
+        seconds: 30.0,
+        octaves: 0.5,
+        gain: 1.5,
+        q: 0.3,
+    };
+
+    /// Where a moving band is at the start of every second.
+    fn places(seed: u32, movement: Movement, seconds: u32) -> Vec<Place> {
+        let band = BandSettings {
+            movement: Some(movement),
+            ..band(BandShape::Bell(-1.0), 600.0, 1.0)
+        };
+        let mut music = Music {
+            chance: Chance::new(seed),
+            ..Music::default()
+        };
+        let place = |second| {
+            music.transport = music.transport.at(SampleTime(super::seconds(second)));
+            band.place(&music)
+        };
+        (0..seconds).map(place).collect()
+    }
+
+    #[test]
+    fn a_moving_band_wanders_slowly_within_its_limits_and_never_repeats() {
+        const HOUR: u32 = 3600;
+        let moved = places(1, MOVEMENT, HOUR);
+        type Part = (fn(&Place) -> f32, f32);
+        let parts: [Part; 3] = [
+            (|place| (place.frequency / 600.0).log2(), 0.5),
+            (|place| place.gain + 1.0, 1.5),
+            (|place| place.q.log2(), 0.3),
+        ];
+        for (part, limit) in parts {
+            let way: Vec<_> = moved.iter().map(part).collect();
+            assert!(peak(&way) <= limit * 1.001, "{}", peak(&way));
+            assert!(peak(&way) > limit * 0.9, "{}", peak(&way));
+            // From one end to the other it takes at least the 30 s that are set.
+            let quickest = way.windows(2).map(|w| (w[1] - w[0]).abs());
+            assert!(quickest.fold(0.0, f32::max) < 2.0 * limit * 1.6 / 30.0);
+            // No later stretch is like the first two minutes.
+            for later in way[120..].windows(120) {
+                let apart: Vec<_> = later.iter().zip(&way).map(|(a, b)| a - b).collect();
+                assert!(peak(&apart) > 0.2 * limit);
+            }
         }
+        let others = [
+            places(2, MOVEMENT, 120),
+            places(
+                1,
+                Movement {
+                    path: 4,
+                    ..MOVEMENT
+                },
+                120,
+            ),
+        ];
+        for other in others {
+            let apart = other
+                .iter()
+                .zip(&moved)
+                .map(|(a, b)| (a.gain - b.gain).abs());
+            assert!(apart.fold(0.0, f32::max) > 0.5);
+        }
+    }
+
+    #[test]
+    fn a_band_moves_without_steps() {
+        // Much faster and further than any that is meant to be heard.
+        let movement = Movement {
+            seconds: 0.5,
+            octaves: 1.0,
+            gain: 6.0,
+            q: 1.0,
+            ..MOVEMENT
+        };
+        for shape in [
+            BandShape::Bell(0.0),
+            BandShape::LowShelf(0.0),
+            BandShape::HighShelf(0.0),
+            BandShape::HighPass,
+            BandShape::LowPass,
+        ] {
+            let band = BandSettings {
+                movement: Some(movement),
+                ..band(shape, 300.0, 1.0)
+            };
+            let mut equalizer = Equalizer::new(
+                EqualizerSettings {
+                    bands: vec![band].leak(),
+                    trim: 0.0,
+                },
+                Rate::CLOCK,
+            );
+            let mut music = Music::default();
+            let mut heard = Vec::new();
+            for mut block in sine(300.0, 4.0) {
+                equalizer.process(&music, &mut block);
+                music.transport = music.transport.after_block();
+                heard.extend(block.left);
+            }
+            let tone = level_at(&heard, 300.0);
+            // A step or a corner where blocks meet repeats 375 times per second.
+            for other in [675.0, 1_050.0, 1_425.0] {
+                let step = level_at(&heard, other) - tone;
+                assert!(step < -75.0, "{shape:?}: {step} dB at {other} Hz");
+            }
+        }
+    }
+
+    #[test]
+    fn a_band_has_another_place_beside_the_bass() {
+        let settings = BandSettings {
+            beside_bass: Some(BesideBass {
+                frequency: 160.0,
+                gain: 1.0,
+            }),
+            ..band(BandShape::HighPass, 40.0, FLAT)
+        };
+        let settings = EqualizerSettings {
+            bands: vec![settings].leak(),
+            trim: 0.0,
+        };
+        for (bass, frequency, gain) in [(0.0, 40.0, 0.0), (0.5, 80.0, 0.5), (1.0, 160.0, 1.0)] {
+            let music = Music {
+                bass,
+                ..Music::default()
+            };
+            let mut equalizer = Equalizer::new(settings, Rate::CLOCK);
+            let heard = sine(100.0, 1.0).flat_map(|mut block| {
+                equalizer.process(&music, &mut block);
+                block.left
+            });
+            let heard: Vec<_> = heard.collect();
+            let level = level_at(&heard[24_000..], 100.0);
+            let expected = ideal(band(BandShape::HighPass, frequency, FLAT), 100.0);
+            assert!((level - expected - gain).abs() < 0.01, "{bass}: {level}");
+        }
+    }
+
+    const fn band(shape: BandShape, frequency: f32, q: f32) -> BandSettings {
+        BandSettings::new(shape, frequency, q)
     }
 
     /// The gain in decibels that the cookbook's analog filter has at a frequency, after the warping

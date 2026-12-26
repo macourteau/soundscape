@@ -45,11 +45,7 @@ const fn echo(effects: &'static [SlotSettings]) -> Route {
 
 /// Deep bass would blur and pile up in the reverb and the echo. Two of these in a row cut it
 /// steeply.
-const LOW_CUT: BandSettings = BandSettings {
-    shape: BandShape::HighPass,
-    frequency: 120.0,
-    q: FLAT,
-};
+const LOW_CUT: BandSettings = BandSettings::new(BandShape::HighPass, 120.0, FLAT);
 
 /// An equalizer without a trim.
 const fn equalizer(bands: &'static [BandSettings]) -> SlotSettings {
@@ -61,11 +57,7 @@ const fn equalizer(bands: &'static [BandSettings]) -> SlotSettings {
 
 /// Takes high tones away gently.
 const fn high_cut(frequency: f32) -> BandSettings {
-    BandSettings {
-        shape: BandShape::LowPass,
-        frequency,
-        q: 0.6,
-    }
+    BandSettings::new(BandShape::LowPass, frequency, 0.6)
 }
 
 /// The shared reverb.

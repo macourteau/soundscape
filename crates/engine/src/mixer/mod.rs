@@ -22,7 +22,7 @@ use crate::{
     dsp::Glide,
     echo::{LongEcho, ShortEcho},
     effects::{EffectChain, total_latency},
-    element::PerElement,
+    element::{Element, PerElement},
     event::{Event, TimedEvent},
     instruments::InstrumentId,
     music::Music,
@@ -41,10 +41,12 @@ use wiring::WIRING;
 /// Seconds in which the sends move to another short echo.
 const ECHO_FADE: f32 = 20.0;
 
+/// Seconds in which the others give the lows to the bass when it is switched on, or take them back.
+const BASS_CHANGE: f32 = 10.0;
+
 /// Every track, every bus and the master.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mixer {
-    chance: Chance,
     music: Music,
     brightness: Smooth,
     tracks: PerElement<Tracks>,
@@ -52,6 +54,8 @@ pub struct Mixer {
     short_echo: ShortEcho,
     /// How much of what tracks send to the ping-pong echo and not to the other one, from 0 to 1.
     ping_pong: Glide,
+    /// Goes to [`Music::bass`].
+    bass: Glide,
     buses: Buses,
     master: EffectChain,
     output_latency: usize,
@@ -75,12 +79,15 @@ impl Mixer {
     ) -> Self {
         let buses =
             Buses::new(routing, Track::latency(rate), rate).expect("the wiring has no loop");
+        let bass = Glide::at(has_bass(controls));
         Self {
-            chance,
             music: Music {
                 rate,
+                chance,
+                bass: bass.value(),
                 ..Music::default()
             },
+            bass,
             brightness: Smooth::new(controls.brightness.fraction()),
             tracks: PerElement::default(),
             levels: PerBus::from_fn(|id| Smooth::new(level_of(id, controls, chance, start))),
@@ -100,9 +107,11 @@ impl Mixer {
         self.render_tracks(now, events, brightness);
 
         self.music.transport = now;
+        self.music.bass = self.bass.towards(has_bass(controls), BASS_CHANGE, BLOCK);
         let end = now.after_block().time();
-        let levels =
-            PerBus::from_fn(|id| self.levels[id].towards(level_of(id, controls, self.chance, end)));
+        let levels = PerBus::from_fn(|id| {
+            self.levels[id].towards(level_of(id, controls, self.music.chance, end))
+        });
         let sends = self.fade_echoes();
         self.buses.start_block(self.music.rate.block(now.time()));
         for (element, tracks) in self.tracks.iter_mut() {
@@ -186,7 +195,7 @@ impl Mixer {
     /// Renders every instrument, applying each event exactly on its sample.
     fn render_tracks(&mut self, now: Transport, events: &[TimedEvent], brightness: f32) {
         for (_, tracks) in self.tracks.iter_mut() {
-            tracks.start_block(self.chance, now.time(), self.music.rate);
+            tracks.start_block(self.music.chance, now.time(), self.music.rate);
         }
         let mut rendered = 0;
         for timed in events {
@@ -234,7 +243,7 @@ impl Mixer {
                 let tracks = &mut self.tracks[element];
                 match tracks.list.last_mut() {
                     Some(track) if gradual => track.morph_into(instrument, now),
-                    _ => tracks.start(instrument, self.chance, &self.music),
+                    _ => tracks.start(instrument, self.music.chance, &self.music),
                 }
             }
             Event::NoteOn(note) => {
@@ -269,6 +278,11 @@ impl Mixer {
             }
         }
     }
+}
+
+/// 1 if the bass is switched on, or 0. As for the composer, it does not matter how loud it is.
+fn has_bass(controls: &Controls) -> f32 {
+    f32::from(u8::from(controls.levels[Element::Bass].is_on()))
 }
 
 /// Gain of a bus at one moment.
@@ -363,7 +377,6 @@ mod tests {
     use crate::{
         echo::Repeats,
         effects::{EchoSettings, EffectSettings, LimiterSettings, NoteValue, SlotSettings},
-        element::Element,
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
         instruments::InstrumentSet,

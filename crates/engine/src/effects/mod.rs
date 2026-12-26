@@ -23,7 +23,7 @@ use crate::{
 pub use at_clock::AtClock;
 pub use compressor::{Compressor, CompressorSettings};
 pub use echo::{Echo, EchoSettings, NoteValue};
-pub use equalizer::{BandSettings, BandShape, Equalizer, EqualizerSettings};
+pub use equalizer::{BandSettings, BandShape, BesideBass, Equalizer, EqualizerSettings, Movement};
 pub use limiter::{Limiter, LimiterSettings};
 pub use long_echo::{LongEcho, LongEchoSettings};
 pub use mono_bass::MonoBass;
@@ -258,15 +258,16 @@ mod tests {
         }),
         EffectSettings::Equalizer(EqualizerSettings {
             bands: &[
+                BandSettings::new(BandShape::HighPass, 30.0, 0.7),
                 BandSettings {
-                    shape: BandShape::HighPass,
-                    frequency: 30.0,
-                    q: 0.7,
-                },
-                BandSettings {
-                    shape: BandShape::Bell(-3.0),
-                    frequency: 700.0,
-                    q: 0.7,
+                    movement: Some(Movement {
+                        path: 1,
+                        seconds: 10.0,
+                        octaves: 0.5,
+                        gain: 2.0,
+                        q: 0.5,
+                    }),
+                    ..BandSettings::new(BandShape::Bell(-3.0), 700.0, 0.7)
                 },
             ],
             trim: 1.0,
@@ -376,11 +377,7 @@ mod tests {
     #[test]
     fn slots_apply_in_order_with_their_own_settings() {
         let low_pass = |frequency| {
-            let band = BandSettings {
-                shape: BandShape::LowPass,
-                frequency,
-                q: 0.7,
-            };
+            let band = BandSettings::new(BandShape::LowPass, frequency, 0.7);
             SlotSettings::only(EffectSettings::Equalizer(EqualizerSettings {
                 bands: vec![band].leak(),
                 trim: 0.0,

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::Rate,
+    chance::Chance,
     echo::Repeats,
     harmony::{Chord, HarmonicPlan, Mode, PitchClass, Tuning},
     time::{SampleTime, Tempo},
@@ -15,6 +16,8 @@ use crate::{
 pub struct Music {
     /// How many samples the sound has per second.
     pub rate: Rate,
+    /// Decides how sound moves by itself.
+    pub chance: Chance,
     /// The time, the beat and the tempo at the first sample about to be produced.
     pub transport: Transport,
     /// The current and next chord.
@@ -23,6 +26,9 @@ pub struct Music {
     pub tuning: Tuning,
     /// How the long echo repeats a phrase, and when it opened for it. None once it has ended.
     pub long_echo: Option<(SampleTime, Repeats)>,
+    /// Whether the bass is there to play the lows, from 0, when it is switched off, to 1. It takes
+    /// some seconds from one to the other.
+    pub bass: f32,
 }
 
 impl Music {
@@ -41,6 +47,7 @@ impl Default for Music {
         let chord = Chord::new(key, &[7]);
         Self {
             rate: Rate::CLOCK,
+            chance: Chance::new(0),
             transport: Transport::start(Tempo::from_bpm(60)),
             harmony: HarmonicPlan {
                 key,
@@ -52,6 +59,7 @@ impl Default for Music {
             },
             tuning: Tuning::EQUAL,
             long_echo: None,
+            bass: 0.0,
         }
     }
 }

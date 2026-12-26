@@ -109,6 +109,12 @@ impl StateVariable {
         split
     }
 
+    /// The three numbers that decide what the filter does. A mixture of those of two filters is a
+    /// stable filter too, so they may go from one to the other in a straight line.
+    pub(crate) const fn gains_mut(&mut self) -> &mut [f64; 3] {
+        &mut self.gains
+    }
+
     /// Moves one channel on by a sample, and returns what lies around the cutoff and what lies
     /// below it. With the input, they add up to any curve of second order.
     pub(crate) fn step(&mut self, channel: usize, input: f64) -> [f64; 2] {
