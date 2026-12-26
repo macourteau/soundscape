@@ -64,8 +64,16 @@ impl StereoDelay {
         Self([(); 2].map(|()| FixedDelay::new(length)))
     }
 
+    /// Whether it has no length, and so gives back every block at once.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0[0].memory.is_empty()
+    }
+
     /// Replaces a block by the one that came this delay earlier.
     pub(crate) fn process(&mut self, audio: &mut StereoBlock) {
+        if self.is_empty() {
+            return;
+        }
         let [left, right] = &mut self.0;
         left.process(&mut audio.left);
         right.process(&mut audio.right);
@@ -75,6 +83,7 @@ impl StereoDelay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_sound::{Recording, noise};
 
     #[test]
     fn gives_back_every_sample_after_its_length() {
@@ -91,6 +100,26 @@ mod tests {
             }
             assert_eq!(heard[..length], vec![0.0; length]);
             assert_eq!(heard[length..], sent[..sent.len() - length]);
+        }
+    }
+
+    #[test]
+    fn delays_both_channels_alike() {
+        for length in [0, 5, 200] {
+            let mut delay = StereoDelay::new(length);
+            let blocks = noise(1.0, 0.02).map(|mut block| {
+                block.right.iter_mut().for_each(|sample| *sample *= -0.5);
+                block
+            });
+            let sent = Recording::of(blocks);
+            let heard = Recording::of(sent.blocks().map(|mut block| {
+                delay.process(&mut block);
+                block
+            }));
+            for (heard, sent) in [(&heard.left, &sent.left), (&heard.right, &sent.right)] {
+                assert_eq!(heard[..length], vec![0.0; length]);
+                assert_eq!(heard[length..], sent[..sent.len() - length]);
+            }
         }
     }
 

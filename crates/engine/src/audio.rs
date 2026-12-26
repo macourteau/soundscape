@@ -109,13 +109,55 @@ impl Rate {
 pub struct Channel {
     samples: [f32; MOST],
     len: usize,
+    /// Whether every sample is known to be 0. It saves the work of adding and scaling nothing.
+    /// Whoever borrows the samples for writing ends it, and only [`silence`](Self::silence) brings
+    /// it back.
+    is_silent: bool,
 }
 
 impl Channel {
     const SILENCE: Self = Self {
         samples: [0.0; MOST],
         len: BLOCK,
+        is_silent: true,
     };
+
+    /// Turns the channel into silence of some length.
+    fn silence(&mut self, len: usize) {
+        // Nothing is known of what lies behind the end of a shorter block.
+        let is_done = self.is_silent && len <= self.length();
+        self.len = len;
+        if !is_done {
+            self.fill(0.0);
+            self.is_silent = true;
+        }
+    }
+
+    /// Adds `other`, scaled by a gain.
+    fn add(&mut self, other: &Self, gain: Gain) {
+        if other.is_silent || gain.is_zero() {
+            return;
+        }
+        let pairs = self.iter_mut().zip(other);
+        // Most gains stay as they are, and then the work is much less.
+        if gain.is_constant() {
+            pairs.for_each(|(own, other)| *own += other * gain.to);
+        } else {
+            let gain = gain.over(other.len());
+            let pairs = pairs.enumerate();
+            pairs.for_each(|(i, (own, other))| *own += other * gain(i));
+        }
+    }
+
+    /// Applies a gain.
+    fn scale(&mut self, gain: Gain) {
+        if self.is_silent {
+            return;
+        }
+        let gain = gain.over(self.len());
+        let samples = self.iter_mut().enumerate();
+        samples.for_each(|(i, sample)| *sample *= gain(i));
+    }
 
     const fn length(&self) -> usize {
         if cfg!(target_arch = "wasm32") {
@@ -136,6 +178,7 @@ impl Deref for Channel {
 
 impl DerefMut for Channel {
     fn deref_mut(&mut self) -> &mut [f32] {
+        self.is_silent = false;
         let length = self.length();
         &mut self.samples[..length]
     }
@@ -207,10 +250,8 @@ impl StereoBlock {
 
     /// Turns the block into silence of some length.
     pub(crate) fn silence(&mut self, len: usize) {
-        for channel in [&mut self.left, &mut self.right] {
-            channel.len = len;
-            channel.fill(0.0);
-        }
+        self.left.silence(len);
+        self.right.silence(len);
     }
 
     /// Turns the block into silence.
@@ -229,39 +270,39 @@ impl StereoBlock {
 
     /// Adds `other`, scaled by a gain.
     pub fn add(&mut self, other: &Self, gain: Gain) {
-        let gain = gain.over(other.left.len());
-        let own = self.left.iter_mut().zip(&mut self.right);
-        let others = other.left.iter().zip(&other.right);
-        for (i, ((left, right), others)) in own.zip(others).enumerate() {
-            let gain = gain(i);
-            *left += others.0 * gain;
-            *right += others.1 * gain;
-        }
+        self.left.add(&other.left, gain);
+        self.right.add(&other.right, gain);
     }
 
     /// Whether there is nothing at all to hear.
     pub(crate) fn is_silent(&self) -> bool {
-        let is_zero = |channel: &[f32]| channel.iter().all(|&sample| sample == 0.0);
+        let is_zero =
+            |channel: &Channel| channel.is_silent || channel.iter().all(|&sample| sample == 0.0);
         is_zero(&self.left) && is_zero(&self.right)
     }
 
     /// Applies a gain.
     pub(crate) fn scale(&mut self, gain: Gain) {
-        let gain = gain.over(self.left.len());
-        for (i, (left, right)) in self.left.iter_mut().zip(&mut self.right).enumerate() {
-            let gain = gain(i);
-            *left *= gain;
-            *right *= gain;
-        }
+        self.left.scale(gain);
+        self.right.scale(gain);
     }
 
     /// The largest absolute sample value.
     #[must_use]
     pub fn peak(&self) -> f32 {
-        self.left
-            .iter()
-            .chain(&self.right)
-            .fold(0.0, |peak, sample| peak.max(sample.abs()))
+        // Side by side, because each comparison would otherwise wait for the one before.
+        const LANES: usize = 8;
+        let larger = |a: f32, b: f32| if b > a { b } else { a };
+        let mut peaks = [0.0; LANES];
+        for channel in [&self.left, &self.right] {
+            // Few rates divide a block into whole groups.
+            for group in channel.chunks(LANES) {
+                for (peak, sample) in peaks.iter_mut().zip(group) {
+                    *peak = larger(*peak, sample.abs());
+                }
+            }
+        }
+        peaks.into_iter().fold(0.0, larger)
     }
 }
 
@@ -301,6 +342,16 @@ impl Gain {
         }
     }
 
+    /// Whether it does not move.
+    fn is_constant(self) -> bool {
+        self.from.to_bits() == self.to.to_bits()
+    }
+
+    /// Whether nothing is heard at any sample.
+    fn is_zero(self) -> bool {
+        self.from == 0.0 && self.to == 0.0
+    }
+
     /// The gain at each sample of a block of some length.
     pub(crate) fn over(self, samples: usize) -> impl Fn(usize) -> f32 {
         let step = 1.0 / samples as f32;
@@ -337,6 +388,83 @@ mod tests {
             assert!(gain(0) > 0.0);
             assert!((gain(samples - 1) - 1.0).abs() < 1e-6);
         }
+    }
+
+    /// Every length that blocks have at some rates: whole groups of samples and not.
+    const LENGTHS: [usize; 5] = [21, 22, 117, BLOCK, MOST];
+
+    /// A different sample at every place, some below zero.
+    fn ragged(len: usize) -> StereoBlock {
+        let mut block = StereoBlock::SILENCE;
+        block.silence(len);
+        let sample = |i: usize| ((i * 37 + 11) % 64) as f32 / 32.0 - 1.0;
+        for (i, (left, right)) in block.left.iter_mut().zip(&mut block.right).enumerate() {
+            [*left, *right] = [sample(i), sample(i + 7)];
+        }
+        block
+    }
+
+    #[test]
+    fn sounds_are_added_and_scaled_sample_by_sample() {
+        let gains = [[1.0, 1.0], [0.3, 0.3], [0.0, 0.7], [0.7, 0.0], [0.0, 0.0]];
+        for (len, [from, to]) in LENGTHS.into_iter().flat_map(|len| gains.map(|g| (len, g))) {
+            let gain = Gain { from, to };
+            let step = 1.0 / len as f32;
+            let at = |i: usize| from + (to - from) * ((i + 1) as f32 * step);
+            let [mut sum, mut scaled] = [ragged(len), ragged(len)];
+            let mut other = StereoBlock::SILENCE;
+            other.silence(len);
+            [other.left, other.right] = [sum.right.clone(), sum.left.clone()];
+            sum.add(&other, gain);
+            scaled.scale(gain);
+            let own = ragged(len);
+            for i in 0..len {
+                let [left, right] = [own.left[i], own.right[i]];
+                assert_eq!(sum.left[i], left + right * at(i), "{len} {gain:?}");
+                assert_eq!(sum.right[i], right + left * at(i), "{len} {gain:?}");
+                assert_eq!(scaled.left[i], left * at(i), "{len} {gain:?}");
+                assert_eq!(scaled.right[i], right * at(i), "{len} {gain:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_is_silent_until_something_is_written_to_it() {
+        for len in LENGTHS {
+            let mut block = ragged(len);
+            assert!(!block.is_silent());
+            // The next block can be longer, and finds nothing of this one.
+            for len in [len - 1, len, len - 1] {
+                block.silence(len);
+                assert_eq!([block.left.len(), block.right.len()], [len; 2]);
+                assert!(block.is_silent());
+                assert!(block.left.iter().chain(&block.right).all(|&s| s == 0.0));
+            }
+            block.right[len - 2] = 0.5;
+            assert!(!block.is_silent());
+            let mut sum = ragged(len - 1);
+            sum.add(&block, Gain::constant(1.0));
+            assert_eq!(sum.right[len - 2], ragged(len - 1).right[len - 2] + 0.5);
+            block.clear();
+            block.add(&ragged(len - 1), Gain::constant(1.0));
+            assert_eq!(block, ragged(len - 1));
+        }
+    }
+
+    #[test]
+    fn the_peak_is_found_at_every_place() {
+        for len in LENGTHS {
+            for place in 0..2 * len {
+                let mut block = StereoBlock::SILENCE;
+                block.silence(len);
+                block.left.fill(0.1);
+                block.right.fill(-0.1);
+                let mut samples = block.left.iter_mut().chain(&mut block.right);
+                *samples.nth(place).expect("a place in the block") = -0.5;
+                assert_eq!(block.peak(), 0.5, "{place} of {len}");
+            }
+        }
+        assert_eq!(StereoBlock::SILENCE.peak(), 0.0);
     }
 
     #[test]

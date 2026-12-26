@@ -163,7 +163,12 @@ impl Echo {
 }
 
 impl Effect for Echo {
-    fn process(&mut self, music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
+    fn process(
+        &mut self,
+        music: &Music,
+        _sidechain: Option<&StereoBlock>,
+        audio: &mut StereoBlock,
+    ) {
         let wanted = self.settings.interval.frames(music.transport.tempo());
         if self.incoming.is_none() && wanted != self.distance {
             self.incoming = Some((wanted, CROSSFADE));
@@ -207,7 +212,7 @@ mod tests {
             lean,
         });
         for mut silence in sine(0.0, 1.1) {
-            echo.process(music, &StereoBlock::SILENCE, &mut silence);
+            echo.process(music, None, &mut silence);
         }
         echo
     }
@@ -222,7 +227,7 @@ mod tests {
                 left: [level; BLOCK].into(),
                 right: [level; BLOCK].into(),
             };
-            echo.process(&music, &StereoBlock::SILENCE, &mut audio);
+            echo.process(&music, None, &mut audio);
             audio.peak()
         });
         peaks.collect()
@@ -260,7 +265,7 @@ mod tests {
                 let seconds = interval.seconds(music.transport.tempo());
                 for dry in sine(tone, 5.0 * seconds) {
                     let mut wet = dry.clone();
-                    echo.process(&music, &dry, &mut wet);
+                    echo.process(&music, None, &mut wet);
                     wet.add(&dry, Gain::constant(1.0));
                     both.push(&wet);
                 }
@@ -304,7 +309,7 @@ mod tests {
     ) -> Recording {
         let mut heard = Recording::default();
         for mut block in sound {
-            echo.process(music, &StereoBlock::SILENCE, &mut block);
+            echo.process(music, None, &mut block);
             heard.left.extend(block.left);
             heard.right.extend(block.right);
         }
@@ -366,7 +371,7 @@ mod tests {
         let click = noise(1.0, 0.1).chain(sine(0.0, 2.0));
         let heard: Vec<_> = click
             .flat_map(|mut block| {
-                echo.process(&at(tempo), &StereoBlock::SILENCE, &mut block);
+                echo.process(&at(tempo), None, &mut block);
                 block.left
             })
             .collect();
@@ -393,7 +398,7 @@ mod tests {
         let mut echo = echo(NoteValue::Quarter, &at(Tempo::MIN));
         for (step, mut block) in noise(1.0, 20.0).enumerate() {
             let bpm = if step / 600 % 2 == 0 { 30 } else { 120 };
-            echo.process(&at(Tempo::from_bpm(bpm)), &StereoBlock::SILENCE, &mut block);
+            echo.process(&at(Tempo::from_bpm(bpm)), None, &mut block);
             // The filters of the rate conversion can overshoot a little.
             assert!(block.peak() <= 1.5 / (1.0 - FEEDBACK));
         }

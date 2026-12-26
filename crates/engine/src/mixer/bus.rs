@@ -191,14 +191,19 @@ impl Buses {
             bus.out.add(&bus.input, levels[bus.id]);
 
             for send in &mut bus.sends {
-                let mut copy = bus.out.clone();
-                send.align.process(&mut copy);
                 let to = &mut later[send.to - place - 1];
                 let heard_by = match send.listener {
                     None => &mut to.input,
                     Some(slot) => to.effects.sidechain_mut(slot).expect("the slot listens"),
                 };
-                heard_by.add(&copy, Gain::constant(send.level));
+                let level = Gain::constant(send.level);
+                if send.align.is_empty() {
+                    heard_by.add(&bus.out, level);
+                } else {
+                    let mut copy = bus.out.clone();
+                    send.align.process(&mut copy);
+                    heard_by.add(&copy, level);
+                }
             }
             bus.align.process(&mut bus.out);
             if let Some(to) = bus.destination {
