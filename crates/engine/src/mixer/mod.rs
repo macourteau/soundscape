@@ -1351,11 +1351,11 @@ mod tests {
     }
 
     /// The low cut of an element, in hertz, and the lowest tone that the composer and its instruments
-    /// make, if it has tones. Without a bass, those of the drone are an octave lower.
+    /// make, if it has tones. Both are those without a bass, whose range the drone then takes over.
     const LOWS: [(Element, f64, Option<f64>); 8] = [
         (Element::Noise, 20.0, None),
         (Element::TunedNoise, 55.0, Some(110.0)),
-        (Element::Drone, 65.0, Some(130.8)),
+        (Element::Drone, 32.0, Some(65.4)),
         (Element::Pads, 70.0, Some(146.8)),
         (Element::Bass, 20.0, Some(49.0)),
         (Element::Bells, 95.0, Some(196.0)),
@@ -1363,13 +1363,10 @@ mod tests {
         (Element::Percussion, 20.0, Some(55.0)),
     ];
 
-    /// A sound behind the effects of an element, once they have settled. The bass is switched on.
+    /// A sound behind the effects of an element, once they have settled. The bass is switched off.
     fn behind_effects(element: Element, sound: impl Iterator<Item = StereoBlock>) -> Recording {
         let mut mixer = Desk::new(1000).mixer;
-        let music = Music {
-            bass: 1.0,
-            ..Music::default()
-        };
+        let music = Music::default();
         let chain = mixer.buses.effects_mut(BusId::Element(element));
         let mut heard = Recording::default();
         for mut block in sound {
