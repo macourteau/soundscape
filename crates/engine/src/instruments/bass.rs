@@ -71,15 +71,22 @@ pub(super) const RUBBER: Definition = Definition {
     effects: &[],
 };
 
-/// Almost only the fundamental, with just enough above it to be heard anywhere.
+/// Almost only the fundamental, with just enough above it to be heard anywhere. That little comes
+/// and goes slowly, so that a long note is not the same from start to end.
 pub(super) const SUB: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.107,
-        attack: 0.25,
+        level: 0.108,
+        attack: 0.2,
+        decay: 3.0,
+        sustain: 0.85,
         release: 2.2,
-        partials: harmonics(&[1.0, 0.5, 0.28, 0.1]),
+        partials: harmonics(&[1.0, 0.6, 0.36, 0.2]),
+        narrowing: 0.3,
         cutoff: 240.0,
+        sweep: 0.5,
+        sweep_time: 1.5,
+        motion_time: 16.0,
         ..Profile::PLAIN
     },
     drift: SLOW,
@@ -287,7 +294,7 @@ mod tests {
     use crate::{
         audio::SAMPLE_RATE,
         element::Element,
-        instruments::{InstrumentSet, testing::Player},
+        instruments::{InstrumentId, InstrumentSet, testing::Player},
         test_sound::each,
     };
 
@@ -340,5 +347,29 @@ mod tests {
             println!("{id:?}: {seconds:.3} s");
             assert!(seconds < 0.1, "{id:?}: {seconds} s");
         });
+    }
+
+    #[test]
+    fn overtones_of_sub_and_hollow_come_and_go_over_a_steady_note() {
+        for (id, overtone) in [(InstrumentId::Sub, 2.0), (InstrumentId::Hollow, 3.0)] {
+            let mut player = Player::new(id);
+            player.press(38);
+            player.play(10.0);
+            let levels: Vec<_> = (0..60)
+                .map(|_| {
+                    let heard = player.play(1.0);
+                    [1.0, overtone].map(|n| heard.amplitude(n * D))
+                })
+                .collect();
+            let range = |place: usize| {
+                let levels = levels.iter().map(|level| level[place]);
+                let low = levels.clone().fold(f32::MAX, f32::min);
+                20.0 * (levels.fold(0.0, f32::max) / low).log10()
+            };
+            let [note, overtone] = [0, 1].map(range);
+            println!("{id:?}: {note:.2} dB, overtone {overtone:.1} dB");
+            assert!(note < 0.1, "{id:?}: {note} dB");
+            assert!((3.0..12.0).contains(&overtone), "{id:?}: {overtone} dB");
+        }
     }
 }
