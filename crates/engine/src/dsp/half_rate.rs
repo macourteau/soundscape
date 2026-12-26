@@ -68,14 +68,14 @@ impl HalfRate {
 }
 
 /// Puts the history in front of the new samples, and keeps the last of them as the next history.
-fn extended<const HISTORY: usize, const NEW: usize, const ALL: usize>(
+fn extended<const HISTORY: usize, const ALL: usize>(
     history: &mut [f32; HISTORY],
-    new: &[f32; NEW],
+    new: &[f32],
 ) -> [f32; ALL] {
     let mut all = [0.0; ALL];
     all[..HISTORY].copy_from_slice(history);
     all[HISTORY..].copy_from_slice(new);
-    history.copy_from_slice(&all[NEW..]);
+    history.copy_from_slice(&all[ALL - HISTORY..]);
     all
 }
 

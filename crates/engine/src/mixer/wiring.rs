@@ -4,7 +4,7 @@ use super::routing::{BusId, Destination, Route, Routing};
 use crate::{
     dsp::FLAT,
     effects::{
-        EchoSettings, EffectSettings, FilterSettings, FilterShape, LimiterSettings,
+        BandSettings, BandShape, EchoSettings, EffectSettings, EqualizerSettings, LimiterSettings,
         LongEchoSettings, NoteValue, ReverbSettings, SaturationSettings, SlotSettings,
     },
     element::Element,
@@ -43,23 +43,34 @@ const fn echo(effects: &'static [SlotSettings]) -> Route {
     }
 }
 
-/// Deep bass would blur and pile up in the reverb and the echo.
-const LOW_CUT: SlotSettings = SlotSettings::only(EffectSettings::Filter(FilterSettings {
-    shape: FilterShape::HighPass,
-    cutoff: 120.0,
+/// Deep bass would blur and pile up in the reverb and the echo. Two of these in a row cut it
+/// steeply.
+const LOW_CUT: BandSettings = BandSettings {
+    shape: BandShape::HighPass,
+    frequency: 120.0,
     q: FLAT,
-    steep: true,
-}));
+};
+
+/// An equalizer without a trim.
+const fn equalizer(bands: &'static [BandSettings]) -> SlotSettings {
+    SlotSettings::only(EffectSettings::Equalizer(EqualizerSettings {
+        bands,
+        trim: 0.0,
+    }))
+}
+
+/// Takes high tones away gently.
+const fn high_cut(frequency: f32) -> BandSettings {
+    BandSettings {
+        shape: BandShape::LowPass,
+        frequency,
+        q: 0.6,
+    }
+}
 
 /// The shared reverb.
 const REVERB: &[SlotSettings] = &[
-    LOW_CUT,
-    SlotSettings::only(EffectSettings::Filter(FilterSettings {
-        shape: FilterShape::LowPass,
-        cutoff: 4_500.0,
-        q: 0.6,
-        steep: false,
-    })),
+    equalizer(&[LOW_CUT, LOW_CUT, high_cut(4_500.0)]),
     SlotSettings::only(EffectSettings::Reverb(ReverbSettings {
         low_decay: 6.0,
         decay: 8.0,
@@ -69,7 +80,7 @@ const REVERB: &[SlotSettings] = &[
 
 /// The short echoes. Another one takes up to 192 KB of every snapshot.
 const ECHO: &[SlotSettings] = &[
-    LOW_CUT,
+    equalizer(&[LOW_CUT, LOW_CUT]),
     SlotSettings::only(EffectSettings::Echo(EchoSettings {
         interval: NoteValue::Quarter,
         feedback: 0.45,
@@ -77,7 +88,7 @@ const ECHO: &[SlotSettings] = &[
     })),
 ];
 const PING_PONG_ECHO: &[SlotSettings] = &[
-    LOW_CUT,
+    equalizer(&[LOW_CUT, LOW_CUT]),
     SlotSettings::only(EffectSettings::Echo(EchoSettings {
         interval: NoteValue::DottedEighth,
         feedback: 0.45,
@@ -85,27 +96,24 @@ const PING_PONG_ECHO: &[SlotSettings] = &[
     })),
 ];
 
-/// The long echo, as dark as the others. Bells and leads have no deep bass. Its first repeat is
-/// louder, so that it peaks as high as the short echoes, whose repeats add up.
+/// The long echo, as dark as the others. Bells and leads have no deep bass.
 const LONG_ECHO: &[SlotSettings] = &[
-    SlotSettings::only(EffectSettings::Filter(FilterSettings {
-        shape: FilterShape::LowPass,
-        cutoff: 2_000.0,
-        q: 0.6,
-        steep: false,
-    })),
+    equalizer(&[high_cut(2_000.0)]),
     SlotSettings::only(EffectSettings::LongEcho(LongEchoSettings {
-        levels: [2.0, 1.0, 0.5],
+        levels: [1.0, 0.5, 0.25],
     })),
 ];
 
 /// The finished mix. The saturation leaves normal levels almost alone and rounds what comes close
-/// to full scale, so that the limiter has even less to do.
+/// to full scale, so that the limiter has even less to do. The boost uses the room that the
+/// built-in scenes leave below full scale. It comes after the saturation, so that it does not
+/// change the tone.
 const MASTER: &[SlotSettings] = &[
     SlotSettings::only(EffectSettings::Saturation(SaturationSettings {
         drive: 0.5,
     })),
     SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
+        boost: 2.0,
         ceiling: 0.89,
         release: 1.0,
     })),

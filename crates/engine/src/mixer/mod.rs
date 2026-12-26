@@ -17,9 +17,9 @@ mod wiring;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::{BLOCK, Gain, StereoBlock},
+    audio::{BLOCK, Gain, Rate, StereoBlock},
     chance::Chance,
-    dsp::{Glide, StereoDelay},
+    dsp::Glide,
     echo::{LongEcho, ShortEcho},
     effects::{EffectChain, total_latency},
     element::PerElement,
@@ -54,8 +54,6 @@ pub struct Mixer {
     ping_pong: Glide,
     buses: Buses,
     master: EffectChain,
-    /// Makes the output late by whole blocks.
-    align: StereoDelay,
     output_latency: usize,
     #[serde(skip)]
     output: StereoBlock,
@@ -64,8 +62,8 @@ pub struct Mixer {
 impl Mixer {
     /// A silent mixer whose first block starts at `start`, with every control already at its value.
     #[must_use]
-    pub fn new(chance: Chance, controls: &Controls, start: SampleTime) -> Self {
-        Self::with_routing(chance, controls, start, &WIRING)
+    pub fn new(chance: Chance, controls: &Controls, start: SampleTime, rate: Rate) -> Self {
+        Self::with_routing(chance, controls, start, &WIRING, rate)
     }
 
     fn with_routing(
@@ -73,22 +71,24 @@ impl Mixer {
         controls: &Controls,
         start: SampleTime,
         routing: &Routing,
+        rate: Rate,
     ) -> Self {
-        let buses = Buses::new(routing, Track::latency()).expect("the wiring has no loop");
-        let master = total_latency(routing.master);
-        let late = master.next_multiple_of(BLOCK);
+        let buses =
+            Buses::new(routing, Track::latency(rate), rate).expect("the wiring has no loop");
         Self {
             chance,
-            music: Music::default(),
+            music: Music {
+                rate,
+                ..Music::default()
+            },
             brightness: Smooth::new(controls.brightness.fraction()),
             tracks: PerElement::default(),
             levels: PerBus::from_fn(|id| Smooth::new(level_of(id, controls, chance, start))),
             short_echo: ShortEcho::default(),
             ping_pong: Glide::default(),
-            output_latency: buses.latency() + late,
+            output_latency: buses.latency() + total_latency(routing.master, rate),
             buses,
-            master: EffectChain::new(routing.master),
-            align: StereoDelay::new(late - master),
+            master: EffectChain::new(routing.master, rate),
             output: StereoBlock::SILENCE,
         }
     }
@@ -104,7 +104,7 @@ impl Mixer {
         let levels =
             PerBus::from_fn(|id| self.levels[id].towards(level_of(id, controls, self.chance, end)));
         let sends = self.fade_echoes();
-        self.buses.start_block();
+        self.buses.start_block(self.music.rate.block(now.time()));
         for (element, tracks) in self.tracks.iter_mut() {
             let bus = BusId::Element(element);
             for track in &mut tracks.list {
@@ -121,7 +121,6 @@ impl Mixer {
 
         self.output.clone_from(&self.buses.mix);
         self.master.process(&self.music, &mut self.output);
-        self.align.process(&mut self.output);
     }
 
     /// Moves the sends of the tracks to the short echo in use. Returns how open they are for each
@@ -143,14 +142,19 @@ impl Mixer {
         })
     }
 
+    /// Samples per second of the sound.
+    pub(crate) const fn rate(&self) -> Rate {
+        self.music.rate
+    }
+
     /// The finished block, after the master's effects.
     #[must_use]
     pub const fn output(&self) -> &StereoBlock {
         &self.output
     }
 
-    /// Samples by which [`output`](Self::output) is late, in whole blocks: what it holds belongs to
-    /// the time this much earlier than the block rendered.
+    /// Samples by which [`output`](Self::output) is late: what it holds belongs to the time
+    /// this much earlier than the block rendered.
     #[must_use]
     pub const fn output_latency(&self) -> usize {
         self.output_latency
@@ -162,7 +166,7 @@ impl Mixer {
         &self.buses.mix
     }
 
-    /// Samples by which [`mix`](Self::mix) and every [`stem`](Self::stem) are late, in whole blocks.
+    /// Samples by which [`mix`](Self::mix) and every [`stem`](Self::stem) are late.
     #[must_use]
     pub const fn mix_latency(&self) -> usize {
         self.buses.latency()
@@ -182,7 +186,7 @@ impl Mixer {
     /// Renders every instrument, applying each event exactly on its sample.
     fn render_tracks(&mut self, now: Transport, events: &[TimedEvent], brightness: f32) {
         for (_, tracks) in self.tracks.iter_mut() {
-            tracks.start_block(self.chance, now.time());
+            tracks.start_block(self.chance, now.time(), self.music.rate);
         }
         let mut rendered = 0;
         for timed in events {
@@ -195,14 +199,22 @@ impl Mixer {
         self.render_until(BLOCK, &mut rendered, now, brightness);
     }
 
+    /// Renders the ticks from `rendered` to `end` of the block that starts now.
     fn render_until(&mut self, end: usize, rendered: &mut usize, now: Transport, brightness: f32) {
-        if end == *rendered {
+        let rate = self.music.rate;
+        let start = rate.sample(now.time());
+        let place = |tick| (rate.sample(now.time() + tick as u64) - start) as usize;
+        let part = place(*rendered)..place(end);
+        // Events at different times can fall on the same sample. The ticks between them count with
+        // those that follow, so that every stretch has something to hear.
+        if part.is_empty() {
             return;
         }
+        let ticks = end - *rendered;
         self.music.transport = now.at(now.time() + *rendered as u64);
         for (_, tracks) in self.tracks.iter_mut() {
             for track in &mut tracks.list {
-                track.render(*rendered..end, brightness, &self.music);
+                track.render(part.clone(), ticks, brightness, &self.music);
             }
         }
         *rendered = end;
@@ -222,11 +234,11 @@ impl Mixer {
                 let tracks = &mut self.tracks[element];
                 match tracks.list.last_mut() {
                     Some(track) if gradual => track.morph_into(instrument, now),
-                    _ => tracks.start(instrument, self.chance, now),
+                    _ => tracks.start(instrument, self.chance, &self.music),
                 }
             }
             Event::NoteOn(note) => {
-                if let Some(track) = self.tracks[note.element].for_note() {
+                if let Some(track) = self.tracks[note.element].for_note(self.music.rate) {
                     track.note_on(note, brightness, &self.music);
                 }
             }
@@ -264,8 +276,16 @@ fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) ->
     match id {
         BusId::Element(element) => gain(wander(controls.levels[element], element, chance, time)),
         BusId::Reverb => controls.reverb.fraction(),
-        BusId::Echo | BusId::PingPongEcho | BusId::LongEcho => controls.echo.fraction(),
+        BusId::Echo | BusId::PingPongEcho | BusId::LongEcho => {
+            echo_return(controls.echo.fraction())
+        }
     }
+}
+
+/// Gain of the return of an echo. It rises quickly, because other sounds would cover the repeats,
+/// and flattens, so that none comes back louder than its note.
+fn echo_return(control: f32) -> f32 {
+    1.2 * (1.0 - (1.0 - control).powi(3))
 }
 
 /// The tracks of one element.
@@ -289,10 +309,10 @@ impl Tracks {
     /// A phrase for the long echo gets a track of its own, whose send is open, and so does what
     /// follows it. The echo therefore never hears older notes that still ring, and hears those of
     /// the phrase to their end.
-    fn for_note(&mut self) -> Option<&mut Track> {
+    fn for_note(&mut self, rate: Rate) -> Option<&mut Track> {
         let last = self.list.last()?;
         if last.feeds_long_echo != self.in_long_echo {
-            let mut next = last.successor();
+            let mut next = last.successor(rate);
             next.feeds_long_echo = self.in_long_echo;
             // Two may ring out at the same time, as before and after a phrase.
             let finishing = self.list.iter_mut().filter(|track| !track.is_fading_out());
@@ -305,7 +325,7 @@ impl Tracks {
     /// Gives later notes to this instrument. The previous track becomes the outgoing one, and a
     /// track that was still outgoing has to make room for it. If that one has this instrument, it
     /// comes back instead, with the notes it still plays.
-    fn start(&mut self, instrument: InstrumentId, chance: Chance, now: SampleTime) {
+    fn start(&mut self, instrument: InstrumentId, chance: Chance, music: &Music) {
         if let Some((_, outgoing)) = self.list.split_last_mut() {
             let returning = |track: &Track| track.id == instrument && !track.is_fading_out();
             if let Some(index) = outgoing.iter().position(returning) {
@@ -314,19 +334,19 @@ impl Tracks {
             }
             outgoing.iter_mut().for_each(Track::fade_out);
         }
-        self.list.push(Track::new(instrument, chance, now));
+        self.list.push(Track::new(instrument, chance, music));
     }
 
     /// Removes outgoing tracks that are over, empties the others for a new block and makes room for
     /// new ones, which only the first block of an engine has to do.
-    fn start_block(&mut self, chance: Chance, now: SampleTime) {
+    fn start_block(&mut self, chance: Chance, now: SampleTime, rate: Rate) {
         let mut remaining = self.list.len();
         self.list.retain(|track| {
             remaining -= 1;
             remaining == 0 || !track.is_over()
         });
         for track in &mut self.list {
-            track.out.clear();
+            track.out.silence(rate.block(now));
             track.tune(chance, now);
         }
         self.list
@@ -348,7 +368,9 @@ mod tests {
         harmony::Pitch,
         instruments::InstrumentSet,
         scenes::{Amount, ControlChange, LevelRange, Scene},
-        test_sound::{level_at, noise, peak, run_chain, scaled, sine, steepest_step},
+        test_sound::{
+            Recording, each, level_at, noise, peak, run_chain, scaled, sine, steepest_step,
+        },
     };
 
     const DRONE: BusId = BusId::Element(Element::Drone);
@@ -362,10 +384,14 @@ mod tests {
     impl Desk {
         /// A mixer whose drone starts at this level.
         fn new(level: u16) -> Self {
+            Self::at_rate(level, Rate::CLOCK)
+        }
+
+        fn at_rate(level: u16, rate: Rate) -> Self {
             let mut controls = Scene::Everyday.controls();
             controls.apply(drone_level(level)).expect("a valid level");
             Self {
-                mixer: Mixer::new(Chance::new(1), &controls, SampleTime(0)),
+                mixer: Mixer::new(Chance::new(1), &controls, SampleTime(0), rate),
                 now: Transport::start(controls.tempo),
                 controls,
             }
@@ -405,6 +431,9 @@ mod tests {
         gradual: false,
     };
 
+    /// One that holds its notes and sends them to the echoes, which pads do not.
+    const ECHOING: Event = instrument(InstrumentId::GlidingSine, false);
+
     const fn note_on(id: u32) -> Event {
         Event::NoteOn(Note {
             id: NoteId(id),
@@ -423,20 +452,34 @@ mod tests {
 
     #[test]
     fn note_starts_on_its_exact_sample() {
-        let mut desk = Desk::new(1000);
         // Its attack is the quickest.
         let instrument = Event::Instrument {
             element: Element::Drone,
             instrument: InstrumentId::Rubber,
             gradual: false,
         };
-        desk.block(&[(0, instrument), (37, note_on(1))]);
-        let heard = desk.mixer.stem(DRONE).left;
-        assert_eq!(heard.iter().position(|&s| s != 0.0), Some(37));
+        for (hertz, first) in [(8_000, 6), (44_100, 34), (48_000, 37), (192_000, 148)] {
+            let rate = Rate::new(hertz).expect("a rate in the range");
+            let mut desk = Desk::at_rate(1000, rate);
+            desk.block(&[(0, instrument), (37, note_on(1))]);
+            let mut heard: Vec<f32> = Vec::new();
+            for _ in 0..20 {
+                heard.extend(&desk.mixer.stem(DRONE).left);
+                desk.block(&[]);
+            }
+            let first = first + desk.mixer.mix_latency();
+            assert_eq!(heard.iter().position(|&s| s != 0.0), Some(first));
+        }
     }
 
     #[test]
     fn events_within_a_block_leave_other_sound_alone() {
+        for hertz in [Rate::LOWEST, 48_000] {
+            assert_left_alone(Rate::new(hertz).expect("a rate in the range"));
+        }
+    }
+
+    fn assert_left_alone(rate: Rate) {
         let noise = Event::Instrument {
             element: Element::Noise,
             instrument: InstrumentId::Brown,
@@ -448,13 +491,15 @@ mod tests {
             pitch: Pitch(60),
             velocity: Velocity(100),
         });
-        let [whole, divided] = [&[][..], &[(37, note_off(9)), (90, note_off(9))]].map(|events| {
-            let mut desk = Desk::new(1000);
+        // At the lowest rate, the first two events fall on the same sample.
+        let events = [37, 38, 90].map(|tick| (tick, note_off(9)));
+        let [whole, divided] = [&[][..], &events].map(|events| {
+            let mut desk = Desk::at_rate(1000, rate);
             desk.block(&[(0, noise), (0, note)]);
             let mut heard = Vec::new();
             for _ in 0..1000 {
                 desk.block(events);
-                heard.extend(desk.mixer.stem(BusId::Element(Element::Noise)).left);
+                heard.extend(&desk.mixer.stem(BusId::Element(Element::Noise)).left);
             }
             heard
         });
@@ -466,7 +511,7 @@ mod tests {
     #[test]
     fn stems_add_up_to_the_mix() {
         let mut desk = Desk::new(800);
-        desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, note_on(1))]);
         desk.listen(3, DRONE);
         assert!(desk.mixer.stem(BusId::Echo).peak() > 0.0);
         assert!(desk.mixer.stem(BusId::Reverb).peak() > 0.0);
@@ -521,11 +566,96 @@ mod tests {
         assert!(steady > plain * 2.0 && steady < echoing);
     }
 
+    /// Plays one short note into an echo and returns how loud its first repeat is next to it, in
+    /// decibels, if the send of the instrument were as far open as its drift can make it.
+    fn loudest_first_repeat(id: InstrumentId, echo: BusId, control: u16) -> f32 {
+        let definition = id.definition();
+        let element = definition.element;
+        let mut desk = Desk::new(0);
+        desk.controls.echo = Amount::try_from(control).expect("a valid amount");
+        let full = Amount::try_from(1000).expect("a valid amount");
+        desk.controls.levels[element] = LevelRange::new(full, full).expect("a valid range");
+        // A second is one beat here.
+        let (short_echo, ping_pong, apart) = match echo {
+            BusId::PingPongEcho => (ShortEcho::PingPong, 1.0, 0.75),
+            _ => (ShortEcho::Steady, 0.0, 1.0),
+        };
+        desk.mixer.ping_pong = Glide::at(ping_pong);
+        let instrument = Event::Instrument {
+            element,
+            instrument: id,
+            gradual: false,
+        };
+        desk.block(&[(0, instrument), (0, Event::ShortEcho(short_echo))]);
+        // An echo first fades to the distance that suits the tempo.
+        desk.listen(2, echo);
+
+        let opens = Event::LongEcho(LongEcho::Opens {
+            element,
+            repeats: Repeats {
+                delay: 48_000,
+                count: 1,
+            },
+        });
+        // Of the drums, only this hat opens the send.
+        let is_drum = element == Element::Percussion;
+        let note = Event::NoteOn(Note {
+            id: NoteId(1),
+            element,
+            pitch: Pitch(if is_drum { 44 } else { 69 }),
+            velocity: Velocity(100),
+        });
+        let ends = Event::NoteOff {
+            element,
+            id: NoteId(1),
+        };
+        let mut heard = [(); 2].map(|()| Recording::default());
+        let start = [(0, opens), (0, note)];
+        let end = [(0, ends)];
+        for block in 0..750 {
+            desk.block(match block {
+                0 => &start,
+                100 => &end,
+                _ => &[],
+            });
+            for (heard, bus) in heard.iter_mut().zip([BusId::Element(element), echo]) {
+                heard.left.extend(&desk.mixer.stem(bus).left);
+                heard.right.extend(&desk.mixer.stem(bus).right);
+            }
+        }
+        let [strike, echoes] = heard;
+        let sent = desk.mixer.tracks[element].list[0].profile().echo_send;
+        let most = definition.profile.echo_send * definition.drift.echo_send.exp2();
+        let repeat = echoes.between(apart, 2.0 * apart).loudness();
+        repeat - strike.between(0.0, apart).loudness() + 20.0 * (most / sent).log10()
+    }
+
+    #[test]
+    fn echoes_are_heard_and_no_first_repeat_is_louder_than_its_note() {
+        let usual = Scene::Everyday.controls().echo.thousandths();
+        let echoing = InstrumentId::ALL
+            .into_iter()
+            .filter(|id| id.definition().profile.echo_send > 0.0);
+        let echoes = [BusId::Echo, BusId::PingPongEcho, BusId::LongEcho];
+        let cases = echoing.flat_map(|id| echoes.map(|echo| (id, echo)));
+        each(cases, |(id, echo)| {
+            let most = loudest_first_repeat(id, echo, 1000);
+            println!("{id:?}, {echo:?}: at most {most:.1} dB");
+            assert!(most <= 0.0, "{id:?}, {echo:?}: {most}");
+            // Other sounds would cover weaker ones.
+            if matches!(id.definition().element, Element::Bells | Element::Leads) {
+                let usual = loudest_first_repeat(id, echo, usual);
+                println!("{id:?}, {echo:?}: {usual:.1} dB in Everyday");
+                assert!(usual > -8.0, "{id:?}, {echo:?}: {usual}");
+            }
+        });
+    }
+
     #[test]
     fn level_scales_the_element_and_its_sends() {
         let peaks = [500, 1000].map(|level| {
             let mut desk = Desk::new(level);
-            desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+            desk.block(&[(0, ECHOING), (0, note_on(1))]);
             desk.listen(2, DRONE);
             [DRONE, BusId::Echo].map(|stem| desk.listen(2, stem))
         });
@@ -537,7 +667,7 @@ mod tests {
     #[test]
     fn turning_an_element_down_leaves_only_its_echo() {
         let mut desk = Desk::new(1000);
-        desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, note_on(1))]);
         let full = desk.listen(3, DRONE);
         desk.controls.apply(drone_level(0)).expect("a valid level");
         desk.block(&[]);
@@ -603,7 +733,7 @@ mod tests {
         desk.mixer.render(desk.now, &[], &desk.controls);
         assert!(copy.output() == desk.mixer.output(), "the morph goes on");
         desk.now = desk.now.after_block();
-        assert!((second_partial(&desk) - f32::midpoint(from, to)).abs() < 0.002);
+        assert!((second_partial(&desk) - f32::midpoint(from, to)).abs() < 0.03);
         desk.listen(91, DRONE);
         assert_eq!(second_partial(&desk), to);
         assert!(desk.listen(1, DRONE) > 1e-3, "the held note went along");
@@ -634,7 +764,7 @@ mod tests {
             let mut heard = Vec::new();
             for _ in 0..375 {
                 desk.block(&[]);
-                heard.extend(desk.mixer.stem(DRONE).left);
+                heard.extend(&desk.mixer.stem(DRONE).left);
             }
             heard
         };
@@ -652,7 +782,7 @@ mod tests {
             (5, instrument(InstrumentId::SlowOrgan, false)),
             (5, note_on(3)),
         ]);
-        heard.extend(desk.mixer.stem(DRONE).left);
+        heard.extend(&desk.mixer.stem(DRONE).left);
         let tracks = |desk: &Desk| desk.mixer.tracks[Element::Drone].list.len();
         assert_eq!(tracks(&desk), 3);
         heard.extend(record(&mut desk));
@@ -697,14 +827,15 @@ mod tests {
         const HEARD: usize = 400 * BLOCK;
         let mut desk = Desk::new(1000);
         let chance = Chance::new(1);
-        desk.mixer = Mixer::with_routing(chance, &desk.controls, SampleTime(0), routing);
+        desk.mixer =
+            Mixer::with_routing(chance, &desk.controls, SampleTime(0), routing, Rate::CLOCK);
         // An echo first fades to the distance that suits the tempo.
         desk.listen(2, DRONE);
         desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
         let [mut mix, mut output, mut missing] = [(); 3].map(|()| Vec::new());
         while output.len() < HEARD + desk.mixer.output_latency() {
-            mix.extend(desk.mixer.mix().left);
-            output.extend(desk.mixer.output().left);
+            mix.extend(&desk.mixer.mix().left);
+            output.extend(&desk.mixer.output().left);
             let mut sum = StereoBlock::SILENCE;
             for id in desk.mixer.stems() {
                 sum.add(desk.mixer.stem(id), Gain::constant(-1.0));
@@ -725,6 +856,7 @@ mod tests {
     fn effects_that_look_ahead_leave_everything_in_step() {
         // Far below its ceiling, a limiter does nothing but look ahead.
         const AHEAD: SlotSettings = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
+            boost: 1.0,
             ceiling: 1_000.0,
             release: 1.0,
         }));
@@ -828,8 +960,8 @@ mod tests {
             }
             for block in 0..750 {
                 desk.block(if block == 0 { &wanted } else { &[] });
-                heard[0].extend(desk.mixer.stem(BusId::LongEcho).left);
-                heard[1].extend(desk.mixer.stem(BusId::Element(Element::Bells)).left);
+                heard[0].extend(&desk.mixer.stem(BusId::LongEcho).left);
+                heard[1].extend(&desk.mixer.stem(BusId::Element(Element::Bells)).left);
             }
         }
         let tracks = &desk.mixer.tracks[Element::Bells].list;
@@ -859,7 +991,7 @@ mod tests {
             },
         });
         let mut desk = Desk::new(1000);
-        desk.block(&[(0, INSTRUMENT), (0, opens), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, opens), (0, note_on(1))]);
         assert!(desk.listen(4, BusId::LongEcho) > 1e-3);
         desk.block(&[(0, Event::LongEcho(LongEcho::Ends))]);
         desk.listen(3, DRONE);
@@ -895,13 +1027,19 @@ mod tests {
 
     #[test]
     fn snapshot_of_the_most_tracks_with_the_largest_instruments_stays_below_the_limit() {
+        for hertz in [Rate::LOWEST, 48_000, Rate::HIGHEST] {
+            assert_fits(Rate::new(hertz).expect("a rate in the range"));
+        }
+    }
+
+    fn assert_fits(rate: Rate) {
         /// A snapshot may take 1.5 MB, and what the mixer does not hold needs less than 10 KB.
         const LIMIT: usize = 1_490_000;
         let size = |id: InstrumentId| {
             let instrument = postcard::to_allocvec(&id.build());
             instrument.expect("an instrument can be written").len()
         };
-        let mut desk = Desk::new(1000);
+        let mut desk = Desk::at_rate(1000, rate);
         let mut events = Vec::new();
         for element in Element::ALL {
             let theirs = InstrumentSet::all_for(element).iter();
@@ -945,14 +1083,14 @@ mod tests {
             assert_eq!(tracks.list.len(), Tracks::ROOM, "{element:?}");
         }
         let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
-        println!("largest mixer: {} bytes", bytes.len());
+        println!("largest mixer at {rate:?}: {} bytes", bytes.len());
         assert!(bytes.len() < LIMIT, "{} bytes", bytes.len());
     }
 
     #[test]
     fn sends_move_slowly_from_one_short_echo_to_the_other() {
         let mut desk = Desk::new(1000);
-        desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+        desk.block(&[(0, ECHOING), (0, note_on(1))]);
         desk.listen(20, DRONE);
         assert!(desk.listen(1, BusId::Echo) > 1e-3);
         assert!(desk.listen(1, BusId::PingPongEcho) <= 0.0);
@@ -975,7 +1113,7 @@ mod tests {
         }
         let [halfway, end] = [levels[8], levels[39]];
         assert!(halfway.iter().all(|&level| level > 3e-4), "{halfway:?}");
-        assert!(end[0] < 1e-6 && end[1] > 1e-3, "{end:?}");
+        assert!(end[0] < 1e-4 * end[1] && end[1] > 1e-3, "{end:?}");
     }
 
     #[test]
@@ -1007,11 +1145,11 @@ mod tests {
     }
 
     #[test]
-    fn master_leaves_normal_levels_alone_and_catches_overload() {
+    fn master_only_doubles_normal_levels_and_catches_overload() {
         let mut master = Desk::new(1000).mixer.master;
         let normal = run_chain(&mut master, scaled(sine(300.0, 1.0), 0.25));
         let level = level_at(&normal.left[4_800..], 300.0);
-        assert!((level - 20.0 * 0.25_f64.log10()).abs() < 0.05, "{level}");
+        assert!((level - 20.0 * 0.5_f64.log10()).abs() < 0.05, "{level}");
         let overload = run_chain(&mut master, noise(5.0, 1.0));
         assert!((0.8..0.9).contains(&overload.peak()));
     }

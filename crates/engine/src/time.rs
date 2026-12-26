@@ -1,4 +1,4 @@
-//! Time in samples, and tempo.
+//! Time on the clock, and tempo.
 
 use std::ops::{Add, Sub};
 
@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::audio::SAMPLE_RATE;
 
-/// A moment, counted in samples from the start of the timeline.
+/// A moment, counted in ticks of the clock from the start of the timeline. At the usual rate those
+/// are samples.
 #[derive(
     Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
@@ -17,28 +18,28 @@ pub struct SampleTime(pub u64);
 impl Add<u64> for SampleTime {
     type Output = Self;
 
-    fn add(self, samples: u64) -> Self {
-        Self(self.0 + samples)
+    fn add(self, ticks: u64) -> Self {
+        Self(self.0 + ticks)
     }
 }
 
 impl Sub for SampleTime {
     type Output = u64;
 
-    /// Samples from the earlier moment `other` to this one.
+    /// Ticks from the earlier moment `other` to this one.
     fn sub(self, other: Self) -> u64 {
         self.0 - other.0
     }
 }
 
-/// A duration in samples.
+/// A duration in ticks.
 pub(crate) const fn seconds(seconds: u32) -> u64 {
     seconds as u64 * SAMPLE_RATE as u64
 }
 
 /// Speed of the beat, in thousandths of a beat per minute.
 ///
-/// A whole number, so that every processor places every beat on the same sample.
+/// A whole number, so that every processor places every beat on the same tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 #[serde(try_from = "u32")]
@@ -62,7 +63,7 @@ impl Tempo {
         self.0
     }
 
-    /// Length of one beat, in samples.
+    /// Length of one beat, in ticks.
     #[must_use]
     pub fn samples_per_beat(self) -> f64 {
         f64::from(SAMPLE_RATE) * 60_000.0 / f64::from(self.0)

@@ -2,7 +2,8 @@
 //!
 //! In some kits the low drum and the tap are struck, and tuned to the root of the chord so that
 //! they blend with the bass. In others they have no pitch: a kick that falls too quickly for one,
-//! and a tick of noise. The brush, the hats and the cymbals are noise in every kit.
+//! and a tick of noise. Where a kit has both, they hide the pitch of what is struck. The brush, the
+//! hats and the cymbals are noise in every kit, each of another color and length.
 //!
 //! Each stroke fades by itself, so its release changes nothing. Only the reverse crash swells for as
 //! long as its note is held.
@@ -16,9 +17,9 @@ use super::{
     struck::Struck,
 };
 use crate::{
-    audio::{SAMPLE_RATE, StereoMut},
+    audio::{Rate, SAMPLE_RATE, StereoMut},
     chance::Chance,
-    dsp::{ease, spread, white},
+    dsp::{LowPasses, WhiteNoise, ease, spread},
     element::Element,
     event::{Note, NoteId},
     harmony::Pitch,
@@ -42,6 +43,37 @@ pub(super) const FELT_DRUMS: Definition = Definition {
             ],
             &[(1.0, 0.8, 26.0), (2.76, 0.45, 45.0), (5.4, 0.2, 70.0)],
         ),
+        kit: &Kit {
+            kick: KickShape::NONE,
+            // The mallet drawn over the felt.
+            brush: NoiseShape {
+                level: 8.6,
+                rises: 0.014,
+                from: 180.0,
+                open: 0.8,
+                up_to: 1100.0,
+                ..NoiseShape::BRUSH
+            },
+            beater: NoiseShape::NONE,
+            tick: NoiseShape::NONE,
+            hat: NoiseShape {
+                level: 3.4,
+                rises: 0.009,
+                falls: Some(0.12),
+                from: 700.0,
+                open: 2.4,
+                up_to: 2200.0,
+                ..NoiseShape::HAT
+            },
+            crash: NoiseShape {
+                level: 0.55,
+                falls: Some(5.0),
+                from: 250.0,
+                open: 2.4,
+                up_to: 2000.0,
+                ..NoiseShape::CRASH
+            },
+        },
         cutoff: 700.0,
         width: 0.5,
         reverb_send: 0.3,
@@ -73,6 +105,32 @@ pub(super) const HAND_DRUMS: Definition = Definition {
                 (3.6, 0.2, 55.0),
             ],
         ),
+        kit: &Kit {
+            kick: KickShape::NONE,
+            // The palm, and a fingernail for the hat.
+            brush: NoiseShape {
+                level: 5.6,
+                from: 500.0,
+                open: 1.3,
+                up_to: 2000.0,
+                ..NoiseShape::BRUSH
+            },
+            beater: NoiseShape::NONE,
+            tick: NoiseShape::NONE,
+            hat: NoiseShape {
+                level: 4.0,
+                rises: 0.008,
+                falls: Some(0.05),
+                from: 2000.0,
+                ..NoiseShape::HAT
+            },
+            crash: NoiseShape {
+                level: 0.56,
+                falls: Some(2.5),
+                from: 1200.0,
+                ..NoiseShape::CRASH
+            },
+        },
         cutoff: 900.0,
         width: 0.4,
         reverb_send: 0.35,
@@ -91,6 +149,40 @@ pub(super) const PAPER_DRUMS: Definition = Definition {
         attack: 0.006,
         release: 0.7,
         partials: [Partial::NONE; PARTIALS],
+        kit: &Kit {
+            kick: KickShape::PADDED,
+            // A sheet that is stroked, light and thin.
+            brush: NoiseShape {
+                level: 4.5,
+                from: 650.0,
+                open: 1.9,
+                up_to: 1900.0,
+                ..NoiseShape::BRUSH
+            },
+            beater: NoiseShape {
+                level: 4.5,
+                from: 200.0,
+                open: 1.0,
+                up_to: 900.0,
+                ..NoiseShape::BEATER
+            },
+            tick: NoiseShape::TICK,
+            hat: NoiseShape {
+                level: 3.6,
+                falls: Some(0.07),
+                open: 3.6,
+                up_to: 3000.0,
+                ..NoiseShape::HAT
+            },
+            crash: NoiseShape {
+                level: 0.65,
+                falls: Some(3.0),
+                from: 800.0,
+                open: 2.8,
+                up_to: 2800.0,
+                ..NoiseShape::CRASH
+            },
+        },
         cutoff: 800.0,
         width: 0.5,
         reverb_send: 0.3,
@@ -109,6 +201,34 @@ pub(super) const WOOD_DRUMS: Definition = Definition {
         attack: 0.008,
         release: 0.8,
         partials: kit(&[], &[(1.0, 0.75, 38.0), (2.4, 0.4, 55.0)]),
+        kit: &Kit {
+            kick: KickShape::PADDED,
+            brush: NoiseShape {
+                level: 8.6,
+                from: 400.0,
+                open: 0.9,
+                up_to: 1400.0,
+                ..NoiseShape::BRUSH
+            },
+            beater: NoiseShape::BEATER,
+            tick: NoiseShape::NONE,
+            hat: NoiseShape {
+                level: 6.2,
+                rises: 0.008,
+                falls: Some(0.05),
+                from: 1000.0,
+                open: 2.6,
+                up_to: 2400.0,
+                ..NoiseShape::HAT
+            },
+            crash: NoiseShape {
+                level: 0.6,
+                from: 450.0,
+                open: 2.6,
+                up_to: 2400.0,
+                ..NoiseShape::CRASH
+            },
+        },
         cutoff: 750.0,
         width: 0.45,
         reverb_send: 0.4,
@@ -119,8 +239,152 @@ pub(super) const WOOD_DRUMS: Definition = Definition {
     effects: &[],
 };
 
+/// Fingertips on a large frame drum. Its low tone falls as the skin relaxes, and the overtones of
+/// the skin are gone too soon to be heard as notes.
+pub(super) const SKIN_DRUMS: Definition = Definition {
+    element: Element::Percussion,
+    profile: Profile {
+        level: 0.19,
+        attack: 0.012,
+        release: 0.6,
+        partials: kit(
+            &[(1.59, 0.4, 60.0), (2.14, 0.4, 60.0), (2.65, 0.3, 60.0)],
+            &[
+                (1.0, 0.1, 45.0),
+                (1.59, 0.16, 45.0),
+                (2.14, 0.16, 48.0),
+                (2.65, 0.14, 50.0),
+            ],
+        ),
+        kit: &Kit {
+            kick: KickShape {
+                level: 1.2,
+                from: 150.0,
+                halves: 0.08,
+                falls: 0.25,
+            },
+            brush: NoiseShape {
+                level: 6.6,
+                from: 400.0,
+                open: 1.2,
+                up_to: 1500.0,
+                ..NoiseShape::BRUSH
+            },
+            beater: NoiseShape {
+                level: 6.0,
+                from: 100.0,
+                open: 0.5,
+                up_to: 500.0,
+                ..NoiseShape::BEATER
+            },
+            tick: NoiseShape {
+                level: 13.0,
+                falls: Some(0.1),
+                from: 250.0,
+                open: 1.2,
+                up_to: 1500.0,
+                ..NoiseShape::TICK
+            },
+            // Fingers rubbed over the skin.
+            hat: NoiseShape {
+                level: 2.8,
+                rises: 0.01,
+                falls: Some(0.13),
+                from: 1300.0,
+                open: 3.2,
+                up_to: 2600.0,
+                ..NoiseShape::HAT
+            },
+            // Sand that runs along it.
+            crash: NoiseShape {
+                level: 0.42,
+                rises: 0.015,
+                falls: Some(6.0),
+                from: 600.0,
+                open: 2.4,
+                up_to: 2000.0,
+                darkens: 0.8,
+                ..NoiseShape::CRASH
+            },
+        },
+        cutoff: 780.0,
+        width: 0.4,
+        reverb_send: 0.4,
+        echo_send: ECHO_SEND,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
+/// An old drum machine, as if through a wall: a long thud that sinks without coming to rest, and
+/// dull, short noises that hardly differ from stroke to stroke.
+pub(super) const SOFT_MACHINE: Definition = Definition {
+    element: Element::Percussion,
+    profile: Profile {
+        level: 0.19,
+        attack: 0.008,
+        release: 0.3,
+        partials: [Partial::NONE; PARTIALS],
+        kit: &Kit {
+            kick: KickShape {
+                level: 1.1,
+                from: 120.0,
+                halves: 0.12,
+                falls: 0.45,
+            },
+            brush: NoiseShape {
+                level: 15.0,
+                from: 200.0,
+                open: 0.85,
+                up_to: 800.0,
+                darkens: 0.0,
+                ..NoiseShape::BRUSH
+            },
+            beater: NoiseShape::NONE,
+            tick: NoiseShape {
+                level: 28.0,
+                rises: 0.009,
+                falls: Some(0.06),
+                from: 150.0,
+                open: 0.9,
+                up_to: 900.0,
+                varies: 0.1,
+                ..NoiseShape::TICK
+            },
+            hat: NoiseShape {
+                level: 11.0,
+                rises: 0.008,
+                falls: Some(0.05),
+                from: 450.0,
+                open: 1.7,
+                up_to: 1300.0,
+                varies: 0.1,
+                ..NoiseShape::HAT
+            },
+            crash: NoiseShape {
+                level: 0.65,
+                falls: Some(2.5),
+                from: 200.0,
+                open: 1.8,
+                up_to: 1400.0,
+                darkens: 0.6,
+                varies: 0.1,
+                ..NoiseShape::CRASH
+            },
+        },
+        cutoff: 600.0,
+        width: 0.3,
+        reverb_send: 0.15,
+        echo_send: ECHO_SEND,
+        ..Profile::PLAIN
+    },
+    drift: DRIFT,
+    effects: &[],
+};
+
 /// What a stroke that is meant to echo sends. The others send a small part of it, [`HARDLY`].
-const ECHO_SEND: f32 = 1.4;
+const ECHO_SEND: f32 = 0.58;
 const HARDLY: f32 = 0.08;
 
 const DRIFT: Drift = Drift {
@@ -225,8 +489,8 @@ impl Drum {
 pub struct Drums {
     struck: Struck,
     kick: Kick,
-    /// One for each of [`NOISES`].
-    noises: [NoiseDrum; NOISES.len()],
+    /// One for each of [`Kit::noises`].
+    noises: [NoiseDrum; NOISES],
     reverse: ReverseCrash,
     /// Whether the last stroke was meant to echo. Cymbals do not count: they ring under the others.
     echoes: bool,
@@ -241,6 +505,9 @@ impl Drums {
         kit: &Profile,
         music: &Music,
     ) {
+        if !partials.iter().any(Partial::is_heard) {
+            return;
+        }
         let mut drum = Profile {
             partials: [Partial::NONE; PARTIALS],
             // A drum stays in its place whatever note it is tuned to.
@@ -253,23 +520,27 @@ impl Drums {
     }
 
     fn sweep(&mut self, noise: usize, note: Note, profile: &Profile) {
-        self.noises[noise].start(note, profile, &NOISES[noise]);
+        let shape = profile.kit.noises()[noise];
+        if shape.level > 0.0 {
+            self.noises[noise].start(note, profile, shape);
+        }
     }
 }
 
 impl Instrument for Drums {
     fn note_on(&mut self, note: Note, profile: &Profile, music: &Music) {
         let (thud, tap) = profile.partials.split_at(OF_THE_THUD);
-        let is_tuned = |partials: &[Partial]| partials.iter().any(|partial| partial.level > 0.0);
         let drum = Drum::of(note.pitch);
         match drum {
-            Drum::Thud if is_tuned(thud) => self.strike(thud, LOWEST_THUD, note, profile, music),
             Drum::Thud => {
+                self.strike(thud, LOWEST_THUD, note, profile, music);
                 self.kick.start(note, profile);
                 self.sweep(BEATER, note, profile);
             }
-            Drum::Tap if is_tuned(tap) => self.strike(tap, LOWEST_TAP, note, profile, music),
-            Drum::Tap => self.sweep(TICK, note, profile),
+            Drum::Tap => {
+                self.strike(tap, LOWEST_TAP, note, profile, music);
+                self.sweep(TICK, note, profile);
+            }
             Drum::Hat | Drum::EchoingHat => self.sweep(HAT, note, profile),
             Drum::Crash => self.sweep(CRASH, note, profile),
             Drum::Brush => self.sweep(BRUSH, note, profile),
@@ -285,11 +556,11 @@ impl Instrument for Drums {
     }
 
     fn render(&mut self, profile: &Profile, music: &Music, mut out: StereoMut<'_>) {
-        for (noise, shape) in self.noises.iter_mut().zip(&NOISES) {
+        for (noise, shape) in self.noises.iter_mut().zip(profile.kit.noises()) {
             noise.render(profile, shape, music, &mut out);
         }
         self.reverse.render(profile, music, &mut out);
-        self.kick.render(&mut out);
+        self.kick.render(&profile.kit.kick, music, &mut out);
         self.struck.render(profile, music, out);
     }
 
@@ -329,10 +600,10 @@ impl Hit {
         };
     }
 
-    /// Moves on by some samples and returns the level then. `rise` and `fall` are in seconds, the
+    /// Moves on by some ticks and returns the level then. `rise` and `fall` are in seconds, the
     /// latter until 1% is left.
-    fn advance(&mut self, rise: f32, fall: f32, samples: usize) -> f32 {
-        let seconds = samples as f32 / SAMPLE_RATE as f32;
+    fn advance(&mut self, rise: f32, fall: f32, ticks: usize) -> f32 {
+        let seconds = ticks as f32 / SAMPLE_RATE as f32;
         self.rise = (self.rise + seconds / rise).min(1.0);
         self.left *= (-4.6 * seconds / fall).exp();
         if self.is_silent() {
@@ -362,26 +633,25 @@ struct Kick {
 }
 
 impl Kick {
-    /// The frequency it falls from, and the seconds in which that halves.
-    const FROM: f64 = 170.0;
-    const HALVES: f64 = 0.07;
-    /// Seconds in which it rises, and then falls.
+    /// Seconds in which it rises.
     const RISES: f32 = 0.007;
-    const FALLS: f32 = 0.3;
-    const LEVEL: f32 = 1.25;
 
     fn start(&mut self, note: Note, profile: &Profile) {
-        self.hit.start(note, profile);
-        self.hertz = Self::FROM;
+        let shape = &profile.kit.kick;
+        if shape.level > 0.0 {
+            self.hit.start(note, profile);
+            self.hertz = shape.from;
+        }
     }
 
-    fn render(&mut self, out: &mut StereoMut<'_>) {
+    fn render(&mut self, shape: &KickShape, music: &Music, out: &mut StereoMut<'_>) {
         if self.hit.is_silent() {
             return;
         }
-        let rate = f64::from(SAMPLE_RATE);
-        let fall = (-1.0 / (Self::HALVES * rate)).exp2();
-        let target = self.hit.advance(Self::RISES, Self::FALLS, out.left.len()) * Self::LEVEL;
+        let rate = f64::from(music.rate.hertz());
+        let fall = (-1.0 / (shape.halves * rate)).exp2();
+        let level = self.hit.advance(Self::RISES, shape.falls, out.ticks);
+        let target = level * shape.level;
         let gain_step = (target - self.gain) / out.left.len() as f32;
         for (left, right) in out.left.iter_mut().zip(out.right.iter_mut()) {
             self.gain += gain_step;
@@ -398,9 +668,80 @@ impl Kick {
     }
 }
 
+/// How a [`Kick`] sounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct KickShape {
+    /// Level next to the struck drums.
+    level: f32,
+    /// The frequency it falls from, and the seconds in which that halves.
+    from: f64,
+    halves: f64,
+    /// Seconds in which it fades.
+    falls: f32,
+}
+
+impl KickShape {
+    /// Silence.
+    const NONE: Self = Self {
+        level: 0.0,
+        ..Self::PADDED
+    };
+    /// Short and dry.
+    const PADDED: Self = Self {
+        level: 1.25,
+        from: 170.0,
+        halves: 0.07,
+        falls: 0.3,
+    };
+}
+
+/// What a kit plays besides its struck drums, which are partials of its profile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Kit {
+    kick: KickShape,
+    brush: NoiseShape,
+    /// What the beater of the low drum adds.
+    beater: NoiseShape,
+    /// The tap without a pitch, or what a tuned one starts with.
+    tick: NoiseShape,
+    hat: NoiseShape,
+    crash: NoiseShape,
+}
+
+/// The positions of the noises in [`Kit::noises`], and how many there are.
+const BRUSH: usize = 0;
+const BEATER: usize = 1;
+const TICK: usize = 2;
+const HAT: usize = 3;
+const CRASH: usize = 4;
+const NOISES: usize = 5;
+
+impl Kit {
+    /// For instruments that are not kits.
+    pub(super) const NONE: Self = Self {
+        kick: KickShape::NONE,
+        brush: NoiseShape::NONE,
+        beater: NoiseShape::NONE,
+        tick: NoiseShape::NONE,
+        hat: NoiseShape::NONE,
+        crash: NoiseShape::NONE,
+    };
+
+    const fn noises(&self) -> [&NoiseShape; NOISES] {
+        [
+            &self.brush,
+            &self.beater,
+            &self.tick,
+            &self.hat,
+            &self.crash,
+        ]
+    }
+}
+
 /// How a drum made of noise sounds.
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct NoiseShape {
-    /// Picks the noise that [`white`] returns.
+    /// Picks the [`WhiteNoise`].
     source: u8,
     /// Level next to the struck drums.
     level: f32,
@@ -419,16 +760,15 @@ struct NoiseShape {
     varies: f32,
 }
 
-/// The positions of the drums in [`NOISES`].
-const BRUSH: usize = 0;
-const BEATER: usize = 1;
-const TICK: usize = 2;
-const HAT: usize = 3;
-const CRASH: usize = 4;
-
-const NOISES: [NoiseShape; 5] = [
-    // The brush: it leaves the lows to the thud, and never hisses.
-    NoiseShape {
+/// What kits start from. Each has its own ranges of frequencies.
+impl NoiseShape {
+    /// Silence.
+    const NONE: Self = Self {
+        level: 0.0,
+        ..Self::BRUSH
+    };
+    /// It leaves the lows to the thud, and never hisses.
+    const BRUSH: Self = Self {
         source: 3,
         level: 6.6,
         rises: 0.01,
@@ -436,11 +776,10 @@ const NOISES: [NoiseShape; 5] = [
         from: 280.0,
         open: 1.0,
         up_to: 1600.0,
-        darkens: 0.0,
+        darkens: 0.5,
         varies: 0.0,
-    },
-    // What the beater of the kick adds.
-    NoiseShape {
+    };
+    const BEATER: Self = Self {
         source: 4,
         level: 4.2,
         rises: 0.01,
@@ -450,9 +789,8 @@ const NOISES: [NoiseShape; 5] = [
         up_to: 600.0,
         darkens: 0.0,
         varies: 0.2,
-    },
-    // The tap without a pitch.
-    NoiseShape {
+    };
+    const TICK: Self = Self {
         source: 5,
         level: 13.0,
         rises: 0.007,
@@ -462,9 +800,9 @@ const NOISES: [NoiseShape; 5] = [
         up_to: 2000.0,
         darkens: 0.0,
         varies: 0.3,
-    },
-    // The hats: high next to the others, but far from crisp.
-    NoiseShape {
+    };
+    /// High next to the others, but far from crisp.
+    const HAT: Self = Self {
         source: 6,
         level: 3.3,
         rises: 0.006,
@@ -474,9 +812,8 @@ const NOISES: [NoiseShape; 5] = [
         up_to: 3400.0,
         darkens: 0.0,
         varies: 0.4,
-    },
-    // The crash.
-    NoiseShape {
+    };
+    const CRASH: Self = Self {
         source: 7,
         level: 0.5,
         rises: 0.01,
@@ -486,8 +823,8 @@ const NOISES: [NoiseShape; 5] = [
         up_to: 3200.0,
         darkens: 1.2,
         varies: 0.6,
-    },
-];
+    };
+}
 
 /// The brighter the listener wants it, the more noise the filter lets through. Its level makes up
 /// for that with this power of the cutoff's distance from where it is at medium brightness.
@@ -521,7 +858,7 @@ impl NoiseDrum {
             return;
         }
         let falls = shape.falls.unwrap_or(profile.release) * self.longer;
-        let level = self.hit.advance(shape.rises, falls, out.left.len());
+        let level = self.hit.advance(shape.rises, falls, out.ticks);
         let opened = self.opened - shape.darkens * (1.0 - self.hit.left);
         self.band.render(profile, shape, opened, level, music, out);
         if self.hit.is_silent() {
@@ -545,12 +882,11 @@ impl ReverseCrash {
 
     fn start(&mut self, note: Note, profile: &Profile) {
         let swell = Profile {
-            level: profile.level * Self::LEVEL,
             attack: 8.0,
             release: 0.15,
             ..*profile
         };
-        self.opened = varied(note, "color") * NOISES[CRASH].varies;
+        self.opened = varied(note, "color") * profile.kit.crash.varies;
         self.note.start(note, &swell);
     }
 
@@ -558,8 +894,8 @@ impl ReverseCrash {
         if self.note.is_silent() {
             return;
         }
-        let shape = &NOISES[CRASH];
-        let level = self.note.advance(out.left.len());
+        let shape = &profile.kit.crash;
+        let level = self.note.advance(profile, out.ticks) * Self::LEVEL;
         let opened = self.opened - shape.darkens * (1.0 - self.note.height());
         self.band.render(profile, shape, opened, level, music, out);
         if self.note.is_silent() {
@@ -598,14 +934,23 @@ impl Band {
     ) {
         let cutoff = |opened| (profile.open_cutoff(opened) * shape.open).min(shape.up_to);
         let even = (profile.cutoff * shape.open / cutoff(0.0)).powf(EVENED);
-        let target = level * shape.level * even;
+        // Taking out the lows makes everything quieter, and more so at a lower rate.
+        let [clock, own] = [Rate::CLOCK, music.rate].map(|rate| {
+            let thin = step(shape.from, rate);
+            (1.0 - thin) / (thin * rate.hertz() as f32)
+        });
+        let as_loud = clock / own;
+        let target = level * shape.level * even * as_loud;
         let gain_step = (target - self.gain) / out.left.len() as f32;
-        let darken = step(cutoff(opened));
-        let thin = step(shape.from);
+        let corner = cutoff(opened);
+        let darken = step(corner, music.rate);
+        let thin = step(shape.from, music.rate);
+        let filters = LowPasses { stages: 4, corner };
+        let mut noise = WhiteNoise::new(shape.source, music.transport.time(), music.rate, filters);
         let [near, far] = spread(profile.width);
         let samples = out.left.iter_mut().zip(out.right.iter_mut());
-        for (index, (left, right)) in samples.enumerate() {
-            let [a, b] = white(shape.source, music.transport.time().0 + index as u64);
+        for (left, right) in samples {
+            let [a, b] = noise.draw();
             self.gain += gain_step;
             let sides = [near * a + far * b, near * b + far * a];
             for (side, (input, out)) in sides.into_iter().zip([left, right]).enumerate() {
@@ -627,17 +972,20 @@ impl Band {
 mod tests {
     use super::{Drum::*, *};
     use crate::{
-        audio::SAMPLE_RATE,
+        audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+        event::Velocity,
         harmony::{Chord, PitchClass},
         instruments::{InstrumentId, testing::Player},
-        test_sound::{Recording, spectrum},
+        test_sound::{Recording, each, peak, spectrum},
     };
 
-    const KITS: [InstrumentId; 4] = [
+    const KITS: [InstrumentId; 6] = [
         InstrumentId::FeltDrums,
         InstrumentId::HandDrums,
         InstrumentId::PaperDrums,
         InstrumentId::WoodDrums,
+        InstrumentId::SkinDrums,
+        InstrumentId::SoftMachine,
     ];
 
     fn player(id: InstrumentId, root: PitchClass) -> Player {
@@ -647,19 +995,34 @@ mod tests {
         player
     }
 
-    /// Whether the low drum of a kit is a kick.
-    fn has_kick(id: InstrumentId) -> bool {
-        matches!(id, InstrumentId::PaperDrums | InstrumentId::WoodDrums)
+    /// Whether a drum is meant to be heard as a note of the chord.
+    fn has_pitch(id: InstrumentId, drum: Drum) -> bool {
+        match id {
+            InstrumentId::FeltDrums | InstrumentId::HandDrums => matches!(drum, Thud | Tap),
+            InstrumentId::WoodDrums => drum == Tap,
+            _ => false,
+        }
     }
 
-    /// Four seconds from the start of one stroke. A reverse crash stops after three.
-    fn stroke(id: InstrumentId, drum: Drum, brightness: f32) -> Recording {
+    /// Four seconds from the start of a stroke. A reverse crash stops after three. At another time
+    /// it has other noise.
+    fn stroke_at(time: f32, id: InstrumentId, drum: Drum, brightness: f32) -> Recording {
         let mut player = player(id, PitchClass::D);
         player.profile.brightness = brightness;
+        player.play(time);
         player.strike(drum.pitch().0, 100);
         let start = player.play(3.0);
         player.release(drum.pitch().0);
         start.then(player.play(1.0))
+    }
+
+    fn stroke(id: InstrumentId, drum: Drum, brightness: f32) -> Recording {
+        stroke_at(0.0, id, drum, brightness)
+    }
+
+    /// Strokes with different noise, for what chance decides in a single one.
+    fn strokes(id: InstrumentId, drum: Drum, brightness: f32) -> [Recording; 8] {
+        [0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8, 2.1].map(|time| stroke_at(time, id, drum, brightness))
     }
 
     /// The power in a stroke for every frequency, in steps of 0.73 Hz.
@@ -741,10 +1104,73 @@ mod tests {
         }
     }
 
+    #[test]
+    fn drums_are_equally_loud_at_every_rate() {
+        // Hats have hardly anything above half of the lower rate.
+        let rates = [16_000, 192_000].map(|hertz| Rate::new(hertz).expect("in the range"));
+        let strokes = KITS.into_iter().flat_map(|id| Drum::ALL.map(|d| (id, d)));
+        each(strokes, |(id, drum)| {
+            let level = |rate: Rate| {
+                let mut player = player(id, PitchClass::D).at_rate(rate);
+                let mut power = 0.0;
+                // Many strokes, because each has other noise.
+                for _ in 0..30 {
+                    player.strike(drum.pitch().0, 100);
+                    let heard = player.play(0.5).left;
+                    power += heard.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>();
+                }
+                decibels(power / f64::from(rate.hertz()))
+            };
+            let usual = level(Rate::CLOCK);
+            for rate in rates {
+                let wrong = level(rate) - usual;
+                println!("{id:?} {drum:?} at {rate:?}: {wrong:+.2} dB");
+                assert!(wrong.abs() < 0.5, "{id:?} {drum:?} at {rate:?}: {wrong} dB");
+            }
+        });
+    }
+
+    #[test]
+    fn kicks_fall_equally_fast_at_every_rate() {
+        const TIMES: usize = 4;
+        let profiles = KITS.map(|id| &id.definition().profile);
+        for profile in profiles.iter().filter(|p| p.kit.kick.level > 0.0) {
+            let shape = &profile.kit.kick;
+            let [usual, other] = [1, TIMES].map(|times| {
+                let rate = Rate::new(times as u32 * SAMPLE_RATE).expect("a rate in the range");
+                let mut kick = Kick::default();
+                let note = Note {
+                    id: NoteId(1),
+                    element: Element::Percussion,
+                    pitch: Thud.pitch(),
+                    velocity: Velocity(100),
+                };
+                kick.start(note, profile);
+                let music = Music {
+                    rate,
+                    ..Music::default()
+                };
+                let mut heard = Vec::new();
+                for _ in 0..100 {
+                    let mut block = StereoBlock::SILENCE;
+                    block.silence(times * BLOCK);
+                    let mut out = block.slice_mut(0..times * BLOCK, BLOCK);
+                    kick.render(shape, &music, &mut out);
+                    heard.extend(block.left);
+                }
+                heard
+            });
+            let error = usual
+                .iter()
+                .zip(other.iter().skip(TIMES - 1).step_by(TIMES));
+            let error = error.fold(0.0, |most: f32, (a, b)| most.max((a - b).abs()));
+            assert!(error < 0.02 * peak(&usual), "{shape:?}: {error}");
+        }
+    }
+
     /// How far the strongest tone stands out from what is around it, in decibels: the power in a
     /// twelfth of an octave next to that in the octave around it, for the same width.
-    fn prominence(stroke: &Recording) -> f64 {
-        let power = power(stroke);
+    fn prominence(power: &[f64]) -> f64 {
         let mean = |from: f64, to: f64| {
             let bins = &power[bin(from)..=bin(to)];
             bins.iter().sum::<f64>() / bins.len() as f64
@@ -762,20 +1188,62 @@ mod tests {
     }
 
     #[test]
-    fn kick_has_no_dominant_tone_and_is_gone_soon() {
-        for id in KITS {
-            let kicks = [PitchClass::D, PitchClass::D.up(5)].map(|root| {
-                let mut player = player(id, root);
-                player.strike(Thud.pitch().0, 100);
-                player.play(3.0)
+    fn only_drums_with_a_pitch_have_a_dominant_tone() {
+        for (id, drum) in KITS.into_iter().flat_map(|id| Drum::ALL.map(|d| (id, d))) {
+            let powers = strokes(id, drum, 0.5).map(|stroke| power(&stroke));
+            let sum = |bin| powers.iter().map(|power| power[bin]).sum();
+            let tone = prominence(&(0..powers[0].len()).map(sum).collect::<Vec<_>>());
+            println!("{id:?} {drum:?}: the strongest tone stands out by {tone:.1} dB");
+            assert_eq!(
+                tone > 4.0,
+                has_pitch(id, drum),
+                "{id:?} {drum:?}: {tone} dB"
+            );
+        }
+    }
+
+    #[test]
+    fn low_drum_without_a_pitch_is_gone_soon() {
+        for id in KITS.into_iter().filter(|&id| !has_pitch(id, Thud)) {
+            let stroke = stroke(id, Thud, 0.5);
+            let rest = stroke.between(0.4, 1.0).peak() / stroke.peak();
+            println!("{id:?}: {rest:.3} left");
+            assert!(rest < 0.02, "{id:?}");
+        }
+    }
+
+    /// The position in a list at which its sum gets to this share of the whole.
+    fn reaches(share: f64, list: &[f64]) -> f64 {
+        let whole: f64 = list.iter().sum();
+        let mut sum = 0.0;
+        let before = list.iter().take_while(|&&value| {
+            sum += value;
+            sum < whole * share
+        });
+        before.count() as f64
+    }
+
+    #[test]
+    fn kits_differ_in_the_color_or_length_of_every_noise() {
+        for drum in [Brush, Hat, Crash] {
+            let heard = KITS.map(|id| {
+                let stroke = stroke(id, drum, 0.5);
+                let energy: Vec<_> = stroke.left.iter().map(|&s| f64::from(s).powi(2)).collect();
+                // The middle of its frequencies, and how long most of it lasts.
+                [reaches(0.5, &power(&stroke)), reaches(0.9, &energy)]
             });
-            let tone = prominence(&kicks[0]);
-            let rest = kicks[0].between(0.4, 1.0).peak() / kicks[0].peak();
-            println!("{id:?}: the strongest tone stands out by {tone:.1} dB, {rest:.3} left");
-            assert_eq!(tone < 4.0, has_kick(id), "{id:?}");
-            assert!(rest < 0.02 || !has_kick(id), "{id:?}");
-            // The chord makes no difference to it.
-            assert_eq!(kicks[0] == kicks[1], has_kick(id), "{id:?}");
+            for (index, [color, length]) in heard.iter().enumerate() {
+                for (other, [other_color, other_length]) in heard[..index].iter().enumerate() {
+                    let brighter = (color / other_color).log2();
+                    let longer = (length / other_length).log2();
+                    let pair = [KITS[other], KITS[index]];
+                    println!("{pair:?} {drum:?}: {brighter:+.2} and {longer:+.2} octaves");
+                    assert!(
+                        brighter.abs() > 0.15 || longer.abs() > 0.3,
+                        "{pair:?} {drum:?} are alike"
+                    );
+                }
+            }
         }
     }
 
@@ -851,17 +1319,7 @@ mod tests {
     #[test]
     fn strokes_are_loudest_on_their_beat_and_a_reverse_crash_where_it_ends() {
         for (id, drum, brightness) in all() {
-            let strokes = [0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8, 2.1].map(|wait| {
-                let mut player = player(id, PitchClass::D);
-                player.profile.brightness = brightness;
-                // Another moment has other noise.
-                player.play(wait);
-                player.strike(drum.pitch().0, 100);
-                let heard = player.play(3.0);
-                player.release(drum.pitch().0);
-                heard.then(player.play(1.0))
-            });
-            let (first, last) = loudest(&strokes);
+            let (first, last) = loudest(&strokes(id, drum, brightness));
             println!("{id:?} {drum:?} at {brightness}: {first:.3} to {last:.3} s");
             if drum == ReverseCrash {
                 assert!((2.95..3.05).contains(&last), "{id:?}: {last}");
@@ -876,7 +1334,7 @@ mod tests {
     fn struck_drums_follow_the_chord_from_the_middle() {
         for id in KITS {
             for (drum, d, g) in [(Thud, 73.42, 98.0), (Tap, 293.66, 392.0)] {
-                if has_kick(id) && (drum == Thud || id == InstrumentId::PaperDrums) {
+                if !has_pitch(id, drum) {
                     continue;
                 }
                 for (root, expected, other) in [(PitchClass::D, d, g), (PitchClass::D.up(5), g, d)]

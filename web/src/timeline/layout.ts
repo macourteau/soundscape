@@ -78,7 +78,7 @@ export function layOut(room: Room, width: number, windowHeight: number): Layout 
   const right = width - (wide ? (width >= 1480 ? 48 : 32) : 20);
   const extras = wide ? clamp(width * 0.15, 186, 236) : 0;
   const wanders = right - (wide ? extras + 32 : 0) - 82;
-  const instruments = wanders - (wide ? 138 : 126);
+  const instruments = wanders - (wide ? 148 : 144);
   const slider = clamp(width * (wide ? 0.14 : 0.17), 120, 270);
   const left = instruments - slider - 8;
   return {

@@ -17,11 +17,6 @@ fn level(element: Element, low: u16, high: u16) -> ControlChange {
     ControlChange::Level { element, range }
 }
 
-fn allow(element: Element, instruments: &[InstrumentId]) -> ControlChange {
-    let allowed = instruments.iter().copied().collect();
-    ControlChange::Instruments { element, allowed }
-}
-
 /// The seconds at which the listener changes the scene, and at which that is over.
 const START: u64 = 30;
 const END: u64 = START + 25;
@@ -101,18 +96,18 @@ fn element_that_leaves_plays_until_it_is_gone() {
 
 #[test]
 fn excluded_instruments_go_and_cancelling_brings_them_back() {
+    let everyday = Scene::Everyday.controls().instruments;
     for seed in 0..12 {
         let elements = [Element::TunedNoise, Element::Pads, Element::Bells];
         let first = play(seed, START, &[]);
         let before = elements.map(|element| instrument(&first, element, START - 1));
         let scene = elements.iter().zip(before).map(|(&element, before)| {
-            let others: Vec<_> = InstrumentSet::all_for(element)
-                .iter()
-                .filter(|&id| id != before)
-                .collect();
-            allow(element, &others)
+            // All of them are allowed afterwards too, so that nothing else has to go then.
+            ControlChange::Instruments {
+                element,
+                allowed: everyday[element].without(before),
+            }
         });
-        let everyday = Scene::Everyday.controls().instruments;
         let back = elements.map(|element| ControlChange::Instruments {
             element,
             allowed: everyday[element],

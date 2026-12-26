@@ -37,7 +37,7 @@ const FORESEEN: usize = 4;
 /// Twice the temperature halves it.
 const TONALITY: Span = Span::between(6 * 60, 12 * 60);
 
-/// A range of durations, in samples.
+/// A range of durations, in ticks.
 struct Span {
     shortest: u64,
     longest: u64,
@@ -127,7 +127,7 @@ pub(super) struct Step {
     returning: bool,
     /// How often the tonality had an occasion to move by itself.
     occasions: u64,
-    /// Temperature of every sample since the last occasion, added up. The next one comes when it
+    /// Temperature of every tick since the last occasion, added up. The next one comes when it
     /// is high enough.
     warmth: u64,
 }

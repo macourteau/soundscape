@@ -18,7 +18,10 @@ import { follow, type News, type SessionState, SILENCE, wish } from './session-s
 import { Store } from './store';
 import { allEvents, type TimedChange } from './timeline';
 
-const DEFAULT_VOLUME = 0.7;
+const DEFAULT_VOLUME = 0.6;
+
+/** The name under which the place of the volume slider is stored. */
+const VOLUME = 'volume-slider';
 
 /** What the page knows about the sound, and the ways to change it. */
 export class SoundModel {
@@ -28,7 +31,8 @@ export class SoundModel {
   readonly playing = new Store(false);
   /** Whether there is a timeline to look at. */
   readonly hasBegun = new Store(false);
-  readonly volume = new Store(readStored('volume', isVolume) ?? DEFAULT_VOLUME);
+  /** The place of the volume slider, from 0 to 1. */
+  readonly volume = new Store(storedVolume() ?? DEFAULT_VOLUME);
   /** Whether the audio device stopped the sound since the listener pressed play. */
   readonly isStopped = new Store(false);
   /** Why the sound stopped working. */
@@ -69,7 +73,7 @@ export class SoundModel {
         this.#fail(failure);
       },
     });
-    this.#sound.setVolume(this.volume.value);
+    this.#sound.setVolume(gain(this.volume.value));
   }
 
   get files(): Files {
@@ -121,8 +125,8 @@ export class SoundModel {
 
   setVolume(volume: number): void {
     this.volume.set(volume);
-    this.#sound.setVolume(volume);
-    store('volume', volume);
+    this.#sound.setVolume(gain(volume));
+    store(VOLUME, volume);
   }
 
   setControl(change: ControlChange): void {
@@ -235,6 +239,19 @@ export class Drawn {
       return level ? middle(level[element]) : 0;
     }));
   }
+}
+
+/** The square makes the slider feel even: half is 12 dB down. */
+function gain(volume: number): number {
+  return volume * volume;
+}
+
+function storedVolume(): number | undefined {
+  const volume = readStored(VOLUME, isVolume);
+  if (volume !== undefined) return volume;
+  // 'volume' holds a plain gain, chosen for sound 6 dB quieter. It stays as loud as it was.
+  const plain = readStored('volume', isVolume);
+  return plain === undefined ? undefined : Math.sqrt(plain / 2);
 }
 
 function isVolume(value: unknown): value is number {

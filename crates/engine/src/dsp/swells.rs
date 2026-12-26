@@ -13,9 +13,9 @@ pub(crate) struct Swells {
 }
 
 impl Swells {
-    /// Moves on by some samples, during which a swell lasts about `seconds`.
-    pub(crate) fn advance(&mut self, seconds: f32, samples: usize) {
-        self.position += samples as f64 / (f64::from(seconds) * f64::from(SAMPLE_RATE));
+    /// Moves on by some ticks, during which a swell lasts about `seconds`.
+    pub(crate) fn advance(&mut self, seconds: f32, ticks: usize) {
+        self.position += ticks as f64 / (f64::from(seconds) * f64::from(SAMPLE_RATE));
     }
 
     /// The present gain of one member, from `1 - depth` to 1.

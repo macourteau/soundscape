@@ -501,7 +501,9 @@ fn stretches_begin_with_another_kit_unless_the_music_is_to_stay_as_it_is() {
     println!("{} kits in 16 hours", usual.len());
     // Every seed has a first one.
     assert!(usual.len() > 8 + 20);
-    assert_eq!(usual.into_iter().collect::<HashSet<_>>().len(), 4);
+    let allowed = Scene::Pulse.controls().instruments[Element::Percussion];
+    let heard = usual.into_iter().collect::<HashSet<_>>();
+    assert_eq!(heard, allowed.iter().collect(), "one is never chosen");
 }
 
 #[test]

@@ -14,8 +14,8 @@ pub struct SaturationSettings {
 
 /// The effect.
 ///
-/// The curve is a cubic, which adds nothing above the third harmonic. Sound below 8 kHz therefore
-/// cannot fold back from half the sample rate, and no oversampling is needed.
+/// The curve is a cubic, which adds nothing above the third harmonic. Sound below a sixth of the
+/// sample rate, 8 kHz at the usual one, therefore cannot fold back, and no oversampling is needed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Saturation {
     settings: SaturationSettings,

@@ -244,8 +244,8 @@ fn ringing_note(
 
 /// When a note has faded. None if the element does not play.
 fn faded(style: &Style, stage: &Stage<'_>, moment: Moment) -> Option<SampleTime> {
-    let instrument = stage.instrument(style.element)?;
-    Some(instrument.faded(moment.start, moment.end))
+    let part = stage.cast.part(style.element)?;
+    Some(part.faded(moment.start, moment.end))
 }
 
 /// A note of every chord that sounds before the note has faded. None if they share no note.

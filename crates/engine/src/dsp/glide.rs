@@ -13,7 +13,7 @@ const TO_99: f32 = 6.64;
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct Glide {
     value: f32,
-    /// Change per sample.
+    /// Change per tick.
     speed: f32,
 }
 
@@ -27,10 +27,10 @@ impl Glide {
         self.value
     }
 
-    /// Moves on by some samples, at a pace that covers 99% of any distance in `seconds`.
-    pub(crate) fn towards(&mut self, target: f32, seconds: f32, samples: usize) -> f32 {
+    /// Moves on by some ticks, at a pace that covers 99% of any distance in `seconds`.
+    pub(crate) fn towards(&mut self, target: f32, seconds: f32, ticks: usize) -> f32 {
         let rate = TO_99 / (seconds * SAMPLE_RATE as f32);
-        let time = samples as f32;
+        let time = ticks as f32;
         let distance = self.value - target;
         let push = self.speed + distance * rate;
         let fade = (-rate * time).exp();
