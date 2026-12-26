@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{Effect, amplitude, compressor::kept};
 use crate::{
-    audio::{BLOCK, Rate, StereoBlock, flush},
-    dsp::{StateVariable, both, ease, warped},
+    audio::{BLOCK, Gain, Rate, StereoBlock, flush},
+    dsp::{Pair, StateVariable, TwoSamples, both, ease, warped},
     music::Music,
     time::seconds,
 };
@@ -14,7 +14,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EqualizerSettings {
     /// The bands, each of which hears the one before it. The same low-pass or high-pass twice falls
-    /// by 24 instead of 12 dB per octave. Up to four cost little more than one.
+    /// by 24 instead of 12 dB per octave. Four cost about three times as much as one.
     pub bands: &'static [BandSettings],
     /// Decibels for the whole sound, to make up for the loudness that the bands add or take.
     pub trim: f32,
@@ -167,7 +167,8 @@ struct Place {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Equalizer {
     bands: Vec<Band>,
-    gain: f64,
+    /// Decibels for the whole sound.
+    trim: f32,
     rate: Rate,
 }
 
@@ -182,9 +183,9 @@ struct Band {
     /// the output.
     mix: [f64; 3],
     listener: Option<Listener>,
-    /// How far the gains of the filter and the mix move with every sample of this block.
+    /// The filter and the mix at the end of this block, if they are others.
     #[serde(skip)]
-    steps: [[f64; 3]; 2],
+    goal: Option<(StateVariable, [f64; 3])>,
 }
 
 /// A silent filter and the mix that make a curve. The curves are those of the "Audio EQ Cookbook" by
@@ -256,8 +257,18 @@ impl Listener {
 
     /// Hears one block and returns the decibels to yield at its end.
     fn follow(&mut self, sound: &StereoBlock) -> f32 {
-        let mut power = 0.0;
-        for (&left, &right) in sound.left.iter().zip(&sound.right) {
+        let two = TwoSamples::new(&self.filter, &self.mix);
+        let mut state = self.filter.state();
+        let mut power = Pair::splat(0.0);
+        let (left, odd_left) = sound.left.as_chunks();
+        let (right, odd_right) = sound.right.as_chunks();
+        for (&left, &right) in left.iter().zip(right) {
+            let [first, second] = two.step(&mut state, pairs(left, right));
+            power = power + (first * first + second * second);
+        }
+        self.filter.set_state(state);
+        let mut power: f64 = power.lanes().iter().sum();
+        for (&left, &right) in odd_left.iter().zip(odd_right) {
             let heard = next(&mut self.filter, &self.mix, [left, right].map(f64::from));
             power += heard[0] * heard[0] + heard[1] * heard[1];
         }
@@ -281,6 +292,45 @@ fn next(filter: &mut StateVariable, mix: &[f64; 3], input: [f64; 2]) -> [f64; 2]
     both(|c| mix[0] * input[c] + mix[1] * around[c] + mix[2] * below[c])
 }
 
+/// Two samples, each with both channels side by side.
+#[inline]
+fn pairs(left: [f32; 2], right: [f32; 2]) -> [Pair; 2] {
+    [0, 1].map(|i| Pair::from([left[i], right[i]].map(f64::from)))
+}
+
+/// Sends sound through some bands, one after the other. The number of bands is fixed, so that the
+/// compiler can keep what they hold in registers.
+fn run<const COUNT: usize, const MOVES: bool>(bands: &mut [Band; COUNT], audio: &mut StereoBlock) {
+    let samples = audio.left.len();
+    let mut ways = bands.each_ref().map(|band| band.way(samples));
+    let mut states = bands.each_ref().map(|band| band.filter.state());
+    let (left, odd_left) = audio.left.as_chunks_mut();
+    let (right, odd_right) = audio.right.as_chunks_mut();
+    for (left, right) in left.iter_mut().zip(right) {
+        let mut sound = pairs(*left, *right);
+        for ([band, step], state) in ways.iter_mut().zip(&mut states) {
+            if MOVES {
+                band.advance(step);
+            }
+            sound = band.step(state, sound);
+        }
+        let [first, second] = sound.map(|sample| sample.lanes().map(|sample| sample as f32));
+        (*left, *right) = ([first[0], second[0]], [first[1], second[1]]);
+    }
+    for (band, state) in bands.iter_mut().zip(states) {
+        band.filter.set_state(state);
+        band.arrive();
+    }
+    // At some rates a block has an odd number of samples. The last one is at the end of the way.
+    for (left, right) in odd_left.iter_mut().zip(odd_right) {
+        let sample = [*left, *right].map(f64::from);
+        let sample = bands.iter_mut().fold(sample, |sample, band| {
+            next(&mut band.filter, &band.mix, sample)
+        });
+        [*left, *right] = sample.map(|sample| sample as f32);
+    }
+}
+
 impl Band {
     /// A silent band.
     fn new(settings: BandSettings, rate: Rate) -> Self {
@@ -294,42 +344,40 @@ impl Band {
             listener: settings
                 .yields
                 .map(|yielding| Listener::new(yielding, &settings, rate)),
-            steps: [[0.0; 3]; 2],
+            goal: None,
         }
     }
 
-    /// Finds the way through the next block, in which the equalizer hears this sound. Returns
-    /// whether the band moves.
-    ///
-    /// The numbers behind the curve go there in straight lines. New ones for every block would be
-    /// heard as steps.
-    fn set_out(&mut self, music: &Music, sidechain: &StereoBlock, rate: Rate) -> bool {
-        let samples = sidechain.left.len();
+    /// Sets the goal for the next block, in which the equalizer hears this sound.
+    fn set_out(&mut self, music: &Music, sidechain: &StereoBlock, rate: Rate) {
         let mut place = self.settings.place(music);
         if let Some(listener) = &mut self.listener {
             place.gain -= listener.follow(sidechain);
         }
-        if place == self.place {
-            self.steps = [[0.0; 3]; 2];
-            return false;
+        if place != self.place {
+            self.goal = Some(design(self.settings.shape, place, rate));
+            self.place = place;
         }
-        let (mut filter, mix) = design(self.settings.shape, place, rate);
-        let step = |to: &[f64; 3], from: &[f64; 3]| {
-            std::array::from_fn(|i| (to[i] - from[i]) / samples as f64)
-        };
-        self.steps = [
-            step(filter.gains_mut(), self.filter.gains_mut()),
-            step(&mix, &self.mix),
-        ];
-        self.place = place;
-        true
     }
 
-    /// Goes on by some number of samples.
-    fn step(&mut self, samples: f64) {
-        let numbers = self.filter.gains_mut().iter_mut().chain(&mut self.mix);
-        for (number, step) in numbers.zip(self.steps.as_flattened()) {
-            *number += step * samples;
+    /// The numbers behind the curve at the start of the block, and how far they move with every two
+    /// samples.
+    ///
+    /// They go to their goal in straight lines. New ones for every block would be heard as steps.
+    fn way(&self, samples: usize) -> [TwoSamples; 2] {
+        let start = TwoSamples::new(&self.filter, &self.mix);
+        let goal = match &self.goal {
+            Some((filter, mix)) => TwoSamples::new(filter, mix),
+            None => start,
+        };
+        start.way(&goal, samples)
+    }
+
+    /// Stays at the goal.
+    fn arrive(&mut self) {
+        if let Some((filter, mix)) = self.goal.take() {
+            self.filter.set(&filter);
+            self.mix = mix;
         }
     }
 }
@@ -339,21 +387,28 @@ impl Equalizer {
         let bands = settings.bands.iter();
         Self {
             bands: bands.map(|&band| Band::new(band, rate)).collect(),
-            gain: amplitude(settings.trim).into(),
+            trim: settings.trim,
             rate,
         }
     }
 
+    /// Sends sound through all bands, up to four of them at once.
     fn run<const MOVES: bool>(&mut self, audio: &mut StereoBlock) {
-        for (left, right) in audio.left.iter_mut().zip(&mut audio.right) {
-            let mut sample = [*left, *right].map(f64::from);
-            for band in &mut self.bands {
-                if MOVES {
-                    band.step(1.0);
-                }
-                sample = next(&mut band.filter, &band.mix, sample);
-            }
-            [*left, *right] = sample.map(|sample| (sample * self.gain) as f32);
+        let (four, rest) = self.bands.as_chunks_mut::<4>();
+        let (three, rest) = rest.as_chunks_mut::<3>();
+        let (two, rest) = rest.as_chunks_mut::<2>();
+        let (one, _) = rest.as_chunks_mut::<1>();
+        for bands in four {
+            run::<_, MOVES>(bands, audio);
+        }
+        for bands in three {
+            run::<_, MOVES>(bands, audio);
+        }
+        for bands in two {
+            run::<_, MOVES>(bands, audio);
+        }
+        for bands in one {
+            run::<_, MOVES>(bands, audio);
         }
     }
 }
@@ -361,24 +416,25 @@ impl Equalizer {
 impl Effect for Equalizer {
     fn process(&mut self, music: &Music, sidechain: Option<&StereoBlock>, audio: &mut StereoBlock) {
         let heard = sidechain.unwrap_or(audio);
-        let mut moves = false;
         for band in &mut self.bands {
-            moves |= band.set_out(music, heard, self.rate);
+            band.set_out(music, heard, self.rate);
         }
         // Elements are often silent.
         if audio.is_silent() && self.bands.iter().all(|band| band.filter.is_silent()) {
-            let samples = audio.left.len() as f64;
-            self.bands.iter_mut().for_each(|band| band.step(samples));
+            self.bands.iter_mut().for_each(Band::arrive);
             return;
         }
-        // Most bands never move, and then the extra work would be for nothing.
-        if moves {
+        // Most equalizers never move, and then the extra work would be for nothing.
+        if self.bands.iter().any(|band| band.goal.is_some()) {
             self.run::<true>(audio);
         } else {
             self.run::<false>(audio);
         }
         for band in &mut self.bands {
             band.filter.flush();
+        }
+        if self.trim != 0.0 {
+            audio.scale(Gain::constant(amplitude(self.trim)));
         }
     }
 }
@@ -393,7 +449,7 @@ mod tests {
         chance::Chance,
         dsp::FLAT,
         effects::EffectSettings,
-        test_sound::{level_at, noise, peak, run, scaled, sine},
+        test_sound::{Recording, level_at, noise, peak, run, scaled, sine},
         time::SampleTime,
     };
 
@@ -465,6 +521,102 @@ mod tests {
         }
     }
 
+    /// A sound in blocks as long as they are at some rate.
+    fn cut(sound: &Recording, rate: Rate) -> Vec<StereoBlock> {
+        let mut time = SampleTime(0);
+        let (mut left, mut right) = (&sound.left[..], &sound.right[..]);
+        let mut blocks = Vec::new();
+        while left.len() >= rate.block(time) {
+            let mut block = StereoBlock::SILENCE;
+            block.silence(rate.block(time));
+            for (rest, side) in [(&mut left, &mut block.left), (&mut right, &mut block.right)] {
+                let (now, later) = rest.split_at(side.len());
+                side.copy_from_slice(now);
+                *rest = later;
+            }
+            blocks.push(block);
+            time.0 += BLOCK as u64;
+        }
+        blocks
+    }
+
+    #[test]
+    fn the_length_of_blocks_makes_no_difference() {
+        const BANDS: &[BandSettings] = &[
+            band(BandShape::HighPass, 60.0, FLAT),
+            band(BandShape::Bell(5.0), 1_000.0, 1.0),
+            band(BandShape::LowPass, 6_000.0, FLAT),
+        ];
+        let rate = Rate::new(44_100).expect("in the range");
+        let settings = EqualizerSettings {
+            bands: BANDS,
+            trim: 0.0,
+        };
+        let sound = Recording::of(noise(0.5, 0.5));
+        let [whole, odd] = [Rate::CLOCK, rate].map(|cuts| {
+            let mut equalizer = Equalizer::new(settings, rate);
+            let blocks = cut(&sound, cuts).into_iter().map(|mut block| {
+                equalizer.process(&Music::default(), None, &mut block);
+                block
+            });
+            Recording::of(blocks)
+        });
+        let apart = |a: &[f32], b: &[f32]| {
+            let apart: Vec<_> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            peak(&apart)
+        };
+        assert!(apart(&whole.left, &odd.left) < 1e-6);
+        assert!(apart(&whole.right, &odd.right) < 1e-6);
+    }
+
+    #[test]
+    fn bands_move_on_their_own_also_among_others() {
+        let moving = |shape, path| BandSettings {
+            movement: Some(Movement {
+                path,
+                seconds: 0.5,
+                ..MOVEMENT
+            }),
+            ..band(shape, 500.0, 1.0)
+        };
+        let still = band(BandShape::Bell(4.0), 2_000.0, 1.0);
+        let bands = [
+            moving(BandShape::Bell(2.0), 1),
+            still,
+            moving(BandShape::HighPass, 2),
+            moving(BandShape::HighShelf(-3.0), 3),
+        ];
+        let heard = |groups: &[&[BandSettings]]| {
+            let mut equalizers: Vec<_> = groups
+                .iter()
+                .map(|bands| EqualizerSettings {
+                    bands: bands.to_vec().leak(),
+                    trim: 0.0,
+                })
+                .map(|settings| Equalizer::new(settings, Rate::CLOCK))
+                .collect();
+            let mut music = Music::default();
+            let blocks = noise(0.5, 1.0).map(|mut block| {
+                for equalizer in &mut equalizers {
+                    equalizer.process(&music, None, &mut block);
+                }
+                music.transport = music.transport.after_block();
+                block
+            });
+            Recording::of(blocks)
+        };
+        let together = heard(&[&bands]);
+        for groups in [
+            &[&bands[..1], &bands[1..]][..],
+            &[&bands[..2], &bands[2..3], &bands[3..]],
+        ] {
+            let apart = heard(groups);
+            let apart = apart.left.iter().zip(&together.left).map(|(a, b)| a - b);
+            let apart = peak(&apart.collect::<Vec<_>>());
+            assert!(apart < 1e-6, "{apart}");
+        }
+    }
+
     #[test]
     fn a_band_moves_without_steps() {
         // Much faster and further than any that is meant to be heard.
@@ -475,13 +627,19 @@ mod tests {
             q: 1.0,
             ..MOVEMENT
         };
-        for shape in [
+        // At the second one, some blocks have an odd number of samples.
+        let rates = [Rate::CLOCK, Rate::new(44_100).expect("in the range")];
+        let shapes = [
             BandShape::Bell(0.0),
             BandShape::LowShelf(0.0),
             BandShape::HighShelf(0.0),
             BandShape::HighPass,
             BandShape::LowPass,
-        ] {
+        ];
+        for (shape, rate) in shapes
+            .into_iter()
+            .flat_map(|shape| rates.map(|rate| (shape, rate)))
+        {
             let band = BandSettings {
                 movement: Some(movement),
                 ..band(shape, 300.0, 1.0)
@@ -491,20 +649,24 @@ mod tests {
                     bands: vec![band].leak(),
                     trim: 0.0,
                 },
-                Rate::CLOCK,
+                rate,
             );
             let mut music = Music::default();
             let mut heard = Vec::new();
-            for mut block in sine(300.0, 4.0) {
+            for mut block in cut(&Recording::of(sine(300.0, 4.0)), rate) {
                 equalizer.process(&music, None, &mut block);
                 music.transport = music.transport.after_block();
                 heard.extend(block.left);
             }
             let tone = level_at(&heard, 300.0);
-            // A step or a corner where blocks meet repeats 375 times per second.
-            for other in [675.0, 1_050.0, 1_425.0] {
+            // A step or a corner where blocks meet repeats 375 times per second. The sound itself is
+            // made for the clock, so at another rate that is where it seems to be.
+            for other in [1.0, 2.0, 3.0].map(|times| 300.0 + times * 375.0 / rate.per_tick()) {
                 let step = level_at(&heard, other) - tone;
-                assert!(step < -75.0, "{shape:?}: {step} dB at {other} Hz");
+                assert!(
+                    step < -75.0,
+                    "{shape:?} at {rate:?}: {step} dB at {other} Hz"
+                );
             }
         }
     }
@@ -574,7 +736,7 @@ mod tests {
 
     #[test]
     fn follows_the_curves_of_the_cookbook() {
-        const CURVES: [&[BandSettings]; 7] = [
+        const CURVES: [&[BandSettings]; 8] = [
             &[band(BandShape::Bell(-3.0), 700.0, 0.7)],
             &[band(BandShape::Bell(12.0), 8_000.0, 4.0)],
             &[band(BandShape::LowShelf(6.0), 200.0, FLAT)],
@@ -586,6 +748,15 @@ mod tests {
                 band(BandShape::LowShelf(-4.0), 300.0, FLAT),
                 band(BandShape::Bell(5.0), 1_000.0, 1.0),
                 band(BandShape::HighShelf(3.0), 6_000.0, FLAT),
+            ],
+            &[
+                band(BandShape::HighPass, 30.0, FLAT),
+                band(BandShape::Bell(2.0), 100.0, 1.0),
+                band(BandShape::Bell(-3.0), 300.0, 1.0),
+                band(BandShape::Bell(4.0), 900.0, 1.0),
+                band(BandShape::Bell(-2.0), 2_500.0, 1.0),
+                band(BandShape::HighShelf(3.0), 6_000.0, FLAT),
+                band(BandShape::LowPass, 12_000.0, FLAT),
             ],
         ];
         for bands in CURVES {
@@ -701,6 +872,38 @@ mod tests {
     }
 
     #[test]
+    fn a_band_that_moved_in_silence_stays_there_also_in_a_copy() {
+        let settings = BandSettings {
+            beside_bass: Some(BesideBass {
+                frequency: 160.0,
+                gain: 1.0,
+            }),
+            ..band(BandShape::HighPass, 40.0, FLAT)
+        };
+        let settings = EqualizerSettings {
+            bands: vec![settings].leak(),
+            trim: 0.0,
+        };
+        let mut equalizer = Equalizer::new(settings, Rate::CLOCK);
+        let music = Music {
+            bass: 1.0,
+            ..Music::default()
+        };
+        let silence = StereoBlock::SILENCE;
+        equalizer.process(&music, Some(&silence), &mut silence.clone());
+        let bytes = postcard::to_allocvec(&equalizer).expect("it can be written");
+        let mut copy: Equalizer = postcard::from_bytes(&bytes).expect("it can be read");
+        for sound in noise(0.5, 0.1) {
+            let [one, other] = [&mut equalizer, &mut copy].map(|equalizer| {
+                let mut heard = sound.clone();
+                equalizer.process(&music, Some(&sound), &mut heard);
+                heard
+            });
+            assert_eq!(one, other);
+        }
+    }
+
+    #[test]
     fn a_band_yields_only_to_sound_in_the_same_band() {
         // A sine whose mean square is -20 dB, where the band yields as far as it can.
         let tone = |hertz| scaled(sine(hertz, 4.0), 0.1 * std::f32::consts::SQRT_2);
@@ -738,6 +941,19 @@ mod tests {
             let heard = last(&yielded(band, Rate::CLOCK, quiet));
             assert!((heard - expected).abs() < 0.1, "{level}: {heard}");
         }
+    }
+
+    #[test]
+    fn a_band_hears_the_last_sample_of_a_block_with_an_odd_number() {
+        let rate = Rate::new(44_100).expect("in the range");
+        let mut click = StereoBlock::SILENCE;
+        click.silence(117);
+        click.left[116] = 1.0;
+        let band = BandSettings {
+            yields: Some(YIELDING),
+            ..band(BandShape::HighShelf(0.0), 700.0, 1.0)
+        };
+        assert!(last(&yielded(band, rate, std::iter::once(click))) > 0.0);
     }
 
     #[test]

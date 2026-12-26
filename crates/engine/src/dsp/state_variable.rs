@@ -1,9 +1,10 @@
 //! A filter that separates low from high.
 
-use std::f64::consts::PI;
+use std::{array, f64::consts::PI};
 
 use serde::{Deserialize, Serialize};
 
+use super::Pair;
 use crate::audio::{Rate, SAMPLE_RATE};
 
 /// The highest Q without a peak at the cutoff.
@@ -105,10 +106,19 @@ impl StateVariable {
         self.step(input.map(f64::from))[1].map(|low| low as f32)
     }
 
-    /// The three numbers that decide what the filter does. A mixture of those of two filters is a
-    /// stable filter too, so they may go from one to the other in a straight line.
-    pub(crate) const fn gains_mut(&mut self) -> &mut [f64; 3] {
-        &mut self.gains
+    /// Takes over the setting of another filter and keeps what sounds.
+    pub(crate) const fn set(&mut self, other: &Self) {
+        (self.damping, self.gains) = (other.damping, other.gains);
+    }
+
+    /// What is left of earlier sound, for [`TwoSamples::step`].
+    pub(crate) fn state(&self) -> [Pair; 2] {
+        [self.first, self.second].map(Pair::from)
+    }
+
+    /// Puts back what [`state`](Self::state) has become.
+    pub(crate) fn set_state(&mut self, state: [Pair; 2]) {
+        [self.first, self.second] = state.map(Pair::lanes);
     }
 
     /// Moves both channels on by a sample, and returns what lies around the cutoff and what lies
@@ -146,6 +156,99 @@ impl StateVariable {
                 (*first, *second) = (0.0, 0.0);
             }
         }
+    }
+}
+
+/// Moves a [`StateVariable`] on by two samples at once, and mixes the input with what lies around the
+/// cutoff and below it.
+///
+/// One sample at a time, the filter mostly waits for its own last result. Here the state after two
+/// samples, and the output at both, are sums of the state before them and the two inputs. The result
+/// is the same but for rounding, in half the time or less.
+///
+/// Every row holds the shares of the first and the second part of the state, and of the first and the
+/// second input. Two rows make the next state and two the output.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TwoSamples([[f64; 4]; 4]);
+
+/// How far into its two samples each share of a [`TwoSamples`] belongs that moves. What goes from the
+/// first input to the first output has nothing to do with the second sample. What the second input
+/// adds has nothing to do with the first. The rest comes from both.
+///
+/// With one moment for all, the end of a fast move clicks.
+const MOMENTS: [[f64; 4]; 4] = [
+    [1.5, 1.5, 1.5, 2.0],
+    [1.5, 1.5, 1.5, 2.0],
+    [1.0, 1.0, 1.0, 1.0],
+    [1.5, 1.5, 1.5, 2.0],
+];
+
+impl TwoSamples {
+    /// For a filter and the shares of the input, of what lies around the cutoff and of what lies
+    /// below it.
+    pub(crate) fn new(filter: &StateVariable, mix: &[f64; 3]) -> Self {
+        let [g0, g1, g2] = filter.gains;
+        // The next state and the output of one sample, as shares of the state and the input.
+        let next = [
+            [2.0 * g0 - 1.0, -2.0 * g1, 2.0 * g1],
+            [2.0 * g1, 1.0 - 2.0 * g2, 2.0 * g2],
+        ];
+        let output = [
+            mix[1] * g0 + mix[2] * g1,
+            mix[2] * (1.0 - g2) - mix[1] * g1,
+            mix[0] + mix[1] * g1 + mix[2] * g2,
+        ];
+        // The same for the sample after it.
+        let later = |row: [f64; 3]| {
+            let of = |i: usize| row[0] * next[0][i] + row[1] * next[1][i];
+            [of(0), of(1), of(2), row[2]]
+        };
+        let [first, second, input] = output;
+        Self([
+            later(next[0]),
+            later(next[1]),
+            [first, second, input, 0.0],
+            later(output),
+        ])
+    }
+
+    /// The way to another setting in so many samples: where it starts, and what to
+    /// [add](Self::advance) before every two samples.
+    ///
+    /// It is straight for every share. Each step is then a mixture of steps that add nothing to the
+    /// energy of the state, so it adds none either.
+    pub(crate) fn way(&self, to: &Self, samples: usize) -> [Self; 2] {
+        let part = |of: &dyn Fn(usize, usize) -> f64| {
+            Self(array::from_fn(|row| array::from_fn(|i| of(row, i))))
+        };
+        let slope = |row: usize, i: usize| (to.0[row][i] - self.0[row][i]) / samples as f64;
+        [
+            part(&|row, i| self.0[row][i] + slope(row, i) * (MOMENTS[row][i] - 2.0)),
+            part(&|row, i| slope(row, i) * 2.0),
+        ]
+    }
+
+    /// Goes on by two samples on the [`way`](Self::way).
+    #[inline]
+    pub(crate) fn advance(&mut self, step: &Self) {
+        for (row, step) in self.0.iter_mut().zip(&step.0) {
+            for (share, step) in row.iter_mut().zip(step) {
+                *share += step;
+            }
+        }
+    }
+
+    /// The next two samples of both channels.
+    #[inline]
+    pub(crate) fn step(&self, state: &mut [Pair; 2], input: [Pair; 2]) -> [Pair; 2] {
+        let [first, second] = *state;
+        let sum = |row: usize| {
+            let [a, b, c, d] = self.0[row].map(Pair::splat);
+            (a * first + b * second) + (c * input[0] + d * input[1])
+        };
+        *state = [sum(0), sum(1)];
+        let [a, b, c, _] = self.0[2].map(Pair::splat);
+        [(a * first + b * second) + c * input[0], sum(3)]
     }
 }
 
@@ -224,5 +327,105 @@ mod tests {
         let cutoff = |time: usize| [10.0, 40_000.0, 500.0][time / BLOCK % 3];
         let loudest = peak(&moving(cutoff, BLOCK, 1.0));
         assert!(loudest < 2.0, "{loudest}");
+    }
+
+    /// Noise that differs between the sides, for the filter alone.
+    fn stereo(seconds: f64) -> Vec<[f64; 2]> {
+        let sound = noise(1.0, seconds).flat_map(|block| block.left);
+        let sound: Vec<_> = sound.map(f64::from).collect();
+        sound
+            .iter()
+            .zip(sound.iter().rev())
+            .map(|(&a, &b)| [a, b])
+            .collect()
+    }
+
+    /// The largest difference between what a filter makes of a sound one sample at a time and two at
+    /// a time, while it moves to another setting in every stretch of 128 samples.
+    fn apart(settings: &[(StateVariable, [f64; 3]); 2]) -> f64 {
+        let [mut one, mut two] = [(); 2].map(|()| settings[0].0.clone());
+        let mut apart = 0.0_f64;
+        for (block, sound) in stereo(0.2).as_chunks::<BLOCK>().0.iter().enumerate() {
+            let [from, to] = [0, 1].map(|end| &settings[(block + end) % 2]);
+            let [now, goal] = [from, to].map(|(filter, mix)| TwoSamples::new(filter, mix));
+            let [mut now, step] = now.way(&goal, BLOCK);
+            let mut state = two.state();
+            for (index, input) in sound.as_chunks::<2>().0.iter().enumerate() {
+                now.advance(&step);
+                let heard = now.step(&mut state, input.map(Pair::from));
+                for (i, heard) in heard.iter().enumerate() {
+                    let way = (2 * index + i + 1) as f64 / BLOCK as f64;
+                    let between = |from: [f64; 3], to: [f64; 3]| {
+                        array::from_fn(|i| from[i] + (to[i] - from[i]) * way)
+                    };
+                    one.gains = between(from.0.gains, to.0.gains);
+                    let mix: [f64; 3] = between(from.1, to.1);
+                    let [band, low] = one.step(input[i]);
+                    let expected =
+                        both(|c| mix[0] * input[i][c] + mix[1] * band[c] + mix[2] * low[c]);
+                    let heard = heard.lanes();
+                    apart = both(|c| (heard[c] - expected[c]).abs())
+                        .into_iter()
+                        .fold(apart, f64::max);
+                }
+            }
+            two.set_state(state);
+        }
+        apart
+    }
+
+    #[test]
+    fn two_samples_at_once_are_the_same_as_one_after_the_other() {
+        for (cutoff, q) in [(20.0, FLAT), (700.0, 0.6), (9_000.0, 8.0), (20_000.0, 0.5)] {
+            let setting = (StateVariable::new(cutoff, q, Rate::CLOCK), [0.7, -1.3, 0.4]);
+            let apart = apart(&[setting.clone(), setting]);
+            assert!(apart < 1e-12, "{cutoff} Hz: {apart}");
+        }
+    }
+
+    #[test]
+    fn two_samples_at_once_move_like_one_after_the_other() {
+        let high = |cutoff| {
+            let filter = StateVariable::new(cutoff, FLAT, Rate::CLOCK);
+            let mix = [1.0, -filter.damping, -1.0];
+            (filter, mix)
+        };
+        // Far quicker than the low cuts move when the bass comes or goes.
+        let apart = 20.0 * apart(&[high(40.0), high(42.0)]).log10();
+        // It is -95 dB, and would be -89 if all shares moved at the same moment.
+        assert!(apart < -93.0, "{apart}");
+    }
+
+    #[test]
+    fn moving_adds_no_energy_to_what_rings() {
+        let settings = [
+            (10.0, 20.0),
+            (20_000.0, 0.5),
+            (20_000.0, 20.0),
+            (300.0, FLAT),
+        ]
+        .map(|(cutoff, q)| StateVariable::new(cutoff, q, Rate::CLOCK));
+        for (from, to) in settings
+            .iter()
+            .flat_map(|a| settings.iter().map(move |b| (a, b)))
+        {
+            for samples in [2, 20, BLOCK] {
+                let [now, goal] = [from, to].map(|filter| TwoSamples::new(filter, &[0.0; 3]));
+                let [mut now, step] = now.way(&goal, samples);
+                let mut state = [[1.0, -0.3], [0.2, 0.9]].map(Pair::from);
+                let mut energy = f64::INFINITY;
+                for _ in 0..samples / 2 {
+                    now.advance(&step);
+                    now.step(&mut state, [Pair::splat(0.0); 2]);
+                    let parts = state.map(|part| (part * part).lanes().iter().sum::<f64>());
+                    let left = parts[0] + parts[1];
+                    assert!(
+                        left <= energy.min(1.94) * (1.0 + 1e-12),
+                        "{from:?} {to:?} {left}"
+                    );
+                    energy = left;
+                }
+            }
+        }
     }
 }
