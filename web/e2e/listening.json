@@ -1,0 +1,27 @@
+{
+  "title": "Session of the browser tests",
+  "intro": "It only needs the engine of this checkout.",
+  "blocks": [
+    {
+      "id": "scenes",
+      "title": "Three scenes",
+      "build": "working-tree",
+      "versions": [
+        { "id": "everyday", "name": "Everyday, unchanged" },
+        { "id": "deep", "name": "Deep water", "scene": "deep" },
+        { "id": "still", "name": "Still air", "scene": "still" }
+      ]
+    },
+    {
+      "id": "drones",
+      "title": "Two drones and a pair",
+      "build": "working-tree",
+      "element": "drone",
+      "hiddenPair": true,
+      "versions": [
+        { "id": "slowOrgan", "name": "Slow organ", "instrument": "slowOrgan" },
+        { "id": "softReed", "name": "Soft reed", "instrument": "softReed" }
+      ]
+    }
+  ]
+}

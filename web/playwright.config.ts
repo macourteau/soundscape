@@ -1,7 +1,10 @@
+import { join } from 'node:path';
+
 import { defineConfig, devices } from '@playwright/test';
 
 const port = Number(process.env.E2E_PORT ?? 47830);
 const devPort = port + 1;
+const listeningPort = port + 2;
 
 /** The published page, served as a project page is: under a path, without special headers. */
 export const PAGE = `http://localhost:${port}/soundscape/`;
@@ -11,9 +14,13 @@ export const DEV_PAGE = `http://localhost:${devPort}/dev/`;
 export const REAL_PAGE = `http://localhost:${devPort}/`;
 /** The page with a scripted session. */
 export const SCRIPTED_PAGE = `http://localhost:${devPort}/scripted/`;
+/** The listening tool with the session in `e2e/listening.json`. */
+export const LISTENING_PAGE = `http://127.0.0.1:${listeningPort}/`;
 
 /** Tests that need playback to keep up with real time. */
-export const REAL_TIME = /(autoplay|failure|files|links|page|playback|seeking|whole)\.spec\.ts/;
+export const REAL_TIME = /(autoplay|failure|files|links|listening|page|playback|seeking|whole)\.spec\.ts/;
+
+const session = join(import.meta.dirname, 'e2e/listening.json');
 
 export const CHROMIUM = { name: 'chromium', use: devices['Desktop Chrome'] };
 
@@ -53,6 +60,10 @@ export default defineConfig({
     {
       command: `vite preview --bypass-lock --strictPort --port ${devPort} --outDir dist-dev`,
       url: DEV_PAGE,
+    },
+    {
+      command: `node listen/start.ts "${session}" --port ${listeningPort} --no-open`,
+      url: LISTENING_PAGE,
     },
   ],
 });

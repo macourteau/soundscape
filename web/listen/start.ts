@@ -76,11 +76,6 @@ async function main(): Promise<void> {
       // Answers belong to the address, port included.
       strictPort: true,
       open: !values['no-open'],
-      // The page shares memory between threads, which browsers only allow with these.
-      headers: {
-        'Cross-Origin-Opener-Policy': 'same-origin',
-        'Cross-Origin-Embedder-Policy': 'require-corp',
-      },
     },
   });
   console.log(`Listening session "${session.title}": ${server.resolvedUrls?.local[0] ?? ''}`);
@@ -211,6 +206,10 @@ function sessionFiles(session: string): Plugin {
     name: 'session-files',
     configurePreviewServer({ middlewares }) {
       middlewares.use((request, response, next) => {
+        // The page shares memory between threads, which browsers only allow with these. Vite's own
+        // option leaves them out where a file has not changed, and Safari then refuses it.
+        response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+        response.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
         const [path = ''] = (request.url ?? '').split('?');
         const engine = engines.exec(path)?.[1];
         const file = engine && join(ENGINES, engine);
