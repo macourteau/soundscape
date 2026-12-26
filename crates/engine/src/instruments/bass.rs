@@ -71,15 +71,22 @@ pub(super) const RUBBER: Definition = Definition {
     effects: &[],
 };
 
-/// Almost only the fundamental, with just enough above it to be heard anywhere.
+/// Almost only the fundamental, with just enough above it to be heard anywhere. That little comes
+/// and goes slowly, so that a long note is not the same from start to end.
 pub(super) const SUB: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.107,
-        attack: 0.25,
+        level: 0.108,
+        attack: 0.2,
+        decay: 3.0,
+        sustain: 0.85,
         release: 2.2,
-        partials: harmonics(&[1.0, 0.5, 0.28, 0.1]),
+        partials: harmonics(&[1.0, 0.6, 0.36, 0.2]),
+        narrowing: 0.3,
         cutoff: 240.0,
+        sweep: 0.5,
+        sweep_time: 1.5,
+        motion_time: 16.0,
         ..Profile::PLAIN
     },
     drift: SLOW,
@@ -158,21 +165,22 @@ pub(super) const REEDY: Definition = Definition {
     effects: &[],
 };
 
-/// A double bass, plucked: long and woody. The fifth harmonic is missing because the string is
-/// plucked at a fifth of its length.
+/// A double bass, plucked: long and woody. As in the real one, whose body is small for its lowest
+/// notes, the octave is stronger than the note itself, and it stays while the pluck above it is gone
+/// at once. The fifth harmonic is missing because the string is plucked at a fifth of its length.
 pub(super) const UPRIGHT: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0885,
-        attack: 0.05,
-        decay: 2.6,
+        level: 0.0695,
+        attack: 0.045,
+        decay: 2.1,
         sustain: 0.0,
         release: 0.6,
-        partials: damped(0.6, &[1.0, 0.9, 0.55, 0.28, 0.0, 0.12, 0.12, 0.08]),
-        cutoff: 340.0,
-        resonance: 0.8,
-        sweep: 0.8,
-        sweep_time: 0.3,
+        partials: damped(0.5, &[1.0, 1.4, 0.35, 0.15, 0.0, 0.2, 0.1, 0.1]),
+        cutoff: 220.0,
+        resonance: 1.3,
+        sweep: 1.2,
+        sweep_time: 0.08,
         reverb_send: 0.08,
         echo_send: 0.05,
         ..Profile::PLAIN
@@ -202,17 +210,18 @@ pub(super) const PALMED: Definition = Definition {
     effects: &[],
 };
 
-/// The low end of an electric piano: a round tone with a short ring far above it.
+/// The low end of an electric piano: a round tone with a body of low harmonics, and a short ring
+/// three octaves above it.
 pub(super) const LOW_TINES: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
         level: 0.105,
         attack: 0.045,
-        decay: 2.6,
+        decay: 2.0,
         sustain: 0.0,
         release: 0.7,
-        partials: damped(0.9, &[1.0, 0.5, 0.04, 0.3, 0.0, 0.0, 0.3, 0.12]),
-        cutoff: 700.0,
+        partials: damped(0.9, &[1.0, 0.8, 0.3, 0.3, 0.0, 0.0, 0.0, 0.3]),
+        cutoff: 600.0,
         reverb_send: 0.1,
         echo_send: 0.1,
         ..Profile::PLAIN
@@ -244,7 +253,9 @@ pub(super) const WARM_SUB: Definition = Definition {
     effects: &[],
 };
 
-/// A square wave under a low filter.
+/// Like a stopped organ pipe in the bass: the third harmonic, which comes and goes, and little
+/// above it. A whole square wave would have a strong fifth and seventh, which sound as a major third
+/// and a flat seventh over every chord.
 pub(super) const HOLLOW: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
@@ -253,12 +264,12 @@ pub(super) const HOLLOW: Definition = Definition {
         decay: 2.0,
         sustain: 0.75,
         release: 1.8,
-        partials: harmonics(&[
-            1.0, 0.0, 0.33, 0.0, 0.2, 0.0, 0.14, 0.0, 0.11, 0.0, 0.09, 0.0, 0.08, 0.0, 0.07,
-        ]),
+        partials: harmonics(&[1.0, 0.0, 0.36, 0.0, 0.05, 0.0, 0.03]),
+        narrowing: 0.35,
         cutoff: 400.0,
         sweep: 0.4,
         sweep_time: 1.5,
+        motion_time: 18.0,
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
@@ -281,10 +292,14 @@ const fn damped(step: f32, levels: &[f32]) -> [Partial; PARTIALS] {
 #[cfg(test)]
 mod tests {
     use crate::{
+        audio::SAMPLE_RATE,
         element::Element,
-        instruments::{InstrumentSet, testing::Player},
+        instruments::{InstrumentId, InstrumentSet, testing::Player},
         test_sound::each,
     };
+
+    /// The lowest D of a double bass with an extension, in hertz.
+    const D: f64 = 73.4;
 
     #[test]
     fn basses_are_in_the_middle_and_reach_above_the_lowest_range() {
@@ -294,11 +309,67 @@ mod tests {
             player.play(0.2);
             let heard = player.play(1.0);
             assert!(heard.left == heard.right, "{id:?}");
-            let harmonics = (2..=8).map(|n| heard.amplitude(73.4 * f64::from(n)));
-            let upper = harmonics.fold(0.0, f32::hypot) / heard.amplitude(73.4);
+            let harmonics = (2..=8).map(|n| heard.amplitude(D * f64::from(n)));
+            let upper = harmonics.fold(0.0, f32::hypot) / heard.amplitude(D);
             println!("{id:?}: {upper:.2}");
             // Small speakers play the harmonics, from which the ear completes the note.
             assert!((0.2..2.0).contains(&upper), "{id:?}: {upper}");
         });
+    }
+
+    #[test]
+    fn no_bass_adds_a_third_or_a_seventh_to_the_chord() {
+        // The fifth harmonic is a major third, also under a minor chord, and the seventh lies a
+        // third of a semitone below a minor seventh. The ear is about 20 dB more sensitive there
+        // than at the note itself.
+        each(InstrumentSet::all_for(Element::Bass).iter(), |id| {
+            let mut player = Player::new(id);
+            player.press(38);
+            player.play(0.05);
+            let heard = player.play(0.5);
+            let [third, seventh] = [5.0, 7.0].map(|n| heard.amplitude(n * D) / heard.amplitude(D));
+            println!("{id:?}: {third:.3} {seventh:.3}");
+            assert!(third < 0.1 && seventh < 0.04, "{id:?}: {third} {seventh}");
+        });
+    }
+
+    #[test]
+    fn plucked_basses_are_soon_at_their_height() {
+        let plucked = InstrumentSet::all_for(Element::Bass).iter();
+        let plucked = plucked.filter(|id| id.definition().profile.sustain <= 0.0);
+        each(plucked, |id| {
+            let mut player = Player::new(id);
+            player.press(38);
+            let heard = player.play(1.0);
+            let nearly = heard.peak() * 0.9;
+            let there = heard.left.iter().position(|sample| sample.abs() > nearly);
+            let seconds = there.expect("it has a peak") as f32 / SAMPLE_RATE as f32;
+            println!("{id:?}: {seconds:.3} s");
+            assert!(seconds < 0.1, "{id:?}: {seconds} s");
+        });
+    }
+
+    #[test]
+    fn overtones_of_sub_and_hollow_come_and_go_over_a_steady_note() {
+        for (id, overtone) in [(InstrumentId::Sub, 2.0), (InstrumentId::Hollow, 3.0)] {
+            let mut player = Player::new(id);
+            player.press(38);
+            player.play(10.0);
+            let levels: Vec<_> = (0..60)
+                .map(|_| {
+                    let heard = player.play(1.0);
+                    [1.0, overtone].map(|n| heard.amplitude(n * D))
+                })
+                .collect();
+            let range = |place: usize| {
+                let levels = levels.iter().map(|level| level[place]);
+                let low = levels.clone().fold(f32::MAX, f32::min);
+                20.0 * (levels.fold(0.0, f32::max) / low).log10()
+            };
+            let [note, overtone] = [0, 1].map(range);
+            println!("{id:?}: {note:.2} dB, overtone {overtone:.1} dB");
+            assert!(note < 0.1, "{id:?}: {note} dB");
+            assert!((3.0..12.0).contains(&overtone), "{id:?}: {overtone} dB");
+        }
     }
 }

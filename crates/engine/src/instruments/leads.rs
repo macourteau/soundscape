@@ -230,13 +230,17 @@ pub(super) const HOLLOW_GLIDE: Definition = Definition {
         decay: 4.0,
         sustain: 0.65,
         release: 1.6,
-        // A square. The third harmonic makes it hollow, and a triangle would cancel most of that.
+        // Nearly a square. The third harmonic makes it hollow, and a triangle would cancel most of
+        // that. As the width moves, the second one comes and goes.
         waves: Waves {
             pulse: 1.0,
+            pulse_width: 0.45,
+            movement: 0.03,
             ..Waves::NONE
         },
         detune: 0.15,
         cutoff: 1000.0,
+        motion_time: 14.0,
         width: 0.15,
         reverb_send: 0.55,
         echo_send: 0.4,

@@ -141,23 +141,24 @@ pub(super) const RUBBED_BOWL: Definition = Definition {
     effects: &[],
 };
 
-/// Someone blowing softly across a bottle.
+/// Someone blowing softly across a bottle, in long breaths that open and close the sound.
 ///
-/// The lowest notes have no breath around their fundamental, where it would rumble. Theirs is heard
-/// around the third and fourth harmonic.
+/// Its breath stays far below the tone, because noise next to a tone makes it quiver. The lowest
+/// notes have none around their fundamental, where it would rumble. Theirs is heard around the third
+/// and fourth harmonic.
 pub(super) const BLOWN_BOTTLE: Definition = Definition {
     element: Element::Drone,
     profile: Profile {
-        level: 0.0826,
+        level: 0.0966,
         attack: 4.0,
         release: 5.0,
         partials: harmonics(&[1.0, 0.06, 0.3, 0.2]),
         detune: 0.1,
-        air: 0.4,
+        air: 0.2,
         cutoff: 450.0,
-        motion: 0.4,
-        motion_time: 24.0,
-        tide: 0.3,
+        motion: 0.7,
+        motion_time: 18.0,
+        tide: 0.7,
         width: 0.7,
         reverb_send: 0.35,
         ..Profile::PLAIN
@@ -261,6 +262,20 @@ mod tests {
         let mut levels: Vec<_> = (0..120).map(|_| player.play(1.0).loudness()).collect();
         levels.sort_by(f32::total_cmp);
         levels[114] - levels[6]
+    }
+
+    #[test]
+    fn blown_bottle_comes_and_goes_without_a_quiver_in_its_breath() {
+        let mut player = Player::new(InstrumentId::BlownBottle);
+        for pitch in [50, 57] {
+            player.press(pitch);
+        }
+        player.play(10.0);
+        let tremble = player.play(60.0).tremble();
+        let movement = movement(InstrumentId::BlownBottle);
+        println!("tremble {tremble:.3}, moves by {movement:.1} dB");
+        assert!(tremble < 0.01, "{tremble}");
+        assert!(movement > 5.0, "{movement}");
     }
 
     /// How much stronger the upper partials are when the tide is open than when it is closed, in

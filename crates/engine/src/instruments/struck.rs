@@ -283,6 +283,7 @@ mod tests {
 
     use super::{super::InstrumentId, *};
     use crate::{
+        element::Element,
         harmony::Chord,
         instruments::{AnyInstrument, testing::Player},
         test_sound::{Recording, each},
@@ -392,6 +393,28 @@ mod tests {
             }
             let depth = heard.tremble();
             assert!(depth < 0.05, "{id:?}: {depth}");
+        });
+    }
+
+    #[test]
+    fn bell_never_turns_into_a_bare_sine_while_it_is_heard() {
+        let bells = all().filter(|id| id.definition().element == Element::Bells);
+        each(bells, |id| {
+            let mut player = player(id, &[3, 7]);
+            player.strike(69, 100);
+            let strike = player.play(0.3).peak();
+            player.play(0.7);
+            let heard = player.play(0.5);
+            // Rosewood is gone by then.
+            if decibels(heard.peak() / strike) < -15.0 {
+                return;
+            }
+            let note = heard.amplitude(hertz(69));
+            // Nearly all of them lie on notes of the keyboard.
+            let overtones = (70..=108).map(|pitch| heard.amplitude(hertz(pitch)));
+            let share = decibels(overtones.fold(0.0, f32::hypot) / note);
+            println!("{id:?}: {share:.1} dB");
+            assert!(share > -26.0, "{id:?}: {share} dB");
         });
     }
 
