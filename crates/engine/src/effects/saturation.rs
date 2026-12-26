@@ -28,7 +28,12 @@ impl Saturation {
 }
 
 impl Effect for Saturation {
-    fn process(&mut self, _music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
+    fn process(
+        &mut self,
+        _music: &Music,
+        _sidechain: Option<&StereoBlock>,
+        audio: &mut StereoBlock,
+    ) {
         let drive = self.settings.drive;
         for sample in audio.left.iter_mut().chain(&mut audio.right) {
             *sample = round_off(*sample * drive) / drive;

@@ -255,6 +255,11 @@ impl Track {
         self.effects.process(music, &mut self.out);
         self.align.process(&mut self.out);
         self.was_silent = self.out.peak() < SILENT;
+        // The instrument has written to the block, so nobody knows yet that it is empty. The buses
+        // that get it then have nothing to add.
+        if self.was_silent && self.out.is_silent() {
+            self.out.clear();
+        }
         let Some(remaining) = &mut self.fade else {
             return Gain::constant(1.0);
         };
@@ -382,6 +387,16 @@ mod tests {
             ringing += usize::from(track.instrument.get().is_silent());
         }
         assert!(ringing > 20, "the reverb outlasts the note: {ringing}");
+    }
+
+    #[test]
+    fn a_tail_that_is_only_quiet_is_still_passed_on() {
+        let mut track = Track::new(InstrumentId::Rubber, Chance::new(1), &Music::default());
+        track.out.right[5] = SILENT / 10.0;
+        let quiet = track.out.clone();
+        track.finish_block(&Music::default());
+        assert_eq!(track.out, quiet);
+        assert!(track.is_over());
     }
 
     #[test]

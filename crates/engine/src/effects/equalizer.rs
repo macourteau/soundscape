@@ -359,10 +359,11 @@ impl Equalizer {
 }
 
 impl Effect for Equalizer {
-    fn process(&mut self, music: &Music, sidechain: &StereoBlock, audio: &mut StereoBlock) {
+    fn process(&mut self, music: &Music, sidechain: Option<&StereoBlock>, audio: &mut StereoBlock) {
+        let heard = sidechain.unwrap_or(audio);
         let mut moves = false;
         for band in &mut self.bands {
-            moves |= band.set_out(music, sidechain, self.rate);
+            moves |= band.set_out(music, heard, self.rate);
         }
         // Elements are often silent.
         if audio.is_silent() && self.bands.iter().all(|band| band.filter.is_silent()) {
@@ -495,7 +496,7 @@ mod tests {
             let mut music = Music::default();
             let mut heard = Vec::new();
             for mut block in sine(300.0, 4.0) {
-                equalizer.process(&music, &block.clone(), &mut block);
+                equalizer.process(&music, None, &mut block);
                 music.transport = music.transport.after_block();
                 heard.extend(block.left);
             }
@@ -528,7 +529,7 @@ mod tests {
             };
             let mut equalizer = Equalizer::new(settings, Rate::CLOCK);
             let heard = sine(100.0, 1.0).flat_map(|mut block| {
-                equalizer.process(&music, &block.clone(), &mut block);
+                equalizer.process(&music, None, &mut block);
                 block.left
             });
             let heard: Vec<_> = heard.collect();
@@ -636,10 +637,9 @@ mod tests {
                 });
                 let mut equalizer = settings.build(Rate::CLOCK);
                 let peaks = noise(1.0, 2.0).chain(sine(0.0, 80.0)).map(|mut block| {
-                    let sound = block.clone();
                     equalizer
                         .get_mut()
-                        .process(&Music::default(), &sound, &mut block);
+                        .process(&Music::default(), None, &mut block);
                     peak(&[&*block.left, &*block.right].concat())
                 });
                 let peaks: Vec<_> = peaks.collect();
@@ -686,10 +686,14 @@ mod tests {
         };
         let mut equalizer = Equalizer::new(settings, Rate::CLOCK);
         for lead in sine(700.0, 4.0) {
-            equalizer.process(&Music::default(), &lead, &mut StereoBlock::SILENCE.clone());
+            equalizer.process(
+                &Music::default(),
+                Some(&lead),
+                &mut StereoBlock::SILENCE.clone(),
+            );
         }
         let heard = sine(700.0, 1.0).flat_map(|mut block| {
-            equalizer.process(&Music::default(), &block.clone(), &mut block);
+            equalizer.process(&Music::default(), None, &mut block);
             block.left
         });
         let level = level_at(&heard.collect::<Vec<_>>(), 700.0);
@@ -750,7 +754,7 @@ mod tests {
             let mut equalizer = Equalizer::new(settings, Rate::CLOCK);
             let heard = sine(hertz, 4.0).zip(sine(700.0, 4.0));
             let heard = heard.flat_map(|(mut block, lead)| {
-                equalizer.process(&Music::default(), &lead, &mut block);
+                equalizer.process(&Music::default(), Some(&lead), &mut block);
                 block.left
             });
             let heard: Vec<_> = heard.collect();

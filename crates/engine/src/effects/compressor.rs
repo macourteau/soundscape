@@ -169,9 +169,15 @@ pub(crate) fn mean_square(audio: &StereoBlock) -> f32 {
 }
 
 impl Effect for Compressor {
-    fn process(&mut self, _music: &Music, sidechain: &StereoBlock, audio: &mut StereoBlock) {
+    fn process(
+        &mut self,
+        _music: &Music,
+        sidechain: Option<&StereoBlock>,
+        audio: &mut StereoBlock,
+    ) {
+        let heard = sidechain.unwrap_or(audio);
         // Silence has a level too, far below every threshold.
-        let gain = self.next_gain(10.0 * (mean_square(sidechain) + 1e-12).log10());
+        let gain = self.next_gain(10.0 * (mean_square(heard) + 1e-12).log10());
         audio.scale(gain);
     }
 }
@@ -209,7 +215,7 @@ mod tests {
         sound: impl Iterator<Item = StereoBlock>,
     ) -> Vec<f32> {
         let after = sound.map(|mut block| {
-            compressor.process(&Music::default(), &block.clone(), &mut block);
+            compressor.process(&Music::default(), None, &mut block);
             compressor.reduction
         });
         after.collect()

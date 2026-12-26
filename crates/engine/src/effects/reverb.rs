@@ -128,7 +128,12 @@ fn sin_cos(turns: f64) -> [f32; 2] {
 }
 
 impl Effect for Reverb {
-    fn process(&mut self, _music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
+    fn process(
+        &mut self,
+        _music: &Music,
+        _sidechain: Option<&StereoBlock>,
+        audio: &mut StereoBlock,
+    ) {
         let input = self.rate.down(audio);
         let sound: Lines = std::array::from_fn(|l| input[l % 2]);
         let mut sound = self.spread.replace(&sound);

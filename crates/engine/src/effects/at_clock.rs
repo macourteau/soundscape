@@ -68,7 +68,12 @@ impl AtClock {
 }
 
 impl Effect for AtClock {
-    fn process(&mut self, music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
+    fn process(
+        &mut self,
+        music: &Music,
+        _sidechain: Option<&StereoBlock>,
+        audio: &mut StereoBlock,
+    ) {
         let start = music.transport.time();
         let mut converted = StereoBlock::SILENCE;
         self.there.process(start, audio, &mut converted);
