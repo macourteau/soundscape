@@ -202,17 +202,18 @@ pub(super) const PALMED: Definition = Definition {
     effects: &[],
 };
 
-/// The low end of an electric piano: a round tone with a short ring far above it.
+/// The low end of an electric piano: a round tone with a body of low harmonics, and a short ring
+/// three octaves above it.
 pub(super) const LOW_TINES: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
         level: 0.105,
         attack: 0.045,
-        decay: 2.6,
+        decay: 2.0,
         sustain: 0.0,
         release: 0.7,
-        partials: damped(0.9, &[1.0, 0.5, 0.04, 0.3, 0.0, 0.0, 0.3, 0.12]),
-        cutoff: 700.0,
+        partials: damped(0.9, &[1.0, 0.8, 0.3, 0.3, 0.0, 0.0, 0.0, 0.3]),
+        cutoff: 600.0,
         reverb_send: 0.1,
         echo_send: 0.1,
         ..Profile::PLAIN
