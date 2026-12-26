@@ -184,7 +184,7 @@ pub enum InstrumentId {
     Hollow,
     /// Dark air, as from another room.
     NightAir,
-    /// Noise as a thin, high shimmer.
+    /// Noise as a thin, soft shimmer.
     Frost,
     /// A drone with breath around it, like that of a bottle.
     BlownBottle,

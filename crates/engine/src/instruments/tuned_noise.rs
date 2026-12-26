@@ -26,14 +26,15 @@ const DRIFT: Drift = Drift {
     ..Drift::NONE
 };
 
-/// Air that carries a hint of the chord.
+/// Air that carries a hint of the chord. Its upper octaves are weak, because they are heard as hiss
+/// and not as notes.
 pub(super) const AIRY: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
         level: 0.123,
         attack: 5.0,
         release: 6.0,
-        partials: bands([(1.0, 1.0), (2.0, 0.8), (4.0, 0.5), (8.0, 0.3)], NO_BANDS),
+        partials: bands([(1.0, 1.0), (2.0, 0.8), (4.0, 0.4), (8.0, 0.1)], NO_BANDS),
         cutoff: 1800.0,
         motion: 0.5,
         motion_time: 24.0,
@@ -106,15 +107,19 @@ pub(super) const AEOLIAN: Definition = Definition {
     effects: &[],
 };
 
-/// A thin shimmer high above everything else.
+/// A thin shimmer an octave above the other tones. It has no glare, because what lies above 2 kHz is
+/// faint.
 pub(super) const FROST: Definition = Definition {
     element: Element::TunedNoise,
     profile: Profile {
-        level: 0.101,
+        level: 0.094,
         attack: 6.0,
         release: 7.0,
-        partials: bands(NO_BANDS, [(1.0, 0.05), (2.0, 0.3), (4.0, 1.0), (8.0, 0.5)]),
-        cutoff: 3500.0,
+        partials: bands(
+            NO_BANDS,
+            [(1.0, 0.05), (2.0, 1.0), (4.0, 0.85), (8.0, 0.06)],
+        ),
+        cutoff: 2400.0,
         motion: 0.4,
         motion_time: 24.0,
         width: 1.0,
@@ -261,11 +266,32 @@ impl Instrument for TunedNoise {
 
 #[cfg(test)]
 mod tests {
+    use super::Profile;
     use crate::{
+        audio::SAMPLE_RATE,
         harmony::{Chord, PitchClass},
         instruments::{InstrumentId, testing::Player},
-        test_sound::Recording,
+        test_sound::{Recording, spectrum},
     };
+
+    /// Power of a sound from one frequency to another.
+    fn power(heard: &Recording, low: f64, high: f64) -> f64 {
+        const LENGTH: usize = 1 << 14;
+        let bin = |hertz: f64| (hertz * LENGTH as f64 / f64::from(SAMPLE_RATE)) as usize;
+        let parts = heard.left.as_chunks::<LENGTH>().0.iter();
+        parts
+            .map(|part| spectrum(part)[bin(low)..bin(high)].iter().sum::<f64>())
+            .sum()
+    }
+
+    /// A long stretch of an instrument that has reached its level.
+    fn stretch(id: InstrumentId, change: impl Fn(&mut Profile)) -> Recording {
+        let mut player = Player::new(id);
+        change(&mut player.profile);
+        player.press(60);
+        player.play(15.0);
+        player.play(120.0)
+    }
 
     /// Mean amplitude of the bands of some notes, given as semitones above A in several octaves.
     fn level(heard: &Recording, semitones: &[u8]) -> f32 {
@@ -314,5 +340,20 @@ mod tests {
         let outside = level(&heard, &[2, 9]);
         let ratio = inside / outside;
         assert!((1.5..6.0).contains(&ratio), "{ratio}");
+    }
+
+    #[test]
+    fn little_is_left_above_two_kilohertz() {
+        // Airy hisses there, and Frost glares, most of all in the bright scene that it is for.
+        for (id, brightness, limit) in [
+            (InstrumentId::Airy, 0.5, -26.0),
+            (InstrumentId::Frost, 0.8, -24.0),
+        ] {
+            let heard = stretch(id, |profile| profile.brightness = brightness);
+            let share = power(&heard, 2000.0, 20_000.0) / power(&heard, 20.0, 20_000.0);
+            let share = 10.0 * share.log10();
+            println!("{id:?}: {share:.1} dB");
+            assert!(share < limit, "{id:?}: {share} dB");
+        }
     }
 }
