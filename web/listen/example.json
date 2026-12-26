@@ -1,0 +1,47 @@
+{
+  "title": "Example of a listening session",
+  "intro": "Three blocks that show what a session can hold. Close your eyes and use the keys.",
+  "blocks": [
+    {
+      "id": "drums",
+      "title": "Two builds",
+      "listen": "The same scene before and after the drums began to mark the bars. Which would you rather work to?",
+      "scene": "pulse",
+      "seed": 1,
+      "start": "2:00",
+      "versions": [
+        { "id": "before", "name": "Before", "build": "fb1b45e" },
+        { "id": "after", "name": "After", "build": "3888c34" }
+      ]
+    },
+    {
+      "id": "bells",
+      "title": "Instruments of one element",
+      "listen": "Bells on the same notes. Listen to them alone, then in the mix. Is any of them in the way?",
+      "scene": "glass",
+      "seed": 1,
+      "start": "2:00",
+      "build": "098af96",
+      "element": "bells",
+      "view": "alone",
+      "versions": [
+        { "id": "smallGlass", "name": "Small glass", "instrument": "smallGlass" },
+        { "id": "bronze", "name": "Bronze", "instrument": "bronze" }
+      ]
+    },
+    {
+      "id": "reverb",
+      "title": "How much reverb",
+      "listen": "Which amount of reverb suits the music best?",
+      "seed": 2,
+      "start": "1:00",
+      "build": "098af96",
+      "hiddenPair": true,
+      "versions": [
+        { "id": "less", "name": "300 of 1000", "changes": [{ "set": { "reverb": 300 } }] },
+        { "id": "middle", "name": "500 of 1000", "changes": [{ "set": { "reverb": 500 } }] },
+        { "id": "more", "name": "700 of 1000", "changes": [{ "set": { "reverb": 700 } }] }
+      ]
+    }
+  ]
+}

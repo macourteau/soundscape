@@ -1,0 +1,206 @@
+/* As on the page itself, nothing moves because something else changed. */
+
+:root {
+  --ground: light-dark(#f2f5f4, #161c1b);
+  --ink: light-dark(#1b2422, #e0e8e6);
+  --soft: light-dark(#53605d, #a3b1ae);
+  --line: light-dark(#c3cecb, #3c4947);
+  --on: light-dark(#1f5c55, #8fd0c5);
+  --heard: light-dark(#dbe9e6, #243532);
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.2rem 3rem;
+  background: var(--ground);
+  color: var(--ink);
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+h2 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+p {
+  max-width: 44rem;
+  margin: 0.3rem 0 0.8rem;
+}
+
+section,
+main {
+  margin-top: 1.5rem;
+  padding-top: 1.2rem;
+  border-top: 1px solid var(--line);
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  padding: 0.35rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+button:disabled {
+  color: var(--soft);
+  cursor: default;
+}
+
+button[aria-pressed='true'],
+button[aria-current='true'] {
+  border-color: var(--on);
+  background: var(--on);
+  color: var(--ground);
+}
+
+:focus-visible {
+  outline: 2px solid var(--on);
+  outline-offset: 2px;
+}
+
+input[type='text'] {
+  min-width: 0;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+}
+
+input[type='range'] {
+  width: 7rem;
+  accent-color: var(--on);
+  vertical-align: middle;
+}
+
+nav,
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.play {
+  width: 5rem;
+}
+
+.time {
+  width: 3.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.listen {
+  min-height: 3rem;
+}
+
+.status {
+  height: 1.5rem;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.versions {
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.versions li {
+  display: grid;
+  grid-template-columns: 3rem auto auto 1fr;
+  align-items: center;
+  gap: 0.2rem 0.8rem;
+  padding: 0.4rem 0.5rem 0.2rem;
+  border-radius: 8px;
+}
+
+.versions .heard {
+  background: var(--heard);
+}
+
+.versions .letter {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+
+.verdicts {
+  display: flex;
+  gap: 0.3rem;
+}
+
+/* Keeps its line while the key is hidden. */
+.key {
+  grid-column: 2 / -1;
+  min-height: 1.4rem;
+  color: var(--soft);
+  font-size: 0.9rem;
+}
+
+.whole {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+
+.whole input {
+  flex: 1;
+}
+
+[role='status'] {
+  min-height: 1.5rem;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr));
+  gap: 0.3rem 1.5rem;
+}
+
+dl div {
+  display: grid;
+  grid-template-columns: 9rem 1fr;
+}
+
+dd {
+  margin: 0;
+}
+
+kbd {
+  margin-right: 0.3rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+footer {
+  margin-top: 1.5rem;
+  color: var(--soft);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
