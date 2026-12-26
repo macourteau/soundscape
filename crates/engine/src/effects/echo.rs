@@ -139,7 +139,7 @@ impl Echo {
 }
 
 impl Effect for Echo {
-    fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
+    fn process(&mut self, music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
         let wanted = self.settings.interval.frames(music.transport.tempo());
         if self.incoming.is_none() && wanted != self.distance {
             self.incoming = Some((wanted, CROSSFADE));
@@ -182,7 +182,7 @@ mod tests {
             lean,
         });
         for mut silence in sine(0.0, 1.1) {
-            echo.process(music, &mut silence);
+            echo.process(music, &StereoBlock::SILENCE, &mut silence);
         }
         echo
     }
@@ -197,7 +197,7 @@ mod tests {
                 left: [level; BLOCK].into(),
                 right: [level; BLOCK].into(),
             };
-            echo.process(&music, &mut audio);
+            echo.process(&music, &StereoBlock::SILENCE, &mut audio);
             audio.peak()
         });
         peaks.collect()
@@ -239,7 +239,7 @@ mod tests {
     ) -> Recording {
         let mut heard = Recording::default();
         for mut block in sound {
-            echo.process(music, &mut block);
+            echo.process(music, &StereoBlock::SILENCE, &mut block);
             heard.left.extend(block.left);
             heard.right.extend(block.right);
         }
@@ -301,7 +301,7 @@ mod tests {
         let click = noise(1.0, 0.1).chain(sine(0.0, 2.0));
         let heard: Vec<_> = click
             .flat_map(|mut block| {
-                echo.process(&at(tempo), &mut block);
+                echo.process(&at(tempo), &StereoBlock::SILENCE, &mut block);
                 block.left
             })
             .collect();
@@ -328,7 +328,7 @@ mod tests {
         let mut echo = echo(NoteValue::Quarter, &at(Tempo::MIN));
         for (step, mut block) in noise(1.0, 20.0).enumerate() {
             let bpm = if step / 600 % 2 == 0 { 30 } else { 120 };
-            echo.process(&at(Tempo::from_bpm(bpm)), &mut block);
+            echo.process(&at(Tempo::from_bpm(bpm)), &StereoBlock::SILENCE, &mut block);
             // The filters of the rate conversion can overshoot a little.
             assert!(block.peak() <= 1.5 / (1.0 - FEEDBACK));
         }

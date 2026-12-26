@@ -12,7 +12,7 @@ use crate::{
 /// Settings of [`EffectSettings::Compressor`](super::EffectSettings::Compressor).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CompressorSettings {
-    /// The level in decibels above which sound is reduced: the mean square of both channels, so a
+    /// The level in decibels above which sound is reduced, that of the sound listened to: the mean square of both channels, so a
     /// full-scale sine has -3. Tones below about 200 Hz read up to 3 dB higher, because a block is
     /// shorter than their cycle and the release holds its loudest part.
     pub threshold: f32,
@@ -30,8 +30,8 @@ pub struct CompressorSettings {
 
 /// The effect.
 ///
-/// Both channels share one gain, so the image does not move. It is chosen from the sound that comes
-/// in, once per block, and runs in a straight line in between. All smoothing is in decibels and
+/// Both channels share one gain, so the image does not move. It is chosen from the sound that the
+/// effect listens to, once per block, and runs in a straight line in between. All smoothing is in decibels and
 /// comes after the curve: a sound that only just passes the threshold is reduced as slowly as a
 /// loud one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,8 +105,8 @@ fn level(audio: &StereoBlock) -> f32 {
 }
 
 impl Effect for Compressor {
-    fn process(&mut self, _music: &Music, audio: &mut StereoBlock) {
-        self.follow(level(audio));
+    fn process(&mut self, _music: &Music, sidechain: &StereoBlock, audio: &mut StereoBlock) {
+        self.follow(level(sidechain));
         let gain = Gain {
             from: self.gain,
             to: amplitude(self.settings.make_up - self.reduction),
@@ -151,7 +151,7 @@ mod tests {
         sound: impl Iterator<Item = StereoBlock>,
     ) -> Vec<f32> {
         let after = sound.map(|mut block| {
-            compressor.process(&Music::default(), &mut block);
+            compressor.process(&Music::default(), &block.clone(), &mut block);
             compressor.reduction
         });
         after.collect()

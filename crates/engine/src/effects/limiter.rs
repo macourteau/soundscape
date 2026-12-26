@@ -66,7 +66,7 @@ impl Limiter {
 }
 
 impl Effect for Limiter {
-    fn process(&mut self, _music: &Music, audio: &mut StereoBlock) {
+    fn process(&mut self, _music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
         let LimiterSettings { boost, ceiling, .. } = self.settings;
         let newest = (ceiling / (boost * audio.peak())).min(1.0);
         let limited = Gain {

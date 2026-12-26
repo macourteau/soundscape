@@ -69,7 +69,7 @@ impl LongEcho {
 }
 
 impl Effect for LongEcho {
-    fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
+    fn process(&mut self, music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
         if let Some(phrase) = music.long_echo
             && self.phrase != Some(phrase)
         {
@@ -145,7 +145,7 @@ mod tests {
         let mut heard = Recording::default();
         let silence = iter::repeat(StereoBlock::SILENCE);
         for mut block in sound.chain(silence).take(seconds * SECOND / BLOCK) {
-            echo.process(music, &mut block);
+            echo.process(music, &StereoBlock::SILENCE, &mut block);
             heard.left.extend(block.left);
             heard.right.extend(block.right);
         }

@@ -2,11 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::routing::{BusId, Destination, PerBus, Routing, RoutingLoop};
+use super::routing::{BusId, Destination, PerBus, Route, Routing, RoutingLoop};
 use crate::{
     audio::{Gain, Rate, StereoBlock},
     dsp::StereoDelay,
-    effects::{EffectChain, total_latency},
+    effects::{EffectChain, latency_before, total_latency},
     music::Music,
 };
 
@@ -15,7 +15,7 @@ use crate::{
 /// Where paths of different latency meet, the earlier ones are delayed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Buses {
-    /// In processing order: a bus only feeds later ones.
+    /// In processing order: a bus is only fed by earlier ones, and only listens to those.
     list: Vec<Bus>,
     /// Where each one is in that order.
     places: PerBus<usize>,
@@ -49,8 +49,22 @@ struct Bus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Send {
     to: usize,
+    /// The effect slot there that listens to it. Without one, it becomes a part of what the bus
+    /// plays.
+    listener: Option<usize>,
     level: f32,
     align: StereoDelay,
+}
+
+/// Every effect of a bus that listens to another one: its slot, that bus, and how many samples later
+/// than the input of the bus it hears its own sound.
+fn listeners(route: &Route, rate: Rate) -> impl Iterator<Item = (usize, BusId, usize)> {
+    let slots = route.effects.iter().enumerate();
+    slots.flat_map(move |(slot, settings)| {
+        let late = latency_before(route.effects, slot, rate);
+        let heard = settings.listens_to.iter();
+        heard.map(move |&source| (slot, source, late))
+    })
 }
 
 impl Buses {
@@ -69,10 +83,15 @@ impl Buses {
         // How late the input of each bus is, and its output. The order makes sure that the input is
         // final when the output is computed.
         let mut inputs = PerBus::all(track_latency);
-        let mut outputs = PerBus::all(0);
+        let mut outputs = PerBus::all(0_usize);
         let mut master = track_latency;
         for &id in &order {
             let route = (routing.bus)(id);
+            // An effect that hears another bus before its own sound can wait for it. The other way
+            // round, all that the bus plays has to.
+            for (_, source, late) in listeners(&route, rate) {
+                inputs[id] = inputs[id].max(outputs[source].saturating_sub(late));
+            }
             let output = inputs[id] + total_latency(route.effects, rate);
             outputs[id] = output;
             for &(to, _) in route.sends {
@@ -89,8 +108,21 @@ impl Buses {
             let output = outputs[id];
             let sends = route.sends.iter().map(|&(to, level)| Send {
                 to: places[to],
+                listener: None,
                 level,
                 align: StereoDelay::new(inputs[to] - output),
+            });
+            let later = order[places[id] + 1..].iter();
+            let sidechains = later.flat_map(|&to| {
+                let route = (routing.bus)(to);
+                let heard = listeners(&route, rate).filter(|&(_, source, _)| source == id);
+                let sends = heard.map(|(slot, _, late)| Send {
+                    to: places[to],
+                    listener: Some(slot),
+                    level: 1.0,
+                    align: StereoDelay::new(inputs[to] + late - output),
+                });
+                sends.collect::<Vec<_>>()
             });
             let (destination, arrival) = match route.destination {
                 Destination::Bus(to) => (Some(places[to]), inputs[to]),
@@ -100,7 +132,7 @@ impl Buses {
                 id,
                 align_tracks: StereoDelay::new(inputs[id] - track_latency),
                 effects: EffectChain::new(route.effects, rate),
-                sends: sends.collect(),
+                sends: sends.chain(sidechains).collect(),
                 destination,
                 align: StereoDelay::new(arrival - output),
                 tracks: StereoBlock::SILENCE,
@@ -127,6 +159,7 @@ impl Buses {
         for bus in &mut self.list {
             bus.tracks.silence(samples);
             bus.input.silence(samples);
+            bus.effects.start_block(samples);
         }
     }
 
@@ -151,7 +184,11 @@ impl Buses {
                 let mut copy = bus.out.clone();
                 send.align.process(&mut copy);
                 let to = &mut later[send.to - place - 1];
-                to.input.add(&copy, Gain::constant(send.level));
+                let heard_by = match send.listener {
+                    None => &mut to.input,
+                    Some(slot) => to.effects.sidechain_mut(slot).expect("the slot listens"),
+                };
+                heard_by.add(&copy, Gain::constant(send.level));
             }
             bus.align.process(&mut bus.out);
             match bus.destination {

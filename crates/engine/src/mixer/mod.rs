@@ -21,7 +21,7 @@ use crate::{
     chance::Chance,
     dsp::Glide,
     echo::{LongEcho, ShortEcho},
-    effects::{EffectChain, total_latency},
+    effects::{EffectChain, SlotSettings, total_latency},
     element::{Element, PerElement},
     event::{Event, TimedEvent},
     instruments::InstrumentId,
@@ -77,6 +77,12 @@ impl Mixer {
         routing: &Routing,
         rate: Rate,
     ) -> Self {
+        let definitions = InstrumentId::ALL.map(InstrumentId::definition);
+        let alone = definitions.iter().flat_map(|definition| definition.effects);
+        assert!(
+            !alone.chain(routing.master).any(SlotSettings::is_listening),
+            "only the effects of a bus can listen to others"
+        );
         let buses =
             Buses::new(routing, Track::latency(rate), rate).expect("the wiring has no loop");
         let bass = Glide::at(has_bass(controls));
@@ -376,7 +382,7 @@ mod tests {
     };
     use crate::{
         echo::Repeats,
-        effects::{EchoSettings, EffectSettings, LimiterSettings, NoteValue, SlotSettings},
+        effects::{EchoSettings, EffectSettings, LimiterSettings, NoteValue, ReverbSettings},
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
         instruments::InstrumentSet,
@@ -865,20 +871,85 @@ mod tests {
         })
     }
 
+    /// Far below its ceiling, a limiter does nothing but look ahead.
+    const AHEAD: SlotSettings = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
+        boost: 1.0,
+        ceiling: 1_000.0,
+        release: 1.0,
+    }));
+
+    /// A route to the master.
+    const fn to_master(effects: &'static [SlotSettings], sends: &'static [(BusId, f32)]) -> Route {
+        Route {
+            effects,
+            destination: Destination::Master,
+            sends,
+        }
+    }
+
+    const PADS: BusId = BusId::Element(Element::Pads);
+    const LEADS: BusId = BusId::Element(Element::Leads);
+
+    #[test]
+    fn what_an_effect_listens_to_is_in_step_to_the_sample() {
+        /// Takes away what it hears. Only a sound that is the same to the sample leaves nothing.
+        const WITHOUT: SlotSettings =
+            SlotSettings::only(EffectSettings::Without).listening_to(&[LEADS]);
+        const REVERB: SlotSettings = SlotSettings::only(EffectSettings::Reverb(ReverbSettings {
+            low_decay: 1.0,
+            decay: 1.0,
+            high_decay: 0.5,
+        }));
+
+        /// The drone feeds the pads and the leads, and the pads listen to the leads.
+        const fn wire(
+            id: BusId,
+            leads: &'static [SlotSettings],
+            pads: &'static [SlotSettings],
+        ) -> Route {
+            match id {
+                DRONE => to_master(&[], &[(PADS, 1.0), (LEADS, 1.0)]),
+                LEADS => to_master(leads, &[]),
+                PADS => to_master(pads, &[]),
+                _ => to_master(&[], &[]),
+            }
+        }
+        // The one that listens is early, late or both, and another chain has to run at the rate of
+        // the clock.
+        let wirings: [fn(BusId) -> Route; 6] = [
+            |id| wire(id, &[], &[WITHOUT]),
+            |id| wire(id, &[AHEAD], &[WITHOUT]),
+            |id| wire(id, &[], &[AHEAD, WITHOUT]),
+            |id| wire(id, &[AHEAD, AHEAD], &[AHEAD, WITHOUT, AHEAD]),
+            |id| wire(id, &[], &[AHEAD, WITHOUT, REVERB]),
+            |id| wire(id, &[AHEAD], &[WITHOUT, REVERB]),
+        ];
+        for hertz in [Rate::LOWEST, 44_100, 48_000, Rate::HIGHEST] {
+            let rate = Rate::new(hertz).expect("a rate in the range");
+            for (case, bus) in wirings.into_iter().enumerate() {
+                let mut desk = Desk::at_rate(1000, rate);
+                let full = Amount::try_from(1000).expect("a valid amount");
+                let full = LevelRange::new(full, full).expect("a valid range");
+                desk.controls.levels = PerElement::from_fn(|_| full);
+                let routing = Routing { bus, master: &[] };
+                let chance = Chance::new(1);
+                desk.mixer =
+                    Mixer::with_routing(chance, &desk.controls, SampleTime(0), &routing, rate);
+                desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+                assert!(desk.listen(2, LEADS) > 0.05);
+                let left = desk.listen(1, PADS);
+                assert!(left <= 0.0, "case {case} at {hertz} Hz: {left}");
+            }
+        }
+    }
+
     #[test]
     fn effects_that_look_ahead_leave_everything_in_step() {
-        // Far below its ceiling, a limiter does nothing but look ahead.
-        const AHEAD: SlotSettings = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
-            boost: 1.0,
-            ceiling: 1_000.0,
-            release: 1.0,
-        }));
         const ECHO: SlotSettings = SlotSettings::only(EffectSettings::Echo(EchoSettings {
             interval: NoteValue::Eighth,
             feedback: 0.5,
             lean: 0.0,
         }));
-        const PADS: BusId = BusId::Element(Element::Pads);
 
         /// The drone reaches the master directly, through the echo, and through the reverb, which
         /// the echo feeds as well. The pads' bus serves as a group for the echo.

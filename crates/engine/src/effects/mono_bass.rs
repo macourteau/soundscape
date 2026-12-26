@@ -28,7 +28,7 @@ impl MonoBass {
 }
 
 impl Effect for MonoBass {
-    fn process(&mut self, _music: &Music, audio: &mut StereoBlock) {
+    fn process(&mut self, _music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
         for (left, right) in audio.left.iter_mut().zip(&mut audio.right) {
             let middle = f32::midpoint(*left, *right);
             let side = (*left - *right) * 0.5;
