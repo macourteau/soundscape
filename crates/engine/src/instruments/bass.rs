@@ -158,21 +158,22 @@ pub(super) const REEDY: Definition = Definition {
     effects: &[],
 };
 
-/// A double bass, plucked: long and woody. The fifth harmonic is missing because the string is
-/// plucked at a fifth of its length.
+/// A double bass, plucked: long and woody. As in the real one, whose body is small for its lowest
+/// notes, the octave is stronger than the note itself, and it stays while the pluck above it is gone
+/// at once. The fifth harmonic is missing because the string is plucked at a fifth of its length.
 pub(super) const UPRIGHT: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0885,
-        attack: 0.05,
-        decay: 2.6,
+        level: 0.0695,
+        attack: 0.045,
+        decay: 2.1,
         sustain: 0.0,
         release: 0.6,
-        partials: damped(0.6, &[1.0, 0.9, 0.55, 0.28, 0.0, 0.12, 0.12, 0.08]),
-        cutoff: 340.0,
-        resonance: 0.8,
-        sweep: 0.8,
-        sweep_time: 0.3,
+        partials: damped(0.5, &[1.0, 1.4, 0.35, 0.15, 0.0, 0.2, 0.1, 0.1]),
+        cutoff: 220.0,
+        resonance: 1.3,
+        sweep: 1.2,
+        sweep_time: 0.08,
         reverb_send: 0.08,
         echo_send: 0.05,
         ..Profile::PLAIN
@@ -282,6 +283,7 @@ const fn damped(step: f32, levels: &[f32]) -> [Partial; PARTIALS] {
 #[cfg(test)]
 mod tests {
     use crate::{
+        audio::SAMPLE_RATE,
         element::Element,
         instruments::{InstrumentSet, testing::Player},
         test_sound::each,
@@ -300,6 +302,22 @@ mod tests {
             println!("{id:?}: {upper:.2}");
             // Small speakers play the harmonics, from which the ear completes the note.
             assert!((0.2..2.0).contains(&upper), "{id:?}: {upper}");
+        });
+    }
+
+    #[test]
+    fn plucked_basses_are_soon_at_their_height() {
+        let plucked = InstrumentSet::all_for(Element::Bass).iter();
+        let plucked = plucked.filter(|id| id.definition().profile.sustain <= 0.0);
+        each(plucked, |id| {
+            let mut player = Player::new(id);
+            player.press(38);
+            let heard = player.play(1.0);
+            let nearly = heard.peak() * 0.9;
+            let there = heard.left.iter().position(|sample| sample.abs() > nearly);
+            let seconds = there.expect("it has a peak") as f32 / SAMPLE_RATE as f32;
+            println!("{id:?}: {seconds:.3} s");
+            assert!(seconds < 0.1, "{id:?}: {seconds} s");
         });
     }
 }
