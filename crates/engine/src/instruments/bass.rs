@@ -246,7 +246,9 @@ pub(super) const WARM_SUB: Definition = Definition {
     effects: &[],
 };
 
-/// A square wave under a low filter.
+/// Like a stopped organ pipe in the bass: the third harmonic, which comes and goes, and little
+/// above it. A whole square wave would have a strong fifth and seventh, which sound as a major third
+/// and a flat seventh over every chord.
 pub(super) const HOLLOW: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
@@ -255,12 +257,12 @@ pub(super) const HOLLOW: Definition = Definition {
         decay: 2.0,
         sustain: 0.75,
         release: 1.8,
-        partials: harmonics(&[
-            1.0, 0.0, 0.33, 0.0, 0.2, 0.0, 0.14, 0.0, 0.11, 0.0, 0.09, 0.0, 0.08, 0.0, 0.07,
-        ]),
+        partials: harmonics(&[1.0, 0.0, 0.36, 0.0, 0.05, 0.0, 0.03]),
+        narrowing: 0.35,
         cutoff: 400.0,
         sweep: 0.4,
         sweep_time: 1.5,
+        motion_time: 18.0,
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
@@ -289,6 +291,9 @@ mod tests {
         test_sound::each,
     };
 
+    /// The lowest D of a double bass with an extension, in hertz.
+    const D: f64 = 73.4;
+
     #[test]
     fn basses_are_in_the_middle_and_reach_above_the_lowest_range() {
         each(InstrumentSet::all_for(Element::Bass).iter(), |id| {
@@ -297,11 +302,27 @@ mod tests {
             player.play(0.2);
             let heard = player.play(1.0);
             assert!(heard.left == heard.right, "{id:?}");
-            let harmonics = (2..=8).map(|n| heard.amplitude(73.4 * f64::from(n)));
-            let upper = harmonics.fold(0.0, f32::hypot) / heard.amplitude(73.4);
+            let harmonics = (2..=8).map(|n| heard.amplitude(D * f64::from(n)));
+            let upper = harmonics.fold(0.0, f32::hypot) / heard.amplitude(D);
             println!("{id:?}: {upper:.2}");
             // Small speakers play the harmonics, from which the ear completes the note.
             assert!((0.2..2.0).contains(&upper), "{id:?}: {upper}");
+        });
+    }
+
+    #[test]
+    fn no_bass_adds_a_third_or_a_seventh_to_the_chord() {
+        // The fifth harmonic is a major third, also under a minor chord, and the seventh lies a
+        // third of a semitone below a minor seventh. The ear is about 20 dB more sensitive there
+        // than at the note itself.
+        each(InstrumentSet::all_for(Element::Bass).iter(), |id| {
+            let mut player = Player::new(id);
+            player.press(38);
+            player.play(0.05);
+            let heard = player.play(0.5);
+            let [third, seventh] = [5.0, 7.0].map(|n| heard.amplitude(n * D) / heard.amplitude(D));
+            println!("{id:?}: {third:.3} {seventh:.3}");
+            assert!(third < 0.1 && seventh < 0.04, "{id:?}: {third} {seventh}");
         });
     }
 
