@@ -38,7 +38,7 @@ async function open(page: Page): Promise<void> {
   await expect(page.getByText(/Slowest engine: \d+/)).toBeVisible({ timeout: 60_000 });
 }
 
-test('the keyboard alone does everything', async ({ page }) => {
+test('the keyboard alone does everything', ONE_BROWSER, async ({ page }) => {
   await open(page);
   const { keyboard } = page;
   await keyboard.press('Space');
