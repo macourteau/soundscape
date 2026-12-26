@@ -42,11 +42,11 @@ const CHANGING: [Element; 7] = [
     Element::Noise,
 ];
 
-/// How often an instrument is chosen, next to the others that could be. The rarer ones are good to
-/// hear now and then, but not as often as the rest.
+/// How often an instrument is chosen, next to the others that could be. A rarer one is good to hear
+/// now and then, but not as often as the rest.
 const fn weight(instrument: InstrumentId) -> usize {
     match instrument {
-        InstrumentId::SingingBowl | InstrumentId::Upright => 1,
+        InstrumentId::SingingBowl => 1,
         _ => 3,
     }
 }
@@ -433,7 +433,7 @@ mod tests {
     use crate::scenes::{Course, Scene};
 
     /// The rarer instruments: a third as common as the others.
-    const RARE: [InstrumentId; 2] = [InstrumentId::Upright, InstrumentId::SingingBowl];
+    const RARE: [InstrumentId; 1] = [InstrumentId::SingingBowl];
 
     const fn part(instrument: InstrumentId) -> Part {
         Part {

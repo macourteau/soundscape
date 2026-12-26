@@ -91,7 +91,8 @@ impl Effect for LongEcho {
             return;
         };
         let ends = music.long_echo.is_none();
-        let distance = repeats.delay as usize / FRAME;
+        // Rounded once for each repeat, so that later ones are not further off.
+        let distance = |number| (number * repeats.delay as usize + FRAME / 2) / FRAME;
         let early = self.settings.early();
         let levels = &self.settings.levels[..usize::from(repeats.count)];
 
@@ -99,7 +100,7 @@ impl Effect for LongEcho {
         self.rate.process(&mut sound, |frame| {
             // Read before writing, because the longest distance is the whole memory.
             let repeats = levels.iter().zip(1..).map(|(level, number)| {
-                let index = self.position + CAPACITY + early - number * distance;
+                let index = self.position + CAPACITY + early - distance(number);
                 level * f32::from(self.memory[index % CAPACITY])
             });
             let heard: f32 = repeats.sum();

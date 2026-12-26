@@ -6,6 +6,10 @@ use crate::{
     event::{Note, NoteId},
 };
 
+/// What is left of a note once it has given way. This tail rings on under the next note without
+/// adding much to its level.
+const TAIL: f32 = 0.2;
+
 /// What one voice plays: a note and its level over time.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(super) struct HeldNote {
@@ -38,13 +42,11 @@ impl HeldNote {
         }
     }
 
-    /// Lets the note give way to one with this attack, released or not.
-    ///
-    /// It is almost gone after twice the attack. The two are then never more than 1.5 dB louder or
-    /// quieter together than the one before and the one after.
-    pub(super) fn give_way(&mut self, attack: f32) {
+    /// Lets the note give way to another one, released or not. It falls to its tail within this many
+    /// seconds.
+    pub(super) fn give_way(&mut self, seconds: f32) {
         self.id = None;
-        self.envelope.give_way(2.0 * attack);
+        self.envelope.give_way(seconds, TAIL);
     }
 
     /// Whether the note is giving way and still sounds.

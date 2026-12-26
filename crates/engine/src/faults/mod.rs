@@ -38,12 +38,14 @@ use scenario::{Part, Stretch};
 /// What can be wrong with a sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Kind {
-    /// A tone trembles 4 to 16 times a second, in shares of its level up and down.
+    /// A tone trembles 4 to 24 times a second, in shares of its level up and down.
     Trill,
     /// The same in the whole mix, where it is harder to hear.
     MixTrill,
-    /// A tone that rings on falls suddenly, because an echo or the reverb cancels it, in decibels.
+    /// A tone that rings on falls suddenly, because an echo or another note cancels it, in decibels.
     Cancelled,
+    /// The same on both sides at once, because the reverb cancels it.
+    CancelledInRoom,
     /// A tone falls suddenly without the end of a note, in decibels.
     Dropped,
     /// A note is much louder together with the end of the one before than either of them alone, in
@@ -75,8 +77,11 @@ impl Kind {
             // The echo of a bell that was heard to break off takes 5 to 13 dB from its tones. Basses
             // with hardly any echo lose 1 dB.
             Self::Cancelled => 3.5,
-            // Tones that beat slowly fall by up to 10 dB in 0.1 seconds.
-            Self::Dropped => 11.0,
+            // The reverb comes back at any place in the cycle and at a different one on each side, as
+            // in a room. In one ear it takes up to 15 dB for a third of a second, and seldom as much
+            // from both: once more than 9 dB in 3,200 random pieces.
+            // Tones that beat slowly fall by up to 10 dB in 0.1 seconds. The room takes as much.
+            Self::Dropped | Self::CancelledInRoom => 11.0,
             // Two notes of the same strength have 3 dB more than one. Basses that were heard to
             // jump have 2.3 to 5 dB. The master with every element at its maximum, which was heard
             // as ducking, takes 1.6 to 4 dB at once, and in the built-in scenes nothing.
@@ -246,8 +251,11 @@ impl Place<'_> {
     fn measure_part(self, part: &Part, silent: f64) -> Vec<Finding> {
         let mut findings = vec![self.click(&part.dry)];
         if let Some(halves) = &part.halves {
-            for (at, pitch) in self.stretch.onsets(part.element) {
-                if let Some(overlap) = overlap::overlap(&part.dry, halves, at) {
+            let onsets = self.stretch.onsets(part.element);
+            for &(at, pitch) in &onsets {
+                let mut later = onsets.iter().map(|&(later, _)| later);
+                let next = later.find(|&later| later > at).unwrap_or(f64::MAX);
+                if let Some(overlap) = overlap::overlap(&part.dry, halves, at, next) {
                     let hertz = Tuning::EQUAL.frequency(pitch, PitchClass::C);
                     // Whatever a slow swell consists of, it is not a jump.
                     let amount = overlap.excess.min(overlap.rise - 1.0);
@@ -293,14 +301,17 @@ impl Place<'_> {
         };
         let tones = tones.iter().flatten().filter(|tone| is_tone(tone));
         let findings = tones.filter_map(|tone| {
-            let tremor = trill::tremor(&tone.stereo(), floor / ear(tone.hertz))?;
+            let tremor = trill::tremor(tone.hertz, &tone.stereo(), floor / ear(tone.hertz))?;
             // Breath around a tone is meant to waver. How deeply follows from how strong it is. The
-            // tones of tuned noise are noise themselves.
+            // tones of tuned noise are noise themselves. In a band that goes on beyond what is heard
+            // as one tone, they are breath too. In a narrow one they are faulty. Its strength is taken
+            // from what was measured, so it is compared with that.
             let breath = match self.element {
-                Some(Element::TunedNoise) => 0.0,
-                _ => ((1.0 - tone.lines).max(0.0) / tone.lines).sqrt(),
+                Some(Element::TunedNoise) => tone.beyond,
+                _ => 1.0 - tone.lines,
             };
-            let depth = if tremor.depth > breath {
+            let breath = (breath.max(0.0) / (1.0 - breath).max(1e-9)).sqrt();
+            let depth = if tremor.measured > breath {
                 tremor.depth
             } else {
                 0.0
@@ -317,6 +328,7 @@ impl Place<'_> {
     fn drops(self, part: &Part, tones: &[Vec<Tone>], floor: f64) -> Vec<Finding> {
         let mut findings = Vec::new();
         let dry = Tones::new(&part.dry);
+        let echoed = Tones::new(&part.echoed);
         // The notes of others do not ring out, and they have no echoes.
         let rings = matches!(
             part.element,
@@ -329,10 +341,13 @@ impl Place<'_> {
                 self.finding(kind, tone.start + drop.at, Some(tone.hertz), drop.depth)
             };
             if rings {
-                for (levels, source) in tone.ways().iter().zip(source.ways()) {
+                let echoed = echoed.again(tone);
+                for (levels, source) in echoed.ways().iter().zip(source.ways()) {
                     let drop = drop::drop_beside(levels, &source, floor);
                     findings.extend(drop.map(|drop| of_kind(Kind::Cancelled, drop)));
                 }
+                let drop = drop::drop_beside(&tone.stereo(), &echoed.stereo(), floor);
+                findings.extend(drop.map(|drop| of_kind(Kind::CancelledInRoom, drop)));
             }
             if let Some(drop) = drop::drop(&source.stereo(), floor)
                 && !self.stretch.has_change(part.element, tone.start + drop.at)

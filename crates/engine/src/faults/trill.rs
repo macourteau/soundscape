@@ -2,13 +2,15 @@
 
 use std::f64::consts::TAU;
 
-use super::partials::{FRAMES, MARGIN};
+use super::partials::{FRAMES, MARGIN, SPAN};
 
 /// The strongest lasting tremor of a level.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Tremor {
     /// How far the level moves up and down, as a share of itself.
     pub(super) depth: f64,
+    /// The same in the levels as they were measured, which follow quick tremors only in part.
+    pub(super) measured: f64,
     /// How many times a second.
     pub(super) rate: f64,
     /// Seconds from the first level to its start.
@@ -23,21 +25,54 @@ const PART: usize = FRAMES * 3 / 10;
 /// once, and does not go on for 1.5 seconds.
 const PARTS: usize = 5;
 
-/// A filter for what moves 4 to 16 times a second. It is a second long.
-fn tremor_band() -> [f64; 2 * MARGIN + 1] {
-    let low_pass = |hertz: f64, i: usize| {
-        let from_middle = i as f64 - MARGIN as f64;
-        let turn = 2.0 * hertz / FRAMES as f64;
-        if i == MARGIN {
-            turn
-        } else {
-            (TAU / 2.0 * turn * from_middle).sin() / (TAU / 2.0 * from_middle)
-        }
-    };
+/// The most times a second that any tremor is looked for.
+const QUICKEST: f64 = 24.0;
+
+/// The most times a second that a tone at this frequency can tremble. Two tones farther apart than a
+/// third of the band that an ear hears as one place are two tones and not one that trembles, and beyond
+/// this many times a second any tone is only rough.
+fn fastest(hertz: f64) -> f64 {
+    let band = 24.7 * (4.37e-3 * hertz + 1.0);
+    (band / 3.0).min(QUICKEST)
+}
+
+/// The share of a quick movement that is left in the levels, because each of them is a mean over some
+/// time: 0.95 of what moves 6 times a second and 0.6 at 21 times.
+fn followed(rate: f64) -> f64 {
+    let turns = rate * SPAN;
+    let mean = (TAU / 2.0 * turns).sin() / (TAU / 2.0 * turns);
+    mean / (1.0 - turns * turns)
+}
+
+/// The rates that are looked at together for a tone that can tremble this fast at most. They overlap.
+/// A beat lies in one of them, while noise is spread over all and counts for less in each.
+fn bands(fastest: f64) -> impl Iterator<Item = [f64; 2]> {
+    [[4.0_f64, 16.0], [12.0, QUICKEST]]
+        .into_iter()
+        .map(move |[low, high]| [low, high.min(fastest)])
+        .filter(|[low, high]| low < high)
+}
+
+/// A filter for what moves at rates from the first to the second. It is a second long and gives back
+/// what the levels have lost.
+fn tremor_band([slowest, fastest]: [f64; 2]) -> [f64; 2 * MARGIN + 1] {
+    /// Fine enough that the sum repeats only after twice the length of the filter.
+    const STEP: f64 = 0.5;
+    /// The filter reaches half its height this far beyond the slowest and the fastest.
+    const EDGE: f64 = 0.4;
+    let steps = ((fastest - slowest + 2.0 * EDGE) / STEP).round() as usize;
+    // Never 1 / SPAN, where `followed` has no value.
+    let rates = (0..steps).map(|step| slowest - EDGE + STEP * (step as f64 + 0.5));
+    let parts: Vec<_> = rates
+        .map(|rate| (TAU * rate / FRAMES as f64, 1.0 / followed(rate)))
+        .collect();
     std::array::from_fn(|i| {
-        let window =
-            0.5 + 0.5 * (TAU / 2.0 * (i as f64 - MARGIN as f64) / (MARGIN + 1) as f64).cos();
-        (low_pass(17.0, i) - low_pass(3.6, i)) * window
+        let from_middle = i as f64 - MARGIN as f64;
+        let window = 0.5 + 0.5 * (TAU / 2.0 * from_middle / (MARGIN + 1) as f64).cos();
+        let waves = parts
+            .iter()
+            .map(|(turn, gain)| gain * (turn * from_middle).cos());
+        waves.sum::<f64>() * 2.0 * STEP / FRAMES as f64 * window
     })
 }
 
@@ -67,9 +102,15 @@ fn rise(levels: &[f64]) -> f64 {
     rises.fold(0.0, f64::max)
 }
 
-/// The strongest tremor in these levels, wherever they are above a floor.
-pub(super) fn tremor(levels: &[f64], floor: f64) -> Option<Tremor> {
-    let moving = filter(levels, &tremor_band());
+/// The strongest tremor in these levels of a tone at some frequency, wherever they are above a floor.
+pub(super) fn tremor(hertz: f64, levels: &[f64], floor: f64) -> Option<Tremor> {
+    let tremors = bands(fastest(hertz)).filter_map(|band| tremor_in(band, levels, floor));
+    tremors.max_by(|a, b| a.depth.total_cmp(&b.depth))
+}
+
+/// The same with only some rates.
+fn tremor_in(band: [f64; 2], levels: &[f64], floor: f64) -> Option<Tremor> {
+    let moving = filter(levels, &tremor_band(band));
     let mean = filter(levels, &mean_around());
     let shares: Vec<_> = moving
         .iter()
@@ -92,9 +133,12 @@ pub(super) fn tremor(levels: &[f64], floor: f64) -> Option<Tremor> {
         let crossings = shares[stretch]
             .windows(2)
             .filter(|w| (w[0] < 0.0) != (w[1] < 0.0));
+        let depth = sizes.fold(f64::MAX, f64::min);
+        let rate = crossings.count() as f64 / 2.0 / (PART * PARTS) as f64 * FRAMES as f64;
         is_heard.then(|| Tremor {
-            depth: sizes.fold(f64::MAX, f64::min),
-            rate: crossings.count() as f64 / 2.0 / (PART * PARTS) as f64 * FRAMES as f64,
+            depth,
+            measured: depth * followed(rate.clamp(1.0, QUICKEST)),
+            rate,
             at: (start + MARGIN) as f64 / FRAMES as f64,
         })
     });

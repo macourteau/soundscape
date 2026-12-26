@@ -96,10 +96,8 @@ pub(super) fn stretch(key: u8, size: f32) -> f32 {
 /// One of the two tones that make up a partial.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Tone {
-    /// Its start as a point on a circle, as a share of the partial.
-    pub(super) start: [f32; 2],
-    /// Distance from the frequency of the partial, in hertz.
-    pub(super) offset: f32,
+    /// Its strength at the start, as a share of the partial.
+    pub(super) level: f32,
     /// How fast it fades, in nepers per second.
     pub(super) damping: f32,
 }
@@ -215,50 +213,35 @@ impl Strings {
     /// bridge comes to rest and what is left rings for long. This is the exact solution for two
     /// strings on one bridge, of which each alone would lose `bridge` nepers per second to it.
     /// `apart` is the distance of their tunings in hertz, for the first partial.
+    ///
+    /// The upper partials of two such strings would drift apart so soon that nothing long remains
+    /// of them, and the note would end as a sine. In recordings all partials fade about alike,
+    /// because a key has three strings that swing in two directions. So no partial drifts further
+    /// than some share of what the bridge takes.
     pub(super) fn tones(&self, partial: usize, bridge: f32, apart: f32) -> [Tone; 2] {
-        /// Faster beats than this, in hertz, would be heard as a flutter.
-        const FASTEST: f32 = 2.0;
+        /// The least and the greatest such share.
+        const SHARES: [f32; 2] = [0.4, 0.8];
         let hertz = self.hertz * self.ratio(partial);
         // Losses in the string itself and to the air.
-        let own = 0.35 + 2.0e-7 * hertz * hertz;
+        let own = 0.35 + 4.0e-8 * hertz * hertz;
         // A hammer never hits all strings equally.
         let uneven = 0.4 + 0.3 * (choice(self.key, partial, "uneven") - 0.5).abs();
-        let half = PI * apart * partial as f32;
-        let half = half.min(bridge.hypot(PI * FASTEST));
-
-        let square = bridge * bridge - half * half;
-        let root = square.abs().sqrt().max(0.2 * bridge);
-        if square > 0.0 {
-            // The long tone would start against the quick one. An echo of the note would then take
-            // it away when it arrives, and the two would cancel for a moment about a second after
-            // the strike. So it is as strong as it should be, but starts with the quick one.
-            let long = ((root - bridge) / (2.0 * root)).hypot(half * uneven / (2.0 * root));
-            return [
-                Tone {
-                    start: [1.0 - long, 0.0],
-                    offset: 0.0,
-                    damping: own + bridge + root,
-                },
-                Tone {
-                    start: [long, 0.0],
-                    offset: 0.0,
-                    damping: own + bridge - root,
-                },
-            ];
-        }
-        // Strings that are further apart beat instead.
-        let start = [0.5 + half * uneven / (2.0 * root), bridge / (2.0 * root)];
-        let damping = own + bridge;
+        let [least, most] = SHARES;
+        let share = least + (most - least) * choice(self.key, partial, "share");
+        let half = (PI * apart * partial as f32).min(share * bridge);
+        let root = (bridge * bridge - half * half).sqrt();
+        // The long tone would start against the quick one. An echo of the note would then take it
+        // away when it arrives, and the two would cancel for a moment about a second after the
+        // strike. So it is as strong as it should be, but starts with the quick one.
+        let long = ((root - bridge) / (2.0 * root)).hypot(half * uneven / (2.0 * root));
         [
             Tone {
-                start: [1.0 - start[0], -start[1]],
-                offset: -root / TAU,
-                damping,
+                level: 1.0 - long,
+                damping: own + bridge + root,
             },
             Tone {
-                start,
-                offset: root / TAU,
-                damping,
+                level: long,
+                damping: own + bridge - root,
             },
         ]
     }

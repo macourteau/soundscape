@@ -49,28 +49,31 @@ pub(super) fn mobility(hertz: f32) -> f32 {
 }
 
 /// The modes that a stroke is heard to excite by itself: hertz and level.
+///
+/// A mode can swing towards the listener first or away. If all of them went the same way, they would
+/// add up to a click in the first moment, ahead of the note.
 const MODES: [(f32, f32); 6 * PlacedSines::COUNT] = [
     (58.0, 0.3),
     (83.0, 0.7),
-    (104.0, 0.6),
+    (104.0, -0.6),
     (131.0, 0.9),
     (157.0, 0.7),
     (193.0, 1.0),
-    (229.0, 0.8),
-    (281.0, 1.0),
+    (229.0, -0.8),
+    (281.0, -1.0),
     (343.0, 0.9),
-    (417.0, 1.0),
+    (417.0, -1.0),
     (489.0, 0.8),
     (571.0, 1.0),
     (662.0, 0.9),
     (764.0, 0.8),
     (877.0, 1.0),
-    (1009.0, 0.9),
+    (1009.0, -0.9),
     (1163.0, 1.0),
     (1327.0, 0.8),
     (1523.0, 1.0),
     (1747.0, 0.9),
-    (2011.0, 1.0),
+    (2011.0, -1.0),
     (2339.0, 0.9),
     (2707.0, 1.0),
     (3163.0, 0.8),
@@ -95,12 +98,15 @@ impl Board {
     }
 
     fn tune(&mut self, width: f32, rate: Rate) {
+        /// The most that a mode fades, in nepers per second. The many modes in the highs hand their
+        /// motion on to each other and to the case, so their noise outlasts any single one.
+        const LASTING: f32 = 40.0;
         for (index, (hertz, _)) in MODES.into_iter().enumerate() {
             let place = Place {
                 left: width * (1.6 * choice(0, index, "place") - 0.8),
                 ahead: 0.0,
             };
-            let damping = PI * LOSS * hertz + 6.0;
+            let damping = (PI * LOSS * hertz + 6.0).min(LASTING);
             let (group, lane) = (index / PlacedSines::COUNT, index % PlacedSines::COUNT);
             self.modes[group].tune(lane, hertz.into(), damping, place, rate);
         }
@@ -118,7 +124,7 @@ impl Board {
             return;
         }
         // Nothing much above this frequency gets through the felt.
-        let corner = 1500.0 - 1500.0 * profile.case.felt;
+        let corner = 1000.0 - 650.0 * profile.case.felt;
         let filter = profile.filter(0.0);
         let pass = step(corner, rate);
         let mut force = [0.0; MOST];

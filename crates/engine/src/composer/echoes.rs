@@ -123,6 +123,7 @@ impl Echoes {
         let count = BARS.len() as u32;
         let first = stage.chance.choose(element, turn, "bars", count) as usize;
         let (now, tempo, harmony) = (stage.now.time(), stage.now.tempo(), stage.harmony);
+        let short = self.short;
         let notes = || figure.iter().flatten();
         let Some(faded) = notes().map(|note| note.faded).max() else {
             return;
@@ -133,7 +134,7 @@ impl Echoes {
         };
         let distances = BARS[first..].iter();
         let mut ways = distances.flat_map(|&bars| {
-            let every = Repeats::every(bars, tempo);
+            let every = Repeats::every(bars, tempo, short);
             (1..=every.count)
                 .rev()
                 .map(move |count| Repeats { count, ..every })

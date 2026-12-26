@@ -105,6 +105,7 @@ export const INSTRUMENT_NUMBERS: Readonly<Record<InstrumentId, number>> = {
   feltUpright: 62,
   grandPiano: 63,
   electricPiano: 64,
+  softUpright: 65,
 };
 const DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 

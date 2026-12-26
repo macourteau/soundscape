@@ -24,6 +24,12 @@ impl Pitch {
     pub const fn class(self) -> PitchClass {
         PitchClass(self.0 % 12)
     }
+
+    /// The pitch that is nearest to a frequency. No tuning may be half a semitone or more away from
+    /// equal temperament.
+    pub(crate) fn nearest(hertz: f64) -> Self {
+        Self((69.0 + 12.0 * (hertz / 440.0).log2()).round() as u8)
+    }
 }
 
 /// A note name without its octave: 0 is C, 11 is B.
@@ -246,13 +252,6 @@ impl Tuning {
         let key_note = f64::from(pitch.0) - f64::from(step);
         let semitones = key_note - 69.0 + self.cents[usize::from(step)] / 100.0;
         440.0 * (semitones / 12.0).exp2()
-    }
-
-    /// Frequency of the pitch in this key that is nearest to a frequency. No step may be half a
-    /// semitone or more away from equal temperament.
-    pub(crate) fn nearest(&self, hertz: f64, key: PitchClass) -> f64 {
-        let semitones = 69.0 + 12.0 * (hertz / 440.0).log2();
-        self.frequency(Pitch(semitones.round() as u8), key)
     }
 }
 

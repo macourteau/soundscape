@@ -34,6 +34,9 @@ pub(super) const VARIATION: u64 = 4;
 /// One repeat in this many rests after its first note.
 const REST_ONE_IN: u32 = 6;
 
+/// Ticks in an eighth note.
+pub(super) const EIGHTH: u64 = 6;
+
 /// How many patterns are possible at one setting of the pulse.
 const CHOICES: usize = 4;
 
@@ -153,16 +156,29 @@ pub(super) fn rhythm(
     notes.map(move |note| (note.start - repeat * PATTERN) / TICK)
 }
 
-/// The notes of one repeat.
-fn write(repeat: u64, style: BassStyle, pulse: Amount, chance: Chance) -> Figure {
-    let choose = |slot, purpose, count| chance.choose(Element::Bass, slot, purpose, count);
+/// Whether all notes of the pattern that this repeat belongs to are on eighths. It is the same for the
+/// whole section, also where the bass rests or plays a variation.
+pub(super) fn is_even(repeat: u64, controls: MusicalControls<'_>, chance: Chance) -> bool {
+    let pattern = pattern(repeat, controls.bass_style(), controls.pulse(), chance);
+    let mut starts = pattern.iter().map(|&(start, ..)| start);
+    starts.all(|start| start.is_multiple_of(EIGHTH))
+}
+
+/// The pattern that this repeat belongs to.
+fn pattern(repeat: u64, style: BassStyle, pulse: Amount, chance: Chance) -> Pattern {
     let patterns: &[Pattern] = match style {
         BassStyle::Long => &LONG,
         BassStyle::Plucked => &PLUCKED,
     };
     let sparsest = (patterns.len() - CHOICES) * usize::from(pulse.thousandths()) / 1000;
-    let choice = choose(repeat / SECTION, "pattern", CHOICES as u32) as usize;
-    let pattern = patterns[sparsest + choice];
+    let choice = chance.choose(Element::Bass, repeat / SECTION, "pattern", CHOICES as u32);
+    patterns[sparsest + choice as usize]
+}
+
+/// The notes of one repeat.
+fn write(repeat: u64, style: BassStyle, pulse: Amount, chance: Chance) -> Figure {
+    let choose = |slot, purpose, count| chance.choose(Element::Bass, slot, purpose, count);
+    let pattern = pattern(repeat, style, pulse, chance);
 
     let last = pattern.len() - 1;
     let variation = choose(repeat / VARIATION, "variation", 6);

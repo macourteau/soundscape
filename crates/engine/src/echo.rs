@@ -3,10 +3,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    audio::SAMPLE_RATE,
     effects::NoteValue,
     element::Element,
     time::{Tempo, seconds},
-    transport::Transport,
 };
 
 /// The short echoes. All tracks send to the one in use, and none to the others.
@@ -65,7 +65,8 @@ pub enum LongEcho {
 #[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
 pub struct Repeats {
     /// Samples until the first repeat, and from each to the next: some bars at the tempo of the
-    /// moment. It stays the same when the tempo changes, so that the phrase comes back as it was.
+    /// moment, as the short echo in use counts them. It stays the same when the tempo changes, so
+    /// that the phrase comes back as it was.
     pub delay: u32,
     /// How many there are.
     pub count: u8,
@@ -83,8 +84,15 @@ impl Repeats {
     pub const FADE: u32 = seconds(2) as u32;
 
     /// As many repeats as the echo can hold, at a distance of 1 to 4 bars.
-    pub(crate) fn every(bars: u32, tempo: Tempo) -> Self {
-        let delay = (u64::from(bars) * Transport::BAR / u64::from(tempo.milli_bpm())) as u32;
+    ///
+    /// Tones make whole cycles in the interval of the short echo, which is rounded to its samples.
+    /// Bars that were not made of the same intervals would be up to 0.4 ms away from them, a third
+    /// of a cycle at 800 Hz, and a repeat could take the tone away that it meets.
+    pub(crate) fn every(bars: u32, tempo: Tempo, short: ShortEcho) -> Self {
+        let interval = short.interval();
+        let intervals = f64::from(4 * bars) / interval.beats();
+        let ticks = interval.seconds(tempo) * f64::from(SAMPLE_RATE);
+        let delay = (intervals * ticks).round() as u32;
         let count = (Self::REACH / delay).min(Self::MOST as u32) as u8;
         Self { delay, count }
     }
@@ -110,7 +118,7 @@ mod tests {
             (30, 4, 32, 1),
             (120, 4, 8, 3),
         ] {
-            let repeats = Repeats::every(bars, Tempo::from_bpm(bpm));
+            let repeats = Repeats::every(bars, Tempo::from_bpm(bpm), ShortEcho::Steady);
             let heard = (repeats.delay / 48_000, repeats.count);
             assert_eq!(heard, (seconds, count), "{bars} bars at {bpm}");
         }

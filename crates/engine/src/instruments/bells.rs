@@ -64,18 +64,19 @@ pub(super) const BRONZE: Definition = Definition {
     effects: &[],
 };
 
-/// A large metal bowl struck with a soft mallet: dark, long and swaying slowly, with a hum an octave
-/// below its note.
+/// A large metal bowl struck with a soft mallet: dark, long and swaying slowly. As in a real one, the
+/// note lasts longest and the partials above it fade the sooner the higher they are. The hum an
+/// octave below, which no real bowl has, belongs to the strike and is gone before the note.
 pub(super) const SINGING_BOWL: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
-        level: 0.185,
+        level: 0.18,
         attack: 0.08,
         partials: ringing(&[
-            (1.0, 1.0, 0.43),
-            (2.77, 0.28, 0.7),
-            (0.5, 0.14, 0.33),
-            (5.18, 0.13, 1.7),
+            (1.0, 1.0, 0.55),
+            (2.77, 0.4, 0.85),
+            (0.5, 0.14, 1.0),
+            (5.18, 0.18, 1.9),
         ]),
         detune: 0.6,
         unison: Unison::opening_in(4.5),
@@ -145,3 +146,32 @@ pub(super) const ROSEWOOD: Definition = Definition {
     drift: DRIFT,
     effects: &[],
 };
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        harmony::Pitch,
+        instruments::{InstrumentId, testing::Player},
+    };
+
+    #[test]
+    fn note_of_the_singing_bowl_outlasts_its_hum_and_fades_in_twelve_seconds() {
+        let mut player = Player::new(InstrumentId::SingingBowl);
+        player.press(69);
+        let heard = player.play(13.1);
+        let note = player.music.frequency(Pitch(69));
+        let level = |hertz: f64, at: f32| {
+            let part = heard.mono().between(at, at + 0.5);
+            20.0 * part.amplitude(hertz).log10()
+        };
+        let [note, hum] = [note, note / 2.0]
+            .map(|hertz| [2.5, 5.0, 12.5].map(|at| level(hertz, 0.1) - level(hertz, at)));
+        println!("the note falls by {note:.0?} dB and the hum by {hum:.0?}");
+        // The companions of unison come and go, which moves the note by about 2 dB.
+        assert!((note[2] - 60.0).abs() < 5.0, "{note:?}");
+        assert!(
+            hum[0] > note[0] && hum[1] > note[1] + 5.0,
+            "{note:?} {hum:?}"
+        );
+    }
+}

@@ -72,7 +72,7 @@ const USUAL_BASSES: &[InstrumentId] = &[
     Rubber,
     Sub,
     SlowAnalogue,
-    Upright,
+    SoftUpright,
     Palmed,
     LowTines,
     Hollow,
@@ -138,7 +138,7 @@ pub(super) fn everyday() -> Controls {
                 Rubber,
                 Sub,
                 SlowAnalogue,
-                Upright,
+                SoftUpright,
                 Palmed,
                 LowTines,
                 Hollow,
@@ -212,10 +212,10 @@ pub(super) fn pulse() -> Controls {
             tuned_noise: (180, 380),
             drone: (220, 560),
             pads: (360, 840),
-            bass: (740, 800),
+            bass: (680, 740),
             bells: (350, 550),
             leads: (350, 550),
-            percussion: (550, 750),
+            percussion: (640, 850),
         }
         .into(),
         instruments: Instruments {
@@ -230,7 +230,15 @@ pub(super) fn pulse() -> Controls {
                 DriftingPulse,
                 DistantHorns,
             ],
-            bass: &[Rubber, Velvet, Reedy, Upright, Palmed, LowTines],
+            bass: &[
+                Rubber,
+                Velvet,
+                Reedy,
+                Upright,
+                SoftUpright,
+                Palmed,
+                LowTines,
+            ],
             bells: &[SmallGlass, Bronze, SoftVibes, Rosewood],
             leads: &[
                 SoftPluck,
@@ -253,8 +261,8 @@ pub(super) fn pulse() -> Controls {
         mode: Mode::Dorian,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(450),
-        echo: Amount::permille(450),
+        reverb: Amount::permille(650),
+        echo: Amount::permille(500),
     }
 }
 
@@ -277,7 +285,7 @@ pub(super) fn glass() -> Controls {
             tuned_noise: &[Glassy, Aeolian, Frost],
             drone: &[BreathingOrgan, BreathingReed, HummingString],
             pads: &[BowedMetal, BreathFlutes, DriftingPulse],
-            bass: &[Round, Rubber, Sub, SlowAnalogue, Upright, Hollow],
+            bass: &[Round, Rubber, Sub, SlowAnalogue, SoftUpright, Hollow],
             bells: &[SmallGlass, SoftVibes, SingingBowl, RubbedGlass],
             leads: &[
                 GlidingSine,
@@ -333,7 +341,7 @@ pub(super) fn deep() -> Controls {
                 Velvet,
                 Reedy,
                 SlowAnalogue,
-                Upright,
+                SoftUpright,
                 WarmSub,
                 Hollow,
             ],
@@ -503,11 +511,11 @@ mod tests {
         // The highest peaks of the first minute, out of 40 seeds and every slider of every scene.
         let mut highest: f32 = 0.0;
         for (scene, element, seed) in [
-            (Scene::Glass, Element::Drone, 32),
-            (Scene::Pulse, Element::Leads, 38),
-            (Scene::Pulse, Element::Leads, 9),
-            (Scene::Pulse, Element::Noise, 9),
-            (Scene::Pulse, Element::Percussion, 32),
+            (Scene::Glass, Element::Drone, 1),
+            (Scene::Glass, Element::Bells, 5),
+            (Scene::Glass, Element::Bass, 36),
+            (Scene::Pulse, Element::Bells, 15),
+            (Scene::Pulse, Element::Percussion, 24),
         ] {
             let mut controls = scene.controls();
             controls.levels[element] = LevelRange::between(1000, 1000);

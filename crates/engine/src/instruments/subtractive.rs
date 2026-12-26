@@ -1,5 +1,5 @@
-//! Filtered oscillators: rich waveforms behind a low-pass that moves and bends them, for basses and
-//! leads.
+//! Filtered oscillators: rich waveforms behind a low-pass that moves, for basses and leads. Without
+//! drive the filter is a plain one. A driven one is a [`Ladder`], which bends them as well.
 //!
 //! The waveforms are a mix and never a choice, so that one instrument can turn into another. A
 //! companion a fraction of a hertz away, as strong as the sound is wide, moves it between the ears.
@@ -15,19 +15,23 @@ use super::{
     held_note::{HeldNote, repeated},
 };
 use crate::{
-    audio::{MOST, SAMPLE_RATE, StereoMut, flush},
-    dsp::{Glide, Ladder, LadderSetting, Oscillator, Swells, Tone, VOICES},
+    audio::{MOST, Rate, SAMPLE_RATE, StereoMut, flush},
+    dsp::{Glide, Ladder, LadderSetting, Oscillator, StateVariable, Swells, Tone, VOICES},
     event::{Note, NoteId},
     music::Music,
 };
 
-/// The lowest cutoff as a multiple of the note. The filter is steep and would leave only a sine
-/// further down, or odd harmonics alone if it is driven.
+/// The lowest cutoff of the ladder as a multiple of the note. It is steep and would leave only a
+/// sine further down, or odd harmonics alone if it is driven.
 const LOWEST: f32 = 2.0;
+
+/// From this drive on, the sound goes through the ladder alone. Below, the plain filter gives way to
+/// it bit by bit, as when an instrument without drive turns into one with it.
+const DRIVEN: f32 = 1.5;
 
 /// The instrument.
 ///
-/// The filter has room for four oscillators. That is enough for a bass note and the tails of those
+/// The ladder has room for four oscillators. That is enough for a bass note and the tails of those
 /// before it, or for the single voice of a lead with its companion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Subtractive {
@@ -37,7 +41,7 @@ pub struct Subtractive {
     polyphony: usize,
     /// Move the width of the pulse in each voice.
     swells: Swells,
-    filter: Ladder,
+    ladder: Ladder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,8 +56,10 @@ struct Voice {
     oscillators: [Oscillator; 2],
     /// How hard the note is played, on the way there from the one before.
     strength: Glide,
-    /// Gains of both at the last sample rendered.
-    gains: [f32; 2],
+    /// The filter without drive, with one channel for each oscillator.
+    plain: StateVariable,
+    /// Gains of both at the last sample rendered, behind the ladder and behind the plain filter.
+    gains: [[f32; 2]; 2],
 }
 
 impl Subtractive {
@@ -72,7 +78,7 @@ impl Subtractive {
             voices: [const { None }; VOICES],
             polyphony,
             swells: Swells::default(),
-            filter: Ladder::default(),
+            ladder: Ladder::default(),
         }
     }
 }
@@ -90,7 +96,7 @@ impl Instrument for Subtractive {
             .min_by(|a, b| weight(a).total_cmp(&weight(b)))
             .expect("there is at least one voice");
         voice
-            .get_or_insert_with(|| Voice::new(hertz, before, profile))
+            .get_or_insert_with(|| Voice::new(hertz, before, profile, music.rate))
             .start(note, hertz, profile);
     }
 
@@ -100,18 +106,19 @@ impl Instrument for Subtractive {
         }
     }
 
-    fn give_way(&mut self, attack: f32) {
+    fn give_way(&mut self, seconds: f32) {
         for voice in self.voices.iter_mut().flatten() {
-            voice.note.give_way(attack);
+            voice.note.give_way(seconds);
         }
     }
 
-    fn render(&mut self, profile: &Profile, music: &Music, out: StereoMut<'_>) {
+    fn render(&mut self, profile: &Profile, music: &Music, mut out: StereoMut<'_>) {
         let (samples, ticks) = (out.left.len(), out.ticks);
         self.swells.advance(profile.motion_time, ticks);
         if self.is_silent() {
             return;
         }
+        let bent = (profile.drive / DRIVEN).min(1.0);
         // Overlapping voices leave no room for companions.
         let lanes = |index: usize| (index..VOICES).step_by(self.polyphony);
         let mut sounds = [[0.0; MOST]; VOICES];
@@ -122,9 +129,14 @@ impl Instrument for Subtractive {
             let Some(voice) = slot else { continue };
             let place = 2.0 * self.swells.gain(index, 1.0) - 1.0;
             let width = profile.waves.pulse_width + profile.waves.movement * place;
-            let setting = voice.setting(profile, ticks);
-            levels[index] = voice.level(profile, setting, ticks);
+            let octaves = voice.advance(profile, ticks);
+            let cutoff = profile.open_cutoff(octaves);
+            let level = voice.level(profile, ticks);
             let hertz = voice.pitch.value();
+            let setting =
+                LadderSetting::new(cutoff.max(hertz * LOWEST), profile.resonance, profile.drive);
+            // The fundamental keeps its level, so that a darker sound is not a quieter one.
+            levels[index] = level * bent / setting.gain(hertz);
             let tones = [hertz, hertz + profile.detune].map(|hertz| Tone {
                 hertz,
                 sawtooth: profile.waves.sawtooth,
@@ -136,22 +148,34 @@ impl Instrument for Subtractive {
                 oscillator.render(tone, music.rate, &mut sounds[lane][..samples]);
                 settings[lane] = setting;
             }
+            if bent < 1.0 {
+                let mut plain = [[0.0; MOST]; 2];
+                for (plain, lane) in plain.iter_mut().zip(lanes(index)) {
+                    *plain = sounds[lane];
+                }
+                let parts = plain.each_mut().map(|sound| &mut sound[..samples]);
+                voice
+                    .plain
+                    .low_pass(cutoff, profile.resonance, music.rate, parts);
+                let level = level * (1.0 - bent) / profile.filter(octaves).gain(hertz);
+                add(plain.iter(), &mut voice.gains[1], level, profile, &mut out);
+            }
         }
-        let parts = sounds.each_mut().map(|sound| &mut sound[..samples]);
-        self.filter.low_pass(settings, music.rate, parts);
+        if bent > 0.0 {
+            let parts = sounds.each_mut().map(|sound| &mut sound[..samples]);
+            self.ladder.low_pass(settings, music.rate, parts);
+        }
         for (index, slot) in self.voices.iter_mut().enumerate() {
             let Some(voice) = slot else { continue };
-            let sides = [(1.0, 1.0), (profile.width, -1.0)];
-            for ((lane, gain), (strength, sign)) in lanes(index).zip(&mut voice.gains).zip(sides) {
-                let to = levels[index] * strength;
-                let from = mem::replace(gain, to);
-                let step = (to - from) / samples as f32;
-                let out = out.left.iter_mut().zip(&mut *out.right);
-                for (sample, ((left, right), sound)) in out.zip(&sounds[lane]).enumerate() {
-                    let sound = sound * (from + step * (sample + 1) as f32);
-                    *left += sound;
-                    *right += sound * sign;
-                }
+            if bent > 0.0 {
+                let sounds = lanes(index).map(|lane| &sounds[lane]);
+                add(
+                    sounds,
+                    &mut voice.gains[0],
+                    levels[index],
+                    profile,
+                    &mut out,
+                );
             }
             if voice.note.is_silent() {
                 *slot = None;
@@ -164,9 +188,31 @@ impl Instrument for Subtractive {
     }
 }
 
+/// Adds the main oscillator, and its companion if there is one, while their gains move to this level.
+fn add<'a>(
+    sounds: impl Iterator<Item = &'a [f32; MOST]>,
+    gains: &mut [f32; 2],
+    level: f32,
+    profile: &Profile,
+    out: &mut StereoMut<'_>,
+) {
+    let sides = [(1.0, 1.0), (profile.width, -1.0)];
+    for ((sound, gain), (strength, sign)) in sounds.zip(gains).zip(sides) {
+        let to = level * strength;
+        let from = mem::replace(gain, to);
+        let step = (to - from) / out.left.len() as f32;
+        let out = out.left.iter_mut().zip(&mut *out.right);
+        for (sample, ((left, right), sound)) in out.zip(sound).enumerate() {
+            let sound = sound * (from + step * (sample + 1) as f32);
+            *left += sound;
+            *right += sound * sign;
+        }
+    }
+}
+
 impl Voice {
     /// A silent voice, with oscillators that go on from others if there are any.
-    fn new(hertz: f32, before: Option<[Oscillator; 2]>, profile: &Profile) -> Self {
+    fn new(hertz: f32, before: Option<[Oscillator; 2]>, profile: &Profile, rate: Rate) -> Self {
         let silent = Tone {
             hertz,
             pulse_width: profile.waves.pulse_width,
@@ -181,7 +227,8 @@ impl Voice {
             oscillators: before
                 .unwrap_or_else(|| [0.0, 0.25].map(|phase| Oscillator::new(phase, silent))),
             strength: Glide::default(),
-            gains: [0.0; 2],
+            plain: StateVariable::new(profile.open_cutoff(profile.sweep), profile.resonance, rate),
+            gains: [[0.0; 2]; 2],
         }
     }
 
@@ -199,28 +246,25 @@ impl Voice {
         self.note.start(note, profile);
     }
 
-    /// Moves pitch and filter on by some ticks, and returns the filter then.
-    fn setting(&mut self, profile: &Profile, ticks: usize) -> LadderSetting {
+    /// Moves pitch and filter on by some ticks, and returns how many octaves above its cutoff the
+    /// filter is then.
+    fn advance(&mut self, profile: &Profile, ticks: usize) -> f32 {
         let seconds = ticks as f32 / SAMPLE_RATE as f32;
         self.sweep = flush(self.sweep * (-4.6 * seconds / profile.sweep_time).exp());
-        let hertz = self.pitch.towards(self.hertz, profile.glide, ticks);
-        let cutoff = profile.open_cutoff(profile.sweep * self.sweep);
-        LadderSetting::new(cutoff.max(hertz * LOWEST), profile.resonance, profile.drive)
+        self.pitch.towards(self.hertz, profile.glide, ticks);
+        profile.sweep * self.sweep
     }
 
     /// Moves the envelope on by some ticks, and returns the gain behind the filter then. There it
-    /// leaves alone how far the filter bends the sound, which has the same color from start to end.
-    fn level(&mut self, profile: &Profile, setting: LadderSetting, ticks: usize) -> f32 {
+    /// leaves alone how far the ladder bends the sound, which has the same color from start to end.
+    fn level(&mut self, profile: &Profile, ticks: usize) -> f32 {
         /// Seconds until it is as strong as a note that takes over at another velocity. Nothing
         /// behind the filter would soften a step. The envelope has none, and following it slowly
         /// would only make every note start late.
         const FOLLOWS: f32 = 0.02;
-        let hertz = self.pitch.value();
-        // The fundamental keeps its level, so that a darker sound is not a quieter one.
-        let makeup = setting.gain(hertz).recip();
         self.note.advance(profile, ticks);
         let strength = self.strength.towards(self.note.strength(), FOLLOWS, ticks);
-        self.note.height() * strength * profile.level * mellow(hertz) * makeup
+        self.note.height() * strength * profile.level * mellow(self.pitch.value())
     }
 }
 
@@ -259,11 +303,7 @@ mod tests {
             player.profile.brightness = brightness;
             player.play(0.5);
             let heard = player.play(1.0);
-            let cutoff = player
-                .profile
-                .open_cutoff(0.0)
-                .max(hertz(LOW) as f32 * LOWEST);
-            let filter = LadderSetting::new(cutoff, player.profile.resonance, 0.0);
+            let filter = player.profile.filter(0.0);
             // A square has only the odd harmonics of a sawtooth.
             for (n, strength) in [(1.0, 1.0), (2.0, 0.25), (3.0, 1.0 / 3.0), (4.0, 0.125)] {
                 let hertz = hertz(LOW) as f32;
@@ -329,24 +369,28 @@ mod tests {
     }
 
     #[test]
-    fn filter_closes_after_the_start_of_a_note_and_keeps_the_fundamental() {
-        let mut player = Player::new(InstrumentId::Velvet);
-        player.profile = Profile {
-            // The envelope is at rest before the filter is.
-            decay: 0.05,
-            waves: player.profile.waves,
-            cutoff: 600.0,
-            sweep: 2.0,
-            sweep_time: 2.0,
-            ..Profile::PLAIN
-        };
-        player.press(LOW);
-        let heard = player.play(3.0);
-        let [early, late] = [0.3, 2.5].map(|start| heard.between(start, start + 0.2));
-        let level = |heard: &Recording, n: f64| heard.amplitude(n * hertz(LOW));
-        assert!(level(&early, 2.0) > level(&late, 2.0) * 1.5);
-        let change = level(&early, 1.0) / level(&late, 1.0);
-        assert!((change - 1.0).abs() < 0.02, "{change}");
+    fn both_filters_close_after_the_start_of_a_note_and_keep_the_fundamental() {
+        // What a drive takes from the fundamental is only predicted.
+        for (drive, cutoff, tolerance) in [(0.0, 300.0, 0.02), (DRIVEN, 600.0, 0.15)] {
+            let mut player = Player::new(InstrumentId::Velvet);
+            player.profile = Profile {
+                // The envelope is at rest before the filter is.
+                decay: 0.05,
+                waves: player.profile.waves,
+                drive,
+                cutoff,
+                sweep: 2.0,
+                sweep_time: 2.0,
+                ..Profile::PLAIN
+            };
+            player.press(LOW);
+            let heard = player.play(3.0);
+            let [early, late] = [0.3, 2.5].map(|start| heard.between(start, start + 0.2));
+            let level = |heard: &Recording, n: f64| heard.amplitude(n * hertz(LOW));
+            assert!(level(&early, 2.0) > level(&late, 2.0) * 1.5, "{drive}");
+            let change = level(&early, 1.0) / level(&late, 1.0);
+            assert!((change - 1.0).abs() < tolerance, "{drive}: {change}");
+        }
     }
 
     #[test]

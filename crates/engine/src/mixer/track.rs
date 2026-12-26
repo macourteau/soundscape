@@ -6,7 +6,7 @@ use super::BusId;
 use crate::{
     audio::{BLOCK, Gain, Rate, SAMPLE_RATE, StereoBlock},
     chance::Chance,
-    dsp::{StereoDelay, ease},
+    dsp::{Glide, StereoDelay, ease},
     effects::{EffectChain, SlotSettings, total_latency},
     event::{Note, NoteId},
     instruments::{AnyInstrument, InstrumentId, MORPH, Profile},
@@ -23,6 +23,18 @@ const SILENT: f32 = 1e-5;
 /// Ticks for which the drifting settings stay as they are: 85 ms, in which they hardly move.
 const TUNED_FOR: u64 = 32 * BLOCK as u64;
 
+/// How much louder a note is at its accent, in decibels, and by how many octaves its filter is open
+/// further.
+const LOUDER: f32 = 2.0;
+const BRIGHTER: f32 = 1.2;
+
+/// Seconds that an accent takes. It is strongest after a seventh of them.
+const ACCENT: f32 = 0.7;
+
+/// The attack in seconds from which on a note gets the whole accent. A quick one is an accent by
+/// itself.
+const SOFT: f32 = 0.1;
+
 /// One running instrument with its own effects.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Track {
@@ -37,6 +49,8 @@ pub(super) struct Track {
     pub(super) feeds_long_echo: bool,
     /// How far the instrument opens the sends to the short echoes at the end of the block.
     short_echoes: [f32; 2],
+    /// How strong the accent of the last note is at this moment, up to about 1.
+    accent: Glide,
     /// Blocks that remain of a quick fade, once one has begun.
     fade: Option<u16>,
     /// Whether nothing was heard after the effects in the last block.
@@ -107,6 +121,7 @@ impl Track {
             effects: EffectChain::new(effects, rate),
             align: StereoDelay::new(latency - total_latency(effects, rate)),
             feeds_long_echo: false,
+            accent: Glide::default(),
             fade: None,
             was_silent: true,
             tuned: Tuned::default(),
@@ -200,9 +215,17 @@ impl Track {
         self.instrument.get_mut().note_on(note, &profile, music);
     }
 
-    /// Lets every note give way to one that starts now with this attack, on this track or another.
-    pub(super) fn give_way(&mut self, attack: f32) {
-        self.instrument.get_mut().give_way(attack);
+    /// Lets every note give way within this many seconds to one that starts now, on this track or
+    /// another.
+    pub(super) fn give_way(&mut self, seconds: f32) {
+        self.instrument.get_mut().give_way(seconds);
+    }
+
+    /// Accents the note that has just started, so that it is heard as one, even if the one before it
+    /// had the same pitch. This is for notes that follow each other without a gap.
+    pub(super) fn accent(&mut self) {
+        let softness = (self.tuned.profile.attack / SOFT).min(1.0);
+        self.accent.push(softness, ACCENT);
     }
 
     pub(super) fn note_off(&mut self, id: NoteId) {
@@ -217,7 +240,10 @@ impl Track {
         brightness: f32,
         music: &Music,
     ) {
-        let profile = brightened(&self.tuned.profile, brightness);
+        let mut profile = brightened(&self.tuned.profile, brightness);
+        let accent = self.accent.towards(0.0, ACCENT, ticks);
+        profile.level *= 10_f32.powf(accent * LOUDER / 20.0);
+        profile.cutoff *= (accent * BRIGHTER).exp2();
         self.instrument
             .get_mut()
             .render(&profile, music, self.out.slice_mut(part, ticks));

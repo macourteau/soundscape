@@ -12,8 +12,10 @@ const SPAN: usize = 4;
 /// bass takes about one.
 const ATTACK: usize = 2 * RATE;
 
-/// Steps after the start of a note before which nothing can be said about it: 0.5 seconds.
+/// Steps after the start of a note before which nothing can be said about it: 0.5 seconds if another
+/// one follows, and otherwise 4 seconds, in which a slow drone gets as loud as it is by itself.
 const HEARD: usize = RATE / 2;
+const RISEN: usize = 4 * RATE;
 
 /// How much a note adds to what sounds already.
 #[derive(Debug, Clone, Copy)]
@@ -44,23 +46,38 @@ fn decibels(power: f64) -> f64 {
 }
 
 /// What a note that begins at some second does to the notes that sound already. `halves` hold every
-/// second note each, so the note is in one of them and the one before it in the other.
-pub(super) fn overlap(all: &Recording, halves: &[Recording; 2], second: f64) -> Option<Overlap> {
+/// second note each, so the note is in one of them and the one before it in the other. Until `next`,
+/// where another one begins, it goes on by itself.
+pub(super) fn overlap(
+    all: &Recording,
+    halves: &[Recording; 2],
+    second: f64,
+    next: f64,
+) -> Option<Overlap> {
     let start = (second * RATE as f64) as usize;
     let from = start.checked_sub(SPAN)?;
-    if (start + HEARD) * HOP > all.left.len() {
+    let next = (next * RATE as f64) as usize;
+    if next.clamp(start + HEARD, start + RISEN) * HOP > all.left.len() {
         return None;
     }
-    let part = |heard: &Recording| {
-        let end = ((start + ATTACK) * HOP).min(heard.left.len());
-        powers(&heard.samples(from * HOP..end))
+    let part = |heard: &Recording, end: usize| {
+        let end = end.min(heard.left.len() / HOP);
+        powers(&heard.samples(from * HOP..end * HOP))
     };
-    let all = part(all);
-    let [one, other] = halves.each_ref().map(part);
+    let all = part(all, start + ATTACK);
+    // A drone takes longer than others to get as loud as it is by itself.
+    let last = next.max(start + ATTACK);
+    let [one, other] = halves.each_ref().map(|half| part(half, last));
     let alone = one.iter().chain(&other).copied().fold(0.0, f64::max);
     let highest = all.iter().copied().fold(0.0, f64::max);
+    // The same note can be louder among the others than without them: a pulse whose width moves has
+    // another one then. Nothing piles up unless the other half is heard at the same moment, and two
+    // sounds are never louder than their amplitudes together.
+    let halves = one.iter().zip(&other);
+    let together = halves.map(|(one, other)| (one.sqrt() + other.sqrt()).powi(2));
+    let piled = all.iter().zip(together).map(|(all, most)| all.min(most));
     Some(Overlap {
-        excess: decibels(highest) - decibels(alone),
+        excess: decibels(piled.fold(0.0, f64::max)) - decibels(alone),
         rise: decibels(highest) - decibels(*all.first()?),
     })
 }

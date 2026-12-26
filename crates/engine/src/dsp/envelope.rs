@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::Glide;
+use crate::audio::{SAMPLE_RATE, flush};
 
 /// 100 dB below full level.
 const SILENT: f32 = 1e-5;
@@ -35,7 +36,12 @@ enum Stage {
     #[default]
     Release,
     /// Released, and quickly, because another note takes over.
-    GiveWay,
+    GiveWay {
+        /// How long it takes to fall to its tail.
+        seconds: f32,
+        /// The level of the tail, which fades as after any other release.
+        tail: f32,
+    },
 }
 
 /// A level that follows attack, decay, sustain and release without corners.
@@ -61,14 +67,16 @@ impl Envelope {
         self.stage = Stage::Release;
     }
 
-    /// Starts a release that takes this many seconds instead.
-    pub(crate) fn give_way(&mut self, seconds: f32) {
-        self.shape.release = seconds;
-        self.stage = Stage::GiveWay;
+    /// Starts a release that falls to a share of the present level in this many seconds. Only that
+    /// tail fades in the usual time. If it gives way already, no tail is left.
+    pub(crate) fn give_way(&mut self, seconds: f32, share: f32) {
+        let share = if self.gives_way() { 0.0 } else { share };
+        let tail = share * self.level();
+        self.stage = Stage::GiveWay { seconds, tail };
     }
 
-    pub(crate) fn gives_way(&self) -> bool {
-        self.stage == Stage::GiveWay
+    pub(crate) const fn gives_way(&self) -> bool {
+        matches!(self.stage, Stage::GiveWay { .. })
     }
 
     /// Changes the level that is held. The envelope moves there as slowly as it decays.
@@ -87,10 +95,15 @@ impl Envelope {
             Stage::Attack => self.attack(ticks),
             _ => 0,
         };
-        let (target, seconds) = match self.stage {
+        let (target, seconds) = match &mut self.stage {
             Stage::Attack => return self.level(),
             Stage::Decay => (self.shape.sustain, self.shape.decay),
-            Stage::Release | Stage::GiveWay => (0.0, self.shape.release),
+            Stage::Release => (0.0, self.shape.release),
+            Stage::GiveWay { seconds, tail } => {
+                let time = ticks as f32 / SAMPLE_RATE as f32;
+                *tail = flush(*tail * (-4.6 * time / self.shape.release).exp());
+                (*tail, *seconds)
+            }
         };
         self.level.towards(target, seconds, ticks - attack);
         if self.is_silent() {
@@ -141,7 +154,7 @@ impl Envelope {
         let ends = match self.stage {
             Stage::Attack => false,
             Stage::Decay => self.shape.sustain <= 0.0,
-            Stage::Release | Stage::GiveWay => true,
+            Stage::Release | Stage::GiveWay { .. } => true,
         };
         ends && self.level() < SILENT
     }
@@ -150,7 +163,6 @@ impl Envelope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::audio::SAMPLE_RATE;
 
     const SHAPE: Adsr = Adsr {
         attack: 0.5,
@@ -247,6 +259,22 @@ mod tests {
         seconds(&mut envelope, 0.6);
         assert!(!envelope.is_silent());
         seconds(&mut envelope, 5.0);
+        assert!(envelope.is_silent());
+    }
+
+    #[test]
+    fn gives_way_quickly_to_a_tail_that_fades_as_usual() {
+        let mut envelope = started(SHAPE);
+        let held = seconds(&mut envelope, 5.0);
+        envelope.give_way(0.1, 0.2);
+        let tail = seconds(&mut envelope, 0.15) / held;
+        assert!((0.12..0.17).contains(&tail), "{tail}");
+        // 99% is lost in the 2 seconds of a release.
+        let later = seconds(&mut envelope, 1.0) / held;
+        assert!((later / tail - 0.1).abs() < 0.02, "{later} of {tail}");
+        // One more note, and nothing is left.
+        envelope.give_way(0.1, 0.2);
+        assert!(seconds(&mut envelope, 0.3) < 1e-4);
         assert!(envelope.is_silent());
     }
 

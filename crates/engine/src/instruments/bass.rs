@@ -118,23 +118,22 @@ pub(super) const SLOW_ANALOGUE: Definition = Definition {
     effects: &[],
 };
 
-/// A sawtooth that begins with a bite and closes to a soft hum.
+/// A sawtooth that begins with a bite and closes to a soft hum, behind a filter that does not ring.
 pub(super) const VELVET: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.126,
+        level: 0.124,
         attack: 0.035,
-        decay: 1.6,
+        decay: 1.8,
         sustain: 0.8,
         release: 1.1,
         waves: Waves {
             sawtooth: 1.0,
             ..Waves::NONE
         },
-        drive: 2.4,
-        cutoff: 350.0,
-        resonance: 2.8,
-        sweep: 1.6,
+        cutoff: 185.0,
+        resonance: 0.9,
+        sweep: 1.1,
         sweep_time: 0.7,
         reverb_send: 0.05,
         ..Profile::PLAIN
@@ -204,6 +203,30 @@ pub(super) const UPRIGHT: Definition = Definition {
             (16.0, 0.07, 52.0),
         ]),
         cutoff: 500.0,
+        reverb_send: 0.08,
+        echo_send: 0.05,
+        ..Profile::PLAIN
+    },
+    drift: PLUCKED,
+    effects: &[],
+};
+
+/// A double bass plucked with the soft side of the finger, so that no pluck draws attention to
+/// itself. The octave is stronger than the note, and it stays while the little that is above it goes
+/// at once. There is no fifth harmonic, because the string is plucked at a fifth of its length.
+pub(super) const SOFT_UPRIGHT: Definition = Definition {
+    element: Element::Bass,
+    profile: Profile {
+        level: 0.0695,
+        attack: 0.045,
+        decay: 2.1,
+        sustain: 0.0,
+        release: 0.6,
+        partials: damped(0.5, &[1.0, 1.4, 0.35, 0.15, 0.0, 0.2, 0.1, 0.1]),
+        cutoff: 220.0,
+        resonance: 1.3,
+        sweep: 1.2,
+        sweep_time: 0.08,
         reverb_send: 0.08,
         echo_send: 0.05,
         ..Profile::PLAIN
@@ -314,6 +337,8 @@ const fn damped(step: f32, levels: &[f32]) -> [Partial; PARTIALS] {
 
 #[cfg(test)]
 mod tests {
+    use std::array;
+
     use crate::{
         audio::SAMPLE_RATE,
         element::Element,
@@ -399,6 +424,39 @@ mod tests {
                 start > -25.0 && later < start - 10.0,
                 "{pitch}: {start} {later}"
             );
+        }
+    }
+
+    #[test]
+    fn soft_upright_draws_less_attention_than_upright() {
+        // What lies above 1 kHz in the attack, next to all of it, and how soon it is half as loud
+        // as it gets.
+        let [upright, soft] = [InstrumentId::Upright, InstrumentId::SoftUpright].map(|id| {
+            let mut player = Player::new(id);
+            player.press(38);
+            let heard = player.play(1.0);
+            let half = heard.peak() * 0.5;
+            let there = heard.left.iter().position(|sample| sample.abs() > half);
+            let seconds = there.expect("it has a peak") as f32 / SAMPLE_RATE as f32;
+            (heard.between(0.0, 0.05).share(1_000.0, 8_000.0), seconds)
+        });
+        println!("{upright:.3?} and {soft:.3?}");
+        assert!(soft.0 < upright.0 - 10.0, "{upright:?} {soft:?}");
+        assert!(soft.1 > upright.1 + 0.01, "{upright:?} {soft:?}");
+    }
+
+    #[test]
+    fn no_peak_travels_through_the_harmonics_of_velvet() {
+        // The filter closes over them after the strike. If it rings, that is heard as a zip.
+        let mut player = Player::new(InstrumentId::Velvet);
+        player.press(38);
+        let heard = player.play(1.0);
+        for at in [0.03, 0.06, 0.1, 0.15, 0.2, 0.3, 0.45] {
+            let few_cycles = heard.between(at, at + 4.0 / D as f32);
+            let levels: [f32; 8] =
+                array::from_fn(|n| 20.0 * few_cycles.amplitude(D * (n + 1) as f64).log10());
+            println!("{at} s: {levels:.0?}");
+            assert!(levels.is_sorted_by(|a, b| a > b), "{at}: {levels:?}");
         }
     }
 

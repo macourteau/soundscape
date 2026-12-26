@@ -12,6 +12,8 @@
 mod board;
 mod strings;
 
+use std::f64::consts::TAU;
+
 use serde::{Deserialize, Serialize};
 
 use self::{
@@ -184,13 +186,14 @@ impl Voice {
             let bridge = bridge * mobility(hertz as f32);
             let tones = strings.tones(index + 1, bridge, apart);
             let (group, lane) = (index / PlacedSines::COUNT, index % PlacedSines::COUNT);
+            // Both tones of a partial turn by as much, which leaves how they fade together alone.
+            let (sin, cos) = (TAU * music.cycle(hertz)).sin_cos();
+            let start = [cos, sin].map(|share| share as f32 * part * level);
             for (which, tone) in tones.into_iter().enumerate() {
                 let place = place(key, index, which, profile.width);
                 let tones = &mut voice.tones[group][which];
-                // Each by itself, so that an echo of the note finds their beat at the same point.
-                let hertz = music.in_step(hertz + f64::from(tone.offset));
                 tones.tune(lane, hertz, tone.damping, place, music.rate);
-                tones.strike(lane, tone.start.map(|start| start * part * level));
+                tones.strike(lane, start.map(|start| start * tone.level));
             }
         }
         voice
