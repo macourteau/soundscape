@@ -1,5 +1,7 @@
 //! Which instrument plays each element, and when another one takes over.
 
+use std::iter::repeat_n;
+
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -39,6 +41,20 @@ const CHANGING: [Element; 7] = [
     Element::TunedNoise,
     Element::Noise,
 ];
+
+/// How often an instrument is chosen, next to the others that could be. The rarer ones are good to
+/// hear now and then, but not as often as the rest.
+const fn weight(instrument: InstrumentId) -> usize {
+    use InstrumentId::{
+        BlownBottle, Hollow, HollowGlide, LowTines, SingingBowl, SoftStrings, SoftVibes, Sub,
+        Upright,
+    };
+    match instrument {
+        BlownBottle | Hollow | HollowGlide | LowTines | SingingBowl | SoftStrings | SoftVibes
+        | Sub | Upright => 1,
+        _ => 3,
+    }
+}
 
 const fn blocks(length: u32) -> u32 {
     (seconds(length) / BLOCK as u64) as u32
@@ -387,6 +403,8 @@ fn pick(from: InstrumentSet, chance: Chance, element: Element, turn: u32) -> Opt
     pick_for("instrument", from, chance, element, turn)
 }
 
+/// One of some instruments, each as often as its [`weight`] says. Where all weigh the same, the
+/// choice is even.
 fn pick_for(
     purpose: &str,
     from: InstrumentSet,
@@ -394,9 +412,9 @@ fn pick_for(
     element: Element,
     turn: u32,
 ) -> Option<InstrumentId> {
-    let count = from.iter().count() as u32;
-    let index = chance.choose(element, turn.into(), purpose, count);
-    from.iter().nth(index as usize)
+    let lots = || from.iter().flat_map(|id| repeat_n(id, weight(id)));
+    let index = chance.choose(element, turn.into(), purpose, lots().count() as u32);
+    lots().nth(index as usize)
 }
 
 /// The instruments that may play an element now. A bass should suit its style, but any allowed one
@@ -417,6 +435,7 @@ fn suitable(element: Element, controls: MusicalControls<'_>) -> InstrumentSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scenes::{Course, Scene};
 
     const fn part(instrument: InstrumentId) -> Part {
         Part {
@@ -461,6 +480,61 @@ mod tests {
             part = next;
         }
         assert!(kept > 20, "{kept}");
+    }
+
+    #[test]
+    fn rarer_instruments_come_up_about_a_third_as_often() {
+        const SEEDS: u32 = 4000;
+        for scene in Scene::ALL {
+            let controls = scene.controls();
+            let on = CHANGING
+                .into_iter()
+                .filter(|&element| controls.levels[element].is_on());
+            for element in on {
+                let allowed = suitable(element, controls.musical(Course::Free));
+                let is_rare = |id: &InstrumentId| weight(*id) == 1;
+                let rare = allowed.iter().filter(is_rare).count() as u32;
+                let usual = allowed.iter().count() as u32 - rare;
+                if rare == 0 || usual == 0 {
+                    continue;
+                }
+                // At the start of a piece, and after four changes of the element, some hours later.
+                let mut counts = [0; 2];
+                for chance in (0..SEEDS).map(Chance::new) {
+                    let first = pick(allowed, chance, element, 0).expect("some are allowed");
+                    let mut part = part(first);
+                    counts[0] += u32::from(is_rare(&part.instrument));
+                    for _ in 0..4 {
+                        let others = allowed.without(part.instrument);
+                        let step = part.step(others, chance, element, InstrumentId::leads_to);
+                        let (instrument, goal) = step.expect("there are others");
+                        part.turn_to(instrument, false, SampleTime(0));
+                        part.goal = goal;
+                    }
+                    counts[1] += u32::from(is_rare(&part.instrument));
+                }
+                let [first, later] = counts.map(|count| {
+                    let each = |count, kinds| f64::from(count) / f64::from(kinds);
+                    each(count, rare) / each(SEEDS - count, usual)
+                });
+                println!("{scene:?}, {element:?}: {first:.2} at first, {later:.2} later");
+                assert!((0.25..0.4).contains(&first), "{scene:?}, {element:?}");
+                // The one that has just played is not among the next ones, which favours the rare.
+                // Those that lie on the way to others come up more often.
+                assert!((0.2..0.5).contains(&later), "{scene:?}, {element:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn choice_among_equally_common_instruments_is_even() {
+        let every = InstrumentSet::all_for(Element::TunedNoise);
+        let count = every.iter().count() as u32;
+        for chance in (0..1000).map(Chance::new) {
+            let index = chance.choose(Element::TunedNoise, 0, "instrument", count);
+            let picked = pick(every, chance, Element::TunedNoise, 0);
+            assert_eq!(picked, every.iter().nth(index as usize));
+        }
     }
 
     #[test]

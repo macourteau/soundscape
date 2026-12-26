@@ -589,6 +589,26 @@ fn seeds_start_with_different_instruments() {
 }
 
 #[test]
+fn rare_instrument_plays_if_the_listener_allows_no_other() {
+    for (element, instrument) in [
+        (Element::Pads, InstrumentId::SoftStrings),
+        (Element::Bells, InstrumentId::SingingBowl),
+    ] {
+        let mut controls = full_cast();
+        controls.instruments[element] = [instrument].into_iter().collect();
+        for seed in 0..5 {
+            let mut desk = Desk::new(seed, controls);
+            desk.play(1);
+            let played = desk.events.iter().any(|timed| {
+                matches!(timed.event, Event::Instrument { element: of, instrument: id, .. }
+                    if of == element && id == instrument)
+            });
+            assert!(played, "{instrument:?} with seed {seed}");
+        }
+    }
+}
+
+#[test]
 fn elements_change_their_instrument_one_at_a_time() {
     let mut per_hour = 0.0;
     let mut elements = HashSet::new();

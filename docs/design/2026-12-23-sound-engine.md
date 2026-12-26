@@ -33,7 +33,7 @@ An instrument can drive each note into a soft curve that adds harmonics. It bend
 
 A held sound made of sines can have breath: noise around the first four partials of each note, as wide and as bright as they are. It belongs to the note, so it follows the same envelope and goes through the same curve. Every note has noise of its own, because the same noise in two notes of a chord would add up. The partials can also be those of a pulse wave whose width moves slowly.
 
-When the music changes an instrument by itself, it goes towards a distant one in up to three steps, through instruments that the listener allows. A step leads to an instrument that resembles the present one, or across a bridge: a listed pair that different methods make and that sounds nearly the same.
+When the music changes an instrument by itself, it goes towards a distant one in up to three steps, through instruments that the listener allows. Some instruments weigh a third of the others whenever one is chosen, so they are heard less often, but one of them plays if nothing else is allowed. A step leads to an instrument that resembles the present one, or across a bridge: a listed pair that different methods make and that sounds nearly the same.
 
 A scene lists the instruments that it allows for every element, also for one that is off, so an instrument is heard only where a scene names it or the listener allows it. A scene change glides every control to the new scene's value and replaces the instruments it excludes. Cancelling glides back to the earlier values and brings back the instruments that were leaving.
 

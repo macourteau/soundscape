@@ -59,7 +59,7 @@ An instrument profile holds the envelope (ADSR), harmonics or waveforms, filteri
 | Leads | Soft pluck, Long pluck, Sine pluck, Felt piano, Soft tines, Thumb piano, Hollow harp, Gliding sine, Gliding string, Hollow glide |
 | Muted percussion | Felt drums, Hand drums, Paper drums, Wood drums |
 
-Each scene allows the ones that suit it. The listener can allow others.
+Each scene allows the ones that suit it. The listener can allow others. Some are chosen about a third as often as the rest: Soft strings, Blown bottle, Sub, Hollow, Low tines, Upright, Singing bowl, Soft vibes and Hollow glide.
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.
