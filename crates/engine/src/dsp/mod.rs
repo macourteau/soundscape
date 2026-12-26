@@ -41,7 +41,7 @@ pub(crate) use resampler::Resampler;
 pub(crate) use resonators::{BANDS, Resonators, Tuning};
 pub(crate) use sine::sine;
 pub(crate) use sines::{LANES, SinePairs};
-pub(crate) use state_variable::{FLAT, StateVariable, warped};
+pub(crate) use state_variable::{FLAT, StateVariable, both, warped};
 pub(crate) use stereo::{centre_and_side, spread, width_at};
 pub(crate) use swells::Swells;
 pub(crate) use waves::{Oscillator, Tone, WAVES};

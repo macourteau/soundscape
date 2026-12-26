@@ -46,6 +46,12 @@ pub(crate) fn warped(cutoff: f32, rate: Rate) -> f64 {
     (PI * f64::from(cutoff.min(HIGHEST)) / f64::from(SAMPLE_RATE)).tan() / rate.per_tick()
 }
 
+/// The same for the left and the right channel.
+#[inline]
+pub(crate) fn both(value: impl Fn(usize) -> f64) -> [f64; 2] {
+    [value(0), value(1)]
+}
+
 impl StateVariable {
     /// A silent filter. `cutoff` is in hertz, from 10 to 20000. A higher one stays there.
     /// `q` is the height of the peak at the cutoff, from 0.5 to 20.
@@ -96,17 +102,12 @@ impl StateVariable {
 
     /// Filters the next sample of each channel.
     pub(crate) fn split(&mut self, input: [f32; 2]) -> Split {
-        let mut split = Split {
-            low: [0.0; 2],
-            high: [0.0; 2],
-        };
-        for c in 0..2 {
-            let input = f64::from(input[c]);
-            let [band, low] = self.step(c, input);
-            split.low[c] = low as f32;
-            split.high[c] = (input - self.damping * band - low) as f32;
+        let input = input.map(f64::from);
+        let [band, low] = self.step(input);
+        Split {
+            low: low.map(|low| low as f32),
+            high: both(|c| input[c] - self.damping * band[c] - low[c]).map(|high| high as f32),
         }
-        split
     }
 
     /// The three numbers that decide what the filter does. A mixture of those of two filters is a
@@ -115,16 +116,30 @@ impl StateVariable {
         &mut self.gains
     }
 
-    /// Moves one channel on by a sample, and returns what lies around the cutoff and what lies
+    /// Moves both channels on by a sample, and returns what lies around the cutoff and what lies
     /// below it. With the input, they add up to any curve of second order.
-    pub(crate) fn step(&mut self, channel: usize, input: f64) -> [f64; 2] {
-        let (first, second) = (self.first[channel], self.second[channel]);
-        let rest = input - second;
-        let band = self.gains[0] * first + self.gains[1] * rest;
-        let low = second + self.gains[1] * first + self.gains[2] * rest;
-        self.first[channel] = 2.0 * band - first;
-        self.second[channel] = 2.0 * low - second;
+    ///
+    /// Every line is for both channels, so that they share the vector instructions.
+    #[inline]
+    pub(crate) fn step(&mut self, input: [f64; 2]) -> [[f64; 2]; 2] {
+        let Self {
+            gains,
+            first,
+            second,
+            ..
+        } = self;
+        let rest = both(|c| input[c] - second[c]);
+        let band = both(|c| gains[0] * first[c] + gains[1] * rest[c]);
+        let low = both(|c| second[c] + gains[1] * first[c] + gains[2] * rest[c]);
+        *first = both(|c| 2.0 * band[c] - first[c]);
+        *second = both(|c| 2.0 * low[c] - second[c]);
         [band, low]
+    }
+
+    /// Whether silence stays silence, because nothing is left of any earlier sound.
+    pub(crate) fn is_silent(&self) -> bool {
+        let mut state = self.first.iter().chain(&self.second);
+        state.all(|&part| part == 0.0)
     }
 
     /// Ends a fade far below hearing. Call it once per block: testing every sample would nearly

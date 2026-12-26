@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use super::{Effect, compressor::kept};
 use crate::{
     audio::{BLOCK, Rate, StereoBlock, flush},
-    dsp::{StateVariable, ease, warped},
+    dsp::{StateVariable, both, ease, warped},
     music::Music,
     time::seconds,
 };
@@ -258,9 +258,8 @@ impl Listener {
     fn follow(&mut self, sound: &StereoBlock) -> f32 {
         let mut power = 0.0;
         for (&left, &right) in sound.left.iter().zip(&sound.right) {
-            for (channel, sample) in [left, right].map(f64::from).into_iter().enumerate() {
-                power += next(&mut self.filter, &self.mix, channel, sample).powi(2);
-            }
+            let heard = next(&mut self.filter, &self.mix, [left, right].map(f64::from));
+            power += heard[0] * heard[0] + heard[1] * heard[1];
         }
         self.filter.flush();
         let power = power / (2 * sound.left.len()) as f64;
@@ -274,11 +273,12 @@ impl Listener {
     }
 }
 
-/// The next sample of one channel, from a filter and the shares of the input, of what lies around
+/// The next sample of both channels, from a filter and the shares of the input, of what lies around
 /// the frequency and of what lies below it.
-fn next(filter: &mut StateVariable, mix: &[f64; 3], channel: usize, input: f64) -> f64 {
-    let [around, below] = filter.step(channel, input);
-    mix[0] * input + mix[1] * around + mix[2] * below
+#[inline]
+fn next(filter: &mut StateVariable, mix: &[f64; 3], input: [f64; 2]) -> [f64; 2] {
+    let [around, below] = filter.step(input);
+    both(|c| mix[0] * input[c] + mix[1] * around[c] + mix[2] * below[c])
 }
 
 impl Band {
@@ -325,15 +325,12 @@ impl Band {
         true
     }
 
-    fn step(&mut self) {
+    /// Goes on by some number of samples.
+    fn step(&mut self, samples: f64) {
         let numbers = self.filter.gains_mut().iter_mut().chain(&mut self.mix);
         for (number, step) in numbers.zip(self.steps.as_flattened()) {
-            *number += step;
+            *number += step * samples;
         }
-    }
-
-    fn next(&mut self, channel: usize, input: f64) -> f64 {
-        next(&mut self.filter, &self.mix, channel, input)
     }
 }
 
@@ -352,11 +349,9 @@ impl Equalizer {
             let mut sample = [*left, *right].map(f64::from);
             for band in &mut self.bands {
                 if MOVES {
-                    band.step();
+                    band.step(1.0);
                 }
-                for (channel, sample) in sample.iter_mut().enumerate() {
-                    *sample = band.next(channel, *sample);
-                }
+                sample = next(&mut band.filter, &band.mix, sample);
             }
             [*left, *right] = sample.map(|sample| (sample * self.gain) as f32);
         }
@@ -368,6 +363,12 @@ impl Effect for Equalizer {
         let mut moves = false;
         for band in &mut self.bands {
             moves |= band.set_out(music, sidechain, self.rate);
+        }
+        // Elements are often silent.
+        if audio.is_silent() && self.bands.iter().all(|band| band.filter.is_silent()) {
+            let samples = audio.left.len() as f64;
+            self.bands.iter_mut().for_each(|band| band.step(samples));
+            return;
         }
         // Most bands never move, and then the extra work would be for nothing.
         if moves {
@@ -671,6 +672,28 @@ mod tests {
 
     fn last(values: &[f32]) -> f32 {
         *values.last().expect("there are some")
+    }
+
+    #[test]
+    fn a_band_keeps_up_with_its_way_through_silence() {
+        let settings = BandSettings {
+            yields: Some(YIELDING),
+            ..band(BandShape::Bell(0.0), 700.0, 1.0)
+        };
+        let settings = EqualizerSettings {
+            bands: vec![settings].leak(),
+            trim: 0.0,
+        };
+        let mut equalizer = Equalizer::new(settings, Rate::CLOCK);
+        for lead in sine(700.0, 4.0) {
+            equalizer.process(&Music::default(), &lead, &mut StereoBlock::SILENCE.clone());
+        }
+        let heard = sine(700.0, 1.0).flat_map(|mut block| {
+            equalizer.process(&Music::default(), &block.clone(), &mut block);
+            block.left
+        });
+        let level = level_at(&heard.collect::<Vec<_>>(), 700.0);
+        assert!((level + 3.0).abs() < 0.1, "{level}");
     }
 
     #[test]
