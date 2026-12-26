@@ -79,7 +79,7 @@ impl CompressorSettings {
 }
 
 /// How much of a distance is left after one block, for a time constant in seconds.
-fn kept(seconds: f32) -> f32 {
+pub(super) fn kept(seconds: f32) -> f32 {
     (-(BLOCK as f32) / (seconds * SAMPLE_RATE as f32)).exp()
 }
 

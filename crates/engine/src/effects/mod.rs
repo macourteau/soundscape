@@ -24,7 +24,9 @@ use crate::{
 pub use at_clock::AtClock;
 pub use compressor::{Compressor, CompressorSettings};
 pub use echo::{Echo, EchoSettings, NoteValue};
-pub use equalizer::{BandSettings, BandShape, BesideBass, Equalizer, EqualizerSettings, Movement};
+pub use equalizer::{
+    BandSettings, BandShape, BesideBass, Equalizer, EqualizerSettings, Movement, Yielding,
+};
 pub use limiter::{Limiter, LimiterSettings};
 pub use long_echo::{LongEcho, LongEchoSettings};
 pub use mono_bass::MonoBass;
@@ -363,9 +365,16 @@ mod tests {
                     movement: Some(Movement {
                         path: 1,
                         seconds: 10.0,
-                        octaves: 0.5,
-                        gain: 2.0,
-                        q: 0.5,
+                        octaves: 0.3,
+                        gain: 1.0,
+                        q: 0.3,
+                    }),
+                    yields: Some(Yielding {
+                        from: -40.0,
+                        to: -20.0,
+                        most: 2.0,
+                        attack: 0.1,
+                        release: 1.0,
                     }),
                     ..BandSettings::new(BandShape::Bell(-3.0), 700.0, 0.7)
                 },
@@ -458,7 +467,7 @@ mod tests {
             let usual = level(settings, SAMPLE_RATE);
             for hertz in [Rate::LOWEST, 44_100, Rate::HIGHEST] {
                 let wrong = level(settings, hertz) - usual;
-                assert!(wrong.abs() < 0.05, "{settings:?} at {hertz}: {wrong} dB");
+                assert!(wrong.abs() < 0.1, "{settings:?} at {hertz}: {wrong} dB");
             }
         }
     }

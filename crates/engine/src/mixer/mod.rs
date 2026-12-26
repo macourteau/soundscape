@@ -382,7 +382,10 @@ mod tests {
     };
     use crate::{
         echo::Repeats,
-        effects::{EchoSettings, EffectSettings, LimiterSettings, NoteValue, ReverbSettings},
+        effects::{
+            BandSettings, BandShape, CompressorSettings, EchoSettings, EffectSettings,
+            EqualizerSettings, LimiterSettings, Movement, NoteValue, ReverbSettings, Yielding,
+        },
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
         instruments::InstrumentSet,
@@ -941,6 +944,152 @@ mod tests {
                 assert!(left <= 0.0, "case {case} at {hertz} Hz: {left}");
             }
         }
+    }
+
+    /// The pads make room for the leads in both ways, and a band of the leads moves.
+    const MAKING_ROOM: Routing = Routing {
+        bus: |id| match id {
+            LEADS => to_master(&[MOVING], &[]),
+            PADS => to_master(&[COMPRESSED, YIELDING], &[]),
+            _ => to_master(&[], &[]),
+        },
+        master: &[],
+    };
+    const COMPRESSED: SlotSettings =
+        SlotSettings::only(EffectSettings::Compressor(CompressorSettings {
+            threshold: -40.0,
+            ratio: 2.0,
+            knee: 6.0,
+            attack: 0.02,
+            release: 0.25,
+            make_up: 0.0,
+        }))
+        .listening_to(&[LEADS]);
+    const YIELDING: SlotSettings = equalizer(&[BandSettings {
+        yields: Some(Yielding {
+            from: -50.0,
+            to: -30.0,
+            most: 3.0,
+            attack: 0.1,
+            release: 1.0,
+        }),
+        ..BandSettings::new(BandShape::Bell(0.0), 500.0, 0.7)
+    }])
+    .listening_to(&[LEADS]);
+    const MOVING: SlotSettings = equalizer(&[BandSettings {
+        movement: Some(Movement {
+            path: 1,
+            seconds: 10.0,
+            octaves: 0.3,
+            gain: 1.0,
+            q: 0.3,
+        }),
+        ..BandSettings::new(BandShape::Bell(0.0), 500.0, 0.7)
+    }]);
+
+    const fn equalizer(bands: &'static [BandSettings]) -> SlotSettings {
+        SlotSettings::only(EffectSettings::Equalizer(EqualizerSettings {
+            bands,
+            trim: 0.0,
+        }))
+    }
+
+    /// Pads and a lead with this level, which both hold a note, in a mixer where the pads make room.
+    fn pads_beside_a_lead(level: u16, rate: Rate) -> Desk {
+        let mut desk = Desk::at_rate(0, rate);
+        for (element, level) in [(Element::Pads, 700), (Element::Leads, level)] {
+            let level = Amount::try_from(level).expect("a valid amount");
+            desk.controls.levels[element] = LevelRange::new(level, level).expect("a valid range");
+        }
+        let chance = Chance::new(1);
+        desk.mixer = Mixer::with_routing(chance, &desk.controls, SampleTime(0), &MAKING_ROOM, rate);
+        let notes = [
+            (Element::Pads, InstrumentId::WarmAnalogue),
+            (Element::Leads, InstrumentId::GlidingSine),
+        ];
+        for (element, instrument) in notes {
+            let start = Event::Instrument {
+                element,
+                instrument,
+                gradual: false,
+            };
+            let note = Event::NoteOn(Note {
+                id: NoteId(element as u32),
+                element,
+                pitch: Pitch(72),
+                velocity: Velocity(100),
+            });
+            desk.block(&[(0, start), (0, note)]);
+        }
+        desk
+    }
+
+    #[test]
+    fn nothing_makes_room_for_a_sound_that_is_turned_down() {
+        let [without, muted, heard] = [None, Some(0), Some(700)].map(|level| {
+            let mut desk = pads_beside_a_lead(level.unwrap_or(0), Rate::CLOCK);
+            if level.is_none() {
+                desk.block(&[(
+                    0,
+                    Event::NoteOff {
+                        element: Element::Leads,
+                        id: NoteId(Element::Leads as u32),
+                    },
+                )]);
+            } else {
+                desk.block(&[]);
+            }
+            let mut pads = Vec::new();
+            for _ in 0..4 * 375 {
+                desk.block(&[]);
+                pads.extend(&desk.mixer.stem(PADS).left);
+            }
+            pads
+        });
+        assert!(peak(&without) > 0.01);
+        assert!(without == muted, "a lead that nobody hears");
+        assert!(peak(&heard[96_000..]) < 0.7 * peak(&without[96_000..]));
+    }
+
+    #[test]
+    fn making_room_continues_exactly_from_a_snapshot_without_allocating() {
+        for hertz in [Rate::LOWEST, 44_100, 48_000, Rate::HIGHEST] {
+            let rate = Rate::new(hertz).expect("a rate in the range");
+            let mut desk = pads_beside_a_lead(700, rate);
+            desk.listen(2, PADS);
+            let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
+            let mut copy = Desk {
+                mixer: postcard::from_bytes(&bytes).expect("a valid copy"),
+                controls: desk.controls,
+                now: desk.now,
+            };
+            for _ in 0..3 * 375 {
+                desk.block(&[]);
+                copy.block(&[]);
+                assert_eq!(desk.mixer.mix(), copy.mixer.mix(), "at {hertz} Hz");
+            }
+            let (now, controls) = (desk.now, desk.controls);
+            let allocations =
+                allocation_counter::measure(|| desk.mixer.render(now, &[], &controls));
+            assert_eq!(allocations.count_total, 0, "at {hertz} Hz");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "only the effects of a bus can listen to others")]
+    fn a_master_that_listens_is_refused() {
+        let routing = Routing {
+            master: &[YIELDING],
+            ..MAKING_ROOM
+        };
+        let controls = Scene::Everyday.controls();
+        Mixer::with_routing(
+            Chance::new(1),
+            &controls,
+            SampleTime(0),
+            &routing,
+            Rate::CLOCK,
+        );
     }
 
     #[test]
