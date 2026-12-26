@@ -330,15 +330,16 @@ pub(super) fn deep() -> Controls {
     }
 }
 
-/// Strong noise that covers a room, with few events and no leads.
+/// More noise than the other scenes, with few events and no leads. The noise is still soft enough
+/// for hours. The listener can raise it by up to 14 dB to hide a room.
 pub(super) fn cover() -> Controls {
     Controls {
         levels: Levels {
-            noise: (700, 800),
-            tuned_noise: (400, 580),
-            drone: (400, 600),
-            pads: (400, 600),
-            bass: (450, 500),
+            noise: (390, 480),
+            tuned_noise: (330, 480),
+            drone: (480, 700),
+            pads: (480, 700),
+            bass: (540, 590),
             bells: (300, 420),
             leads: OFF,
             percussion: OFF,
@@ -384,6 +385,7 @@ mod tests {
     use crate::{
         Engine,
         audio::{BLOCK, SAMPLE_RATE},
+        mixer::BusId,
         scenes::Scene,
         test_sound::Recording,
     };
@@ -507,6 +509,25 @@ mod tests {
     #[test]
     fn cover_is_about_as_loud_as_everyday() {
         assert_is_like_everyday(Scene::Cover);
+    }
+
+    #[test]
+    fn noise_of_cover_leaves_the_music_in_front() {
+        let mut engine = Engine::new(3, Scene::Cover.controls());
+        let [mut noise, mut mix] = [(); 2].map(|()| Recording::default());
+        for _ in 0..SECONDS * SAMPLE_RATE as usize / BLOCK {
+            engine.render();
+            let noise_alone = engine.stem(BusId::Element(Element::Noise));
+            for (heard, block) in [(&mut noise, noise_alone), (&mut mix, engine.mix())] {
+                heard.left.extend(&block.left);
+                heard.right.extend(&block.right);
+            }
+        }
+        let [noise, mix] = [noise, mix].map(|heard| heard.between(20.0, SECONDS as f32).loudness());
+        let below = mix - noise;
+        println!("{below:.1} dB below the mix");
+        // It still hides quiet sounds in the room. In Everyday it is about 20 dB below.
+        assert!((7.0..14.0).contains(&below), "{below}");
     }
 
     #[test]
