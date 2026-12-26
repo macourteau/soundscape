@@ -124,9 +124,7 @@ export function Page({ session, player }: { session: ServedSession; player: List
         return;
       }
       const action = actionFor(event, typing);
-      // Somebody who goes through the page with Tab presses its buttons with the space bar.
-      const isOnButton = event.target instanceof HTMLButtonElement;
-      if (!action || (action.type === 'toggle' && isOnButton)) return;
+      if (!action || isForControl(event)) return;
       event.preventDefault();
       act(action);
     };
@@ -457,6 +455,12 @@ function countVerdicts(answers: Answers | undefined): string {
 
 function isTextField(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && target.type === 'text';
+}
+
+/** Whether somebody who goes through the page with Tab presses a button or moves the slider. */
+function isForControl({ target, key }: KeyboardEvent): boolean {
+  if (target instanceof HTMLButtonElement) return key === ' ';
+  return target instanceof HTMLInputElement && /^(Arrow|Home)/.test(key);
 }
 
 function clockTime(seconds: number): string {

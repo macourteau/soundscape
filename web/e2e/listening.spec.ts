@@ -111,6 +111,12 @@ test(
     await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
     await page.keyboard.press('Space');
 
+    // Somebody who has gone to the slider with Tab moves it with the arrow keys.
+    await page.getByLabel('Volume').focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(page.getByLabel('Volume')).toHaveValue('0.99');
+    await expectHeard(page, 'A');
+
     // None of the letters in a remark is a shortcut.
     await page.keyboard.press('t');
     await page.keyboard.type('a bumpy melody, no');
