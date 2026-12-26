@@ -6,7 +6,7 @@
 //! each says what is particular about its sound and its cost.
 //!
 //! Blocks that compute several values side by side do so in fixed arrays, so that the compiler can
-//! use vector instructions.
+//! use vector instructions. Where it does not, they use the types in [`vector`].
 
 mod compact;
 mod curve;
@@ -28,6 +28,7 @@ mod sines;
 mod state_variable;
 mod stereo;
 mod swells;
+mod vector;
 mod waves;
 
 pub(crate) use compact::Compact;
@@ -47,9 +48,10 @@ pub(crate) use resampler::Resampler;
 pub(crate) use resonators::{BANDS, Resonators, Tuning};
 pub(crate) use sine::sine;
 pub(crate) use sines::{COMPANIONS, LANES, Levels, SineStacks};
-pub(crate) use state_variable::{FLAT, StateVariable, both, warped};
+pub(crate) use state_variable::{FLAT, StateVariable, TwoSamples, both, warped};
 pub(crate) use stereo::{centre_and_side, side, spread, width_at};
 pub(crate) use swells::Swells;
+pub(crate) use vector::{Four, Pair};
 pub(crate) use waves::{Oscillator, Tone, WAVES};
 
 /// Turns even progress from 0 to 1 into one that starts and ends gently.

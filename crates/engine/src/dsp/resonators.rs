@@ -2,7 +2,7 @@ use std::{array, f64::consts::TAU};
 
 use serde::{Deserialize, Serialize};
 
-use super::{WhiteNoise, sum};
+use super::{Four, WhiteNoise, sum};
 use crate::audio::{Rate, SAMPLE_RATE};
 
 /// Bands of each side.
@@ -76,18 +76,69 @@ impl Tuning {
     }
 }
 
-impl Stage {
+/// The bands of the left and of the right side.
+type Sides = [Four; 2];
+
+/// Puts lanes into vectors.
+fn sides(lanes: [f32; LANES]) -> Sides {
+    [0, 1].map(|side| Four::from(array::from_fn(|band| lanes[side * BANDS + band])))
+}
+
+/// Takes them out again.
+fn lanes(sides: Sides) -> [f32; LANES] {
+    let sides = sides.map(Four::lanes);
+    array::from_fn(|lane| sides[lane / BANDS][lane % BANDS])
+}
+
+/// A [`Stage`] while it runs, with what its [`Tuning`] says about it. The compiler does not find the
+/// vector instructions by itself.
+struct Running {
+    cos: Sides,
+    sin: Sides,
+    turn_cos: Sides,
+    turn_sin: Sides,
+    share: Four,
+    /// As in [`Tuning`], if the rate is not that of the clock.
+    turn: Option<[Sides; 2]>,
+}
+
+impl Running {
     #[inline]
-    fn step(&mut self, input: &[f32; LANES], tuning: &Tuning, share: f32) {
-        for lane in 0..LANES {
-            let (cos, sin) = (self.cos[lane], self.sin[lane]);
-            let input = input[lane] * share;
-            self.cos[lane] = cos * tuning.cos[lane] - sin * tuning.sin[lane] + input;
-            self.sin[lane] = sin * tuning.cos[lane] + cos * tuning.sin[lane];
-            if !tuning.rate.is_clock() {
-                self.cos[lane] += input * tuning.turn[0][lane];
-                self.sin[lane] += input * tuning.turn[1][lane];
+    fn new(stage: &Stage, tuning: &Tuning, share: f32) -> Self {
+        Self {
+            cos: sides(stage.cos),
+            sin: sides(stage.sin),
+            turn_cos: sides(tuning.cos),
+            turn_sin: sides(tuning.sin),
+            share: Four::splat(share),
+            turn: (!tuning.rate.is_clock()).then(|| tuning.turn.map(sides)),
+        }
+    }
+
+    /// The next sample of all bands.
+    ///
+    /// Natively the compiler would call it for every sample, which makes the whole engine 5% slower.
+    #[allow(clippy::inline_always, reason = "see above")]
+    #[inline(always)]
+    fn step(&mut self, input: Sides) -> Sides {
+        for side in 0..2 {
+            let (cos, sin) = (self.cos[side], self.sin[side]);
+            let (turn_cos, turn_sin) = (self.turn_cos[side], self.turn_sin[side]);
+            let input = input[side] * self.share;
+            self.cos[side] = cos * turn_cos - sin * turn_sin + input;
+            self.sin[side] = sin * turn_cos + cos * turn_sin;
+            if let Some([cos, sin]) = &self.turn {
+                self.cos[side] = self.cos[side] + input * cos[side];
+                self.sin[side] = self.sin[side] + input * sin[side];
             }
+        }
+        self.cos
+    }
+
+    fn stage(self) -> Stage {
+        Stage {
+            cos: lanes(self.cos),
+            sin: lanes(self.sin),
         }
     }
 }
@@ -95,11 +146,6 @@ impl Stage {
 impl Resonators {
     /// Adds the bands of a stereo input to the output. During the stretch the gains, those of the
     /// left bands and those of the right ones, move in a straight line to new values.
-    ///
-    /// On its own the compiler makes a slower function of it, which costs all tuned noise about
-    /// 0.9 ms per second of sound in WebAssembly. Measure any change.
-    #[allow(clippy::inline_always, reason = "see above")]
-    #[inline(always)]
     pub(crate) fn render(
         &mut self,
         input: &[[f32; 2]],
@@ -107,22 +153,22 @@ impl Resonators {
         gains: [[f32; BANDS]; 2],
         [left, right]: [&mut [f32]; 2],
     ) {
-        let gain: [f32; LANES] = array::from_fn(|lane| gains[lane / BANDS][lane % BANDS]);
-        let step: [f32; LANES] =
-            array::from_fn(|lane| (gain[lane] - self.gain[lane]) / input.len() as f32);
+        let goal: [f32; LANES] = array::from_fn(|lane| gains[lane / BANDS][lane % BANDS]);
+        let step = sides(array::from_fn(|lane| {
+            (goal[lane] - self.gain[lane]) / input.len() as f32
+        }));
+        let mut gain = sides(self.gain);
+        let mut first = Running::new(&self.first, tuning, tuning.input[0]);
+        let mut second = Running::new(&self.second, tuning, tuning.input[1]);
         for ((input, left), right) in input.iter().zip(left).zip(right) {
-            let input = array::from_fn(|lane| input[lane / BANDS]);
-            self.first.step(&input, tuning, tuning.input[0]);
-            self.second.step(&self.first.cos, tuning, tuning.input[1]);
-            let mut heard = [0.0; LANES];
-            for lane in 0..LANES {
-                self.gain[lane] += step[lane];
-                heard[lane] = self.second.cos[lane] * self.gain[lane];
-            }
-            *left += sum(array::from_fn(|band| heard[band]));
-            *right += sum(array::from_fn(|band| heard[BANDS + band]));
+            let ringing = second.step(first.step(input.map(Four::splat)));
+            gain = [0, 1].map(|side| gain[side] + step[side]);
+            let [on_left, on_right] = [0, 1].map(|side| ringing[side] * gain[side]);
+            *left += sum(on_left.lanes());
+            *right += sum(on_right.lanes());
         }
-        self.gain = gain;
+        self.gain = goal;
+        (self.first, self.second) = (first.stage(), second.stage());
     }
 }
 
@@ -204,5 +250,64 @@ mod tests {
         let edge = power(1006.4) / inside;
         assert!((0.4..0.6).contains(&edge), "{edge}");
         assert!(power(1200.0) / inside < 1e-4);
+    }
+    /// What [`Resonators::render`] adds for one band, one number at a time.
+    fn alone(
+        input: &[[f32; 2]],
+        tuning: &Tuning,
+        [from, to]: [f32; 2],
+        lane: usize,
+    ) -> impl Iterator<Item = f32> {
+        let mut stages = [[0.0_f32; 2]; 2];
+        let step = (to - from) / input.len() as f32;
+        let mut gain = from;
+        input.iter().map(move |input| {
+            let mut sound = input[lane / BANDS];
+            for (stage, share) in stages.iter_mut().zip(tuning.input) {
+                let [cos, sin] = *stage;
+                let input = sound * share;
+                stage[0] = cos * tuning.cos[lane] - sin * tuning.sin[lane] + input;
+                stage[1] = sin * tuning.cos[lane] + cos * tuning.sin[lane];
+                if !tuning.rate.is_clock() {
+                    stage[0] += input * tuning.turn[0][lane];
+                    stage[1] += input * tuning.turn[1][lane];
+                }
+                sound = stage[0];
+            }
+            gain += step;
+            sound * gain
+        })
+    }
+
+    #[test]
+    fn computes_side_by_side_what_each_band_gives_alone() {
+        for rate in [48_000, 44_100, 8_000].map(|hertz| Rate::new(hertz).expect("in the range")) {
+            let mut noise = noise(rate);
+            let input: Vec<_> = (0..501).map(|_| noise.draw()).collect();
+            let tuning = Tuning::new([300.0, 710.0, 1_300.0, 2_900.0], 40.0, &noise);
+            let gains = [[0.1, 0.9, 0.4, 0.7], [0.8, 0.2, 0.6, 0.3]];
+            let mut sides = [(); 2].map(|()| vec![0.0; input.len()]);
+            let [left, right] = &mut sides;
+            Resonators::default().render(&input, &tuning, gains, [left, right]);
+            for (side, heard) in sides.iter().enumerate() {
+                let mut bands: [_; BANDS] = array::from_fn(|band| {
+                    alone(
+                        &input,
+                        &tuning,
+                        [0.0, gains[side][band]],
+                        side * BANDS + band,
+                    )
+                });
+                for (time, heard) in heard.iter().enumerate() {
+                    let bands = bands.each_mut().map(|band| band.next().expect("as many"));
+                    let expected = sum(bands);
+                    assert_eq!(
+                        heard.to_bits(),
+                        expected.to_bits(),
+                        "{side} {time} {rate:?}"
+                    );
+                }
+            }
+        }
     }
 }
