@@ -2,7 +2,7 @@
 
 A page for comparing versions of the music by ear, without knowing which is which. All versions of a block play at the same time, computed by the engine as you listen, and you hear one of them. Switching keeps your place in the music.
 
-It is a development tool. It runs on your own computer and is not part of the published page.
+It is a development tool. It runs on your own computer, for itself or for your local network, and is not part of the published page.
 
 ## Start a session
 
@@ -21,7 +21,12 @@ The session file is read at the start. After a change to it, or a new commit on 
 | Option | What it does |
 | --- | --- |
 | `--port 47840` | Serves the page on another port. Your answers belong to the address, so another port begins without them |
+| `--lan` | Serves the page to other devices on your network, over HTTPS |
 | `--no-open` | Does not open the browser |
+
+### On another device
+
+With `--lan`, the command prints an address for every network that the computer is in. The page needs HTTPS there, because browsers share memory between threads only on the same computer or over a secure connection. The certificate is made on your computer, with `openssl`, and signed by nobody else, so the browser warns once: choose to go on ("Advanced", then "Proceed" in Chrome). Everybody on the network can open the page while the command runs. The music is computed by the device that plays it.
 
 ## Listen
 

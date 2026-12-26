@@ -1,6 +1,6 @@
 /**
  * `npm run listen -- SESSION.json`: builds the engines that a session names, tries every version,
- * and serves the page that plays them, on this computer only.
+ * and serves the page that plays them, on this computer only or, with `--lan`, to the local network.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -13,6 +13,7 @@ import {
   renameSync,
   rmSync,
 } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -40,13 +41,14 @@ const BUILT = 'web/audio/wasm';
 
 const USUAL_PORT = 47840;
 
-const USAGE = `Usage: npm run listen -- SESSION.json [--port ${USUAL_PORT}] [--no-open]`;
+const USAGE = `Usage: npm run listen -- SESSION.json [--port ${USUAL_PORT}] [--lan] [--no-open]`;
 
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       port: { type: 'string', default: String(USUAL_PORT) },
+      lan: { type: 'boolean', default: false },
       'no-open': { type: 'boolean', default: false },
     },
   });
@@ -71,14 +73,49 @@ async function main(): Promise<void> {
     plugins: [sessionFiles(served)],
     build: { outDir: PAGE },
     preview: {
-      host: '127.0.0.1',
+      host: values.lan ? '0.0.0.0' : '127.0.0.1',
+      // Browsers share memory between threads only on this computer or over HTTPS.
+      ...(values.lan && { https: certificate() }),
       port: Number(values.port),
       // Answers belong to the address, port included.
       strictPort: true,
       open: !values['no-open'],
     },
   });
-  console.log(`Listening session "${session.title}": ${server.resolvedUrls?.local[0] ?? ''}`);
+  const { local = [], network = [] } = server.resolvedUrls ?? {};
+  const pages = values.lan ? network : local;
+  console.log(`Listening session "${session.title}": ${pages.join(' or ')}`);
+}
+
+/**
+ * A certificate for the addresses of this computer, signed by itself. It is kept, because a browser
+ * asks again for every other one.
+ */
+function certificate(): { key: Buffer; cert: Buffer } {
+  const addresses = Object.values(networkInterfaces())
+    .flatMap((addresses = []) => addresses)
+    .filter(({ family }) => family === 'IPv4')
+    .map(({ address }) => `IP:${address}`)
+    .sort();
+  const names = ['DNS:localhost', ...addresses].join(',');
+  const folder = join(CACHE, 'certificates');
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const name = createHash('sha256').update(names).digest('hex').slice(0, 16);
+  const [key, cert] = [join(folder, `${name}.key`), join(folder, `${name}.crt`)];
+  const lastsAnotherDay = ['x509', '-checkend', '86400', '-noout', '-in', cert];
+  if (spawnSync('openssl', lastsAnotherDay).status !== 0) {
+    const options = ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '365'];
+    const content = [
+      '-subj',
+      '/CN=Soundscape listening tool',
+      '-addext',
+      `subjectAltName=${names}`,
+    ];
+    execFileSync('openssl', [...options, ...content, '-keyout', key, '-out', cert], {
+      stdio: 'pipe',
+    });
+  }
+  return { key: readFileSync(key), cert: readFileSync(cert) };
 }
 
 function readSession(file: string): Session {
