@@ -28,6 +28,10 @@ const LEAP: u8 = 5;
 /// Chords a root stays for at least.
 const ROOT_STAYS: u64 = 3;
 
+/// How far above the last root the next one is, in semitones, after a step of a fifth.
+const FIFTH_DOWN: u8 = 5;
+const FIFTH_UP: u8 = 7;
+
 /// Whether a chord can stand on this root: its fifth must be in the scale too.
 const fn carries(root: PitchClass, scale: PitchClassSet) -> bool {
     scale.contains(root) && scale.contains(root.up(7))
@@ -268,7 +272,16 @@ impl Voicing {
         if root == self.root {
             add(true, (next.root_age / 3).min(4) as u32);
         } else {
-            add(true, 1);
+            // Falling by a fifth leads somewhere, and rising by one leads back. This is only a
+            // preference, because harmony that always goes round the circle becomes predictable.
+            add(
+                true,
+                match root.above(self.root) {
+                    FIFTH_DOWN => 0,
+                    FIFTH_UP => 2,
+                    _ => 1,
+                },
+            );
         }
         add(!next.is_open(LOW_DISTANCE), 3);
         let leaves = |class: &PitchClass| aim.leaving.contains(*class);
@@ -394,6 +407,39 @@ mod tests {
         );
         within("too low", share(&|_, v| v.voices[3] < Pitch(66)), 0.0..0.05);
         within("root moves", share(&|a, b| a.root != b.root), 0.15..0.3);
+    }
+
+    #[test]
+    fn roots_fall_by_a_fifth_more_often_than_they_rise_by_one() {
+        for mode in Mode::ALL {
+            let key = PitchClass::D;
+            let scale = mode.scale(key);
+            let aim = Aim {
+                key,
+                scale,
+                leaving: PitchClassSet::default(),
+                pull: Pull::None,
+                close: false,
+            };
+            let mut voicing = Voicing::home(key, scale);
+            let (mut moves, mut falls, mut rises) = (0.0, 0.0, 0.0);
+            for step in 0..8000 {
+                let draw = Chance::new(5).draw(Element::Pads, step, "test");
+                let next = voicing.next(aim, draw).expect("there is always a chord");
+                match next.root.above(voicing.root) {
+                    0 => {}
+                    up => {
+                        moves += 1.0;
+                        falls += f64::from(u8::from(up == FIFTH_DOWN));
+                        rises += f64::from(u8::from(up == FIFTH_UP));
+                    }
+                }
+                voicing = next;
+            }
+            assert!(falls > 1.3 * rises, "{mode:?}: {falls} {rises}");
+            // It stays a preference: most moves are others.
+            assert!(falls < 0.5 * moves, "{mode:?}: {falls} of {moves}");
+        }
     }
 
     #[test]

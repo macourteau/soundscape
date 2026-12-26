@@ -20,6 +20,8 @@ pub(super) struct Player {
     pub(super) profile: Profile,
     pub(super) music: Music,
     element: Element,
+    /// Notes get other numbers in every take, and with them other phases.
+    pub(super) take: u32,
 }
 
 impl Player {
@@ -32,6 +34,7 @@ impl Player {
             profile: definition.profile,
             music: Music::default(),
             element: definition.element,
+            take: 0,
         }
     }
 
@@ -48,7 +51,7 @@ impl Player {
     /// Starts a note of some velocity, named after its pitch.
     pub(super) fn strike(&mut self, pitch: u8, velocity: u8) {
         let note = Note {
-            id: NoteId(pitch.into()),
+            id: self.name(pitch),
             element: self.element,
             pitch: Pitch(pitch),
             velocity: Velocity(velocity),
@@ -58,7 +61,12 @@ impl Player {
     }
 
     pub(super) fn release(&mut self, pitch: u8) {
-        self.instrument.get_mut().note_off(NoteId(pitch.into()));
+        let id = self.name(pitch);
+        self.instrument.get_mut().note_off(id);
+    }
+
+    fn name(&self, pitch: u8) -> NoteId {
+        NoteId(u32::from(pitch) + 128 * self.take)
     }
 
     /// Renders whole blocks for about this many seconds.

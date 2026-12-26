@@ -1,19 +1,22 @@
 //! What the strings of all keys share: the soundboard with the case around it, and the other
 //! strings of the piano, which sound along while the pedal is down.
 
-use std::{
-    array,
-    f32::consts::{PI, TAU},
-};
+use std::{array, f32::consts::PI};
 
 use serde::{Deserialize, Serialize};
 
-use super::{super::Profile, choice, strings::stretch};
+use super::{
+    super::{Profile, noise::step},
+    choice,
+    strings::stretch,
+};
 use crate::{
     audio::{MOST, Rate, flush},
     dsp::{Place, PlacedSines},
+    echo::ShortEcho,
     harmony::{Chord, Pitch},
     music::Music,
+    time::Tempo,
 };
 
 /// Loss factor of a soundboard, which hardly depends on the frequency.
@@ -103,12 +106,21 @@ impl Board {
         }
     }
 
-    /// Adds the sound of the knocks. Nothing much above `corner` hertz gets through the felt.
-    pub(super) fn render(&mut self, corner: f32, rate: Rate, [middle, side]: [&mut [f32]; 2]) {
+    /// Adds the sound of the knocks. It is as dark as that of the notes, or it would click ahead of
+    /// a dark one.
+    pub(super) fn render(
+        &mut self,
+        profile: &Profile,
+        rate: Rate,
+        [middle, side]: [&mut [f32]; 2],
+    ) {
         if self.is_silent() {
             return;
         }
-        let pass = 1.0 - (-TAU * corner / rate.hertz() as f32).exp();
+        // Nothing much above this frequency gets through the felt.
+        let corner = 1500.0 - 1500.0 * profile.case.felt;
+        let filter = profile.filter(0.0);
+        let pass = step(corner, rate);
         let mut force = [0.0; MOST];
         let force = &mut force[..middle.len()];
         for sample in &mut *force {
@@ -122,7 +134,7 @@ impl Board {
             array::from_fn(|lane| {
                 let (hertz, level) = MODES[group * PlacedSines::COUNT + lane];
                 if hertz < rate.highest_partial() {
-                    level
+                    level * filter.gain(hertz)
                 } else {
                     0.0
                 }
@@ -149,8 +161,8 @@ const SOUNDING: usize = 16;
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(super) struct Sympathy {
     strings: [PlacedSines; SOUNDING / PlacedSines::COUNT],
-    /// The chord that they are tuned and damped for.
-    chord: Option<Chord>,
+    /// The chord that they are damped for, and the echo and the tempo that they are tuned for.
+    tuned: Option<(Chord, ShortEcho, Tempo)>,
 }
 
 impl Sympathy {
@@ -164,9 +176,13 @@ impl Sympathy {
     ) {
         /// How fast a string takes over a tone at its own frequency, per second.
         const COUPLING: f32 = 0.2;
-        let chord = music.harmony.chord;
-        if self.chord != Some(chord) {
-            self.chord = Some(chord);
+        let now = (
+            music.harmony.chord,
+            music.short_echo,
+            music.transport.tempo(),
+        );
+        if self.tuned != Some(now) {
+            self.tuned = Some(now);
             self.tune(profile, music);
         }
         let share = 2.0 * COUPLING / music.rate.hertz() as f32;
@@ -181,6 +197,7 @@ impl Sympathy {
             // Exactly as the key at this pitch, or they would beat with the long end of its notes.
             let cents = stretch(pitch.0, profile.case.size);
             let hertz = music.frequency(pitch) * f64::from((cents / 1200.0).exp2());
+            let hertz = music.in_step(hertz);
             let is_free = music.harmony.chord.tones.contains(pitch.class());
             let damping = if is_free { 0.6 } else { 9.0 };
             let place = Place {

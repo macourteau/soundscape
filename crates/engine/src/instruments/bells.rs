@@ -1,6 +1,6 @@
 //! Bells: soft strikes that ring for many seconds and overlap.
 
-use super::{Definition, Drift, Profile, struck::ringing};
+use super::{Definition, Drift, Profile, Unison, struck::ringing};
 use crate::element::Element;
 
 /// How all bells drift.
@@ -69,16 +69,17 @@ pub(super) const BRONZE: Definition = Definition {
 pub(super) const SINGING_BOWL: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
-        level: 0.199,
+        level: 0.185,
         attack: 0.08,
         partials: ringing(&[
             (1.0, 1.0, 0.43),
-            (2.77, 0.2, 0.7),
+            (2.77, 0.28, 0.7),
             (0.5, 0.14, 0.33),
-            (5.18, 0.08, 2.0),
+            (5.18, 0.13, 1.7),
         ]),
         detune: 0.6,
-        cutoff: 1600.0,
+        unison: Unison::opening_in(4.5),
+        cutoff: 1800.0,
         width: 0.35,
         reverb_send: 0.5,
         echo_send: 0.3,

@@ -1,7 +1,8 @@
 //! The value of every control in every scene: the place to tune them.
 //!
 //! Levels, like all amounts, are in thousandths. Half of a level is 12 dB quieter. Every scene is
-//! about as loud as Everyday, also at a low volume, which a test checks.
+//! about as loud as Everyday, which a test checks, also at a low volume. Deep may be a little quieter
+//! there.
 
 use super::{Amount, BassStyle, Controls, LevelRange};
 #[allow(
@@ -211,10 +212,10 @@ pub(super) fn pulse() -> Controls {
             tuned_noise: (180, 380),
             drone: (220, 560),
             pads: (360, 840),
-            bass: (680, 740),
+            bass: (740, 800),
             bells: (350, 550),
             leads: (350, 550),
-            percussion: (640, 850),
+            percussion: (550, 750),
         }
         .into(),
         instruments: Instruments {
@@ -252,8 +253,8 @@ pub(super) fn pulse() -> Controls {
         mode: Mode::Dorian,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(650),
-        echo: Amount::permille(500),
+        reverb: Amount::permille(450),
+        echo: Amount::permille(450),
     }
 }
 
@@ -263,8 +264,8 @@ pub(super) fn glass() -> Controls {
         levels: Levels {
             noise: (130, 260),
             tuned_noise: (350, 550),
-            drone: (200, 490),
-            pads: (400, 900),
+            drone: (183, 448),
+            pads: (365, 825),
             bass: (420, 500),
             bells: (550, 760),
             leads: (500, 700),
@@ -311,12 +312,12 @@ pub(super) fn deep() -> Controls {
     Controls {
         levels: Levels {
             noise: (150, 300),
-            tuned_noise: (300, 480),
-            drone: (480, 680),
-            pads: (500, 740),
-            bass: (690, 780),
-            bells: (320, 480),
-            leads: (300, 450),
+            tuned_noise: (100, 280),
+            drone: (465, 660),
+            pads: (420, 680),
+            bass: (780, 880),
+            bells: (240, 385),
+            leads: (210, 370),
             percussion: OFF,
         }
         .into(),
@@ -352,7 +353,7 @@ pub(super) fn deep() -> Controls {
         mode: Mode::Minor,
         key_may_change: false,
         mode_may_change: true,
-        reverb: Amount::permille(850),
+        reverb: Amount::permille(650),
         echo: Amount::permille(250),
     }
 }
@@ -475,38 +476,71 @@ mod tests {
         assert!((it.loudness - everyday.loudness).abs() < 2.0);
         // Two scenes that are equally loud by the measure above are not so at a low volume if one
         // of them has most of its power in the lows.
-        assert!((it.at_low_volume - everyday.at_low_volume).abs() < 4.0);
+        // Deep was preferred with a bass that leads and hardly any tuned noise, although it is 4 to
+        // 4.6 dB quieter then.
+        let apart = if scene == Scene::Deep { 5.0 } else { 4.0 };
+        assert!((it.at_low_volume - everyday.at_low_volume).abs() < apart);
         // The master doubles it, so the limiter, whose ceiling is 0.89, never acts.
         assert!(it.peak < 0.44);
+    }
+
+    /// How much of the time the limiter works, and by how many decibels at most.
+    fn limited(output: &Recording, mix: &Recording) -> (f32, f32) {
+        // Both sides get the same gain.
+        let blocks = output.left.chunks(BLOCK).zip(mix.left.chunks(BLOCK));
+        let power = |samples: &[f32]| samples.iter().map(|s| s * s).sum::<f32>();
+        let gains = blocks.map(|(output, mix)| 10.0 * (power(output) / power(mix)).log10());
+        let mut gains: Vec<_> = gains.collect();
+        gains.sort_by(f32::total_cmp);
+        // The usual gain is that of the master while its limiter rests.
+        let usual = gains[gains.len() / 2];
+        let limited = gains.partition_point(|&gain| gain < usual - 0.1);
+        (limited as f32 / gains.len() as f32, gains[0] - usual)
     }
 
     #[test]
     fn one_slider_at_its_maximum_hardly_wakes_the_limiter() {
         // The highest peaks of the first minute, out of 40 seeds and every slider of every scene.
+        let mut highest: f32 = 0.0;
         for (scene, element, seed) in [
             (Scene::Glass, Element::Drone, 32),
-            (Scene::Pulse, Element::Bells, 17),
-            (Scene::Glass, Element::Bells, 5),
+            (Scene::Pulse, Element::Leads, 38),
+            (Scene::Pulse, Element::Leads, 9),
+            (Scene::Pulse, Element::Noise, 9),
+            (Scene::Pulse, Element::Percussion, 32),
         ] {
             let mut controls = scene.controls();
             controls.levels[element] = LevelRange::between(1000, 1000);
             let [output, mix] = play(seed, controls);
-            // Both sides get the same gain.
-            let blocks = output.left.chunks(BLOCK).zip(mix.left.chunks(BLOCK));
-            let power = |samples: &[f32]| samples.iter().map(|s| s * s).sum::<f32>();
-            let gains = blocks.map(|(output, mix)| 10.0 * (power(output) / power(mix)).log10());
-            let mut gains: Vec<_> = gains.collect();
-            gains.sort_by(f32::total_cmp);
-            // The usual gain is that of the master while its limiter rests.
-            let usual = gains[gains.len() / 2];
-            let limited = gains.partition_point(|&gain| gain < usual - 0.1);
-            let share = limited as f32 / gains.len() as f32;
-            let deepest = gains[0] - usual;
-            println!("{scene:?}, {element:?}: {share:.4} of the time, by up to {deepest:.1} dB");
-            // Other instruments bring the peaks to other seeds, and then this would test nothing.
-            assert!(share > 0.0, "{scene:?}, {element:?}: find a louder seed");
+            let (share, deepest) = limited(&output, &mix);
+            let peak = mix.peak();
+            println!(
+                "{scene:?}, {element:?}: peak {peak:.3}, {share:.4} of the time, by up to {deepest:.1} dB"
+            );
+            highest = highest.max(peak);
             assert!(share < 0.02, "{scene:?}, {element:?}: {share}");
             assert!(deepest > -2.0, "{scene:?}, {element:?}: {deepest}");
+        }
+        // Doubled by the master, this would pass the ceiling of the limiter if the saturation did not
+        // round it. Whatever changes the music brings the peaks to other seeds, and then this would
+        // test nothing.
+        assert!(highest > 0.445, "find louder seeds: {highest}");
+    }
+
+    #[test]
+    fn every_slider_at_its_maximum_is_louder_and_hardly_wakes_the_limiter() {
+        for (scene, seed) in [(Scene::Glass, 7), (Scene::Pulse, 1), (Scene::Deep, 3)] {
+            let mut controls = scene.controls();
+            let [usual, _] = play(seed, controls);
+            controls.levels = PerElement::from_fn(|_| LevelRange::between(1000, 1000));
+            let [output, mix] = play(seed, controls);
+            let (share, deepest) = limited(&output, &mix);
+            let louder = [output, usual].map(|heard| heard.between(20.0, SECONDS as f32));
+            let [all, usual] = louder.map(|heard| heard.loudness());
+            println!("{scene:?}: {usual:.1} to {all:.1} LUFS, {share:.4}, {deepest:.1} dB");
+            assert!(all > usual + 4.0, "{scene:?}: {usual} to {all}");
+            assert!(share < 0.02, "{scene:?}: {share}");
+            assert!(deepest > -2.0, "{scene:?}: {deepest}");
         }
     }
 

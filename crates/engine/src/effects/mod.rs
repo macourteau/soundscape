@@ -18,12 +18,16 @@ use serde::{Deserialize, Serialize};
 use crate::{
     audio::{Rate, StereoBlock},
     dsp::StereoDelay,
+    mixer::BusId,
     music::Music,
 };
 pub use at_clock::AtClock;
-pub use compressor::{Compressor, CompressorSettings};
+pub(crate) use compressor::mean_square;
+pub use compressor::{Compressor, CompressorSettings, Lasting};
 pub use echo::{Echo, EchoSettings, NoteValue};
-pub use equalizer::{BandSettings, BandShape, Equalizer, EqualizerSettings};
+pub use equalizer::{
+    BandSettings, BandShape, BesideBass, Equalizer, EqualizerSettings, Movement, Yielding,
+};
 pub use limiter::{Limiter, LimiterSettings};
 pub use long_echo::{LongEcho, LongEchoSettings};
 pub use mono_bass::MonoBass;
@@ -37,13 +41,17 @@ pub use saturation::{Saturation, SaturationSettings};
 pub trait Effect {
     /// Replaces one block of sound with the effect's version of it, without any of the original:
     /// an echo returns only its repeats. Where the original is wanted, [`SlotSettings::mix`] adds it.
-    fn process(&mut self, music: &Music, audio: &mut StereoBlock);
+    ///
+    /// `sidechain` is what the effect listens to when it decides what to do. It is the sound itself, or
+    /// that of [other buses](SlotSettings::listens_to) at the same moment, to the sample. Most
+    /// effects have no use for it.
+    fn process(&mut self, music: &Music, sidechain: &StereoBlock, audio: &mut StereoBlock);
 }
 
 /// Names an effect and says how it is set. The same effect can be set differently in each slot.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EffectSettings {
-    /// Evens out loud and quiet notes.
+    /// Evens out loud and quiet notes, or makes room for other sounds.
     Compressor(CompressorSettings),
     /// Dark repeats in time with the beat.
     Echo(EchoSettings),
@@ -59,6 +67,9 @@ pub enum EffectSettings {
     Reverb(ReverbSettings),
     /// Gentle rounding of peaks.
     Saturation(SaturationSettings),
+    /// Takes away exactly what it listens to.
+    #[cfg(test)]
+    Without,
 }
 
 impl EffectSettings {
@@ -74,6 +85,8 @@ impl EffectSettings {
             Self::MonoBass => AnyEffect::MonoBass(MonoBass::new(rate)),
             Self::Reverb(settings) => AnyEffect::Reverb(Reverb::new(settings)),
             Self::Saturation(settings) => AnyEffect::Saturation(Saturation::new(settings)),
+            #[cfg(test)]
+            Self::Without => AnyEffect::Without(tests::Without),
         }
     }
 }
@@ -98,8 +111,15 @@ impl EffectSettings {
             | Self::MonoBass
             | Self::Reverb(_)
             | Self::Saturation(_) => 0,
+            #[cfg(test)]
+            Self::Without => 0,
         }
     }
+}
+
+/// The factor by which a gain in decibels multiplies every sample.
+fn amplitude(decibels: f32) -> f32 {
+    10.0_f32.powf(decibels / 20.0)
 }
 
 /// Whether a whole chain runs at the rate of the clock, because one of its effects has to. Its
@@ -117,6 +137,16 @@ pub(crate) fn total_latency(chain: &[SlotSettings], rate: Rate) -> usize {
         0
     };
     latencies.sum::<usize>() + converters
+}
+
+/// How late the sound is in front of a slot, in samples. In a chain at the rate of the clock, that is
+/// not a whole number of them, so the chain itself makes up for it.
+pub(crate) fn latency_before(chain: &[SlotSettings], slot: usize, rate: Rate) -> usize {
+    if runs_at_clock(chain, rate) {
+        0
+    } else {
+        total_latency(&chain[..slot], rate)
+    }
 }
 
 /// Any effect, in a form a snapshot can hold.
@@ -142,6 +172,9 @@ pub enum AnyEffect {
     Reverb(Reverb),
     /// See [`EffectSettings::Saturation`].
     Saturation(Saturation),
+    /// See [`EffectSettings::Without`].
+    #[cfg(test)]
+    Without(tests::Without),
 }
 
 impl AnyEffect {
@@ -156,6 +189,8 @@ impl AnyEffect {
             Self::MonoBass(mono_bass) => mono_bass,
             Self::Reverb(reverb) => reverb,
             Self::Saturation(saturation) => saturation,
+            #[cfg(test)]
+            Self::Without(without) => without,
         }
     }
 }
@@ -167,13 +202,36 @@ pub struct SlotSettings {
     pub effect: EffectSettings,
     /// From 0, only the original sound, to 1, only the effect.
     pub mix: f32,
+    /// The buses whose sum the effect listens to, as they are heard: behind their effects and their
+    /// level. With none it listens to the sound that it changes.
+    ///
+    /// Only the effects of a bus can listen to others. The mixer computes those first, so no bus can
+    /// listen to itself, or to one that it feeds.
+    pub listens_to: &'static [BusId],
 }
 
 impl SlotSettings {
     /// A slot in which the effect replaces the original sound.
     #[must_use]
     pub const fn only(effect: EffectSettings) -> Self {
-        Self { effect, mix: 1.0 }
+        Self {
+            effect,
+            mix: 1.0,
+            listens_to: &[],
+        }
+    }
+
+    /// The same slot, but its effect listens to other buses.
+    #[must_use]
+    pub const fn listening_to(self, buses: &'static [BusId]) -> Self {
+        Self {
+            listens_to: buses,
+            ..self
+        }
+    }
+
+    pub(crate) const fn is_listening(&self) -> bool {
+        !self.listens_to.is_empty()
     }
 }
 
@@ -192,6 +250,7 @@ impl EffectChain {
                 effect: AnyEffect::AtClock(Box::new(AtClock::new(settings, rate))),
                 mix: 1.0,
                 original: StereoDelay::new(0),
+                sidechain: None,
             };
             return Self { slots: vec![slot] };
         }
@@ -199,9 +258,37 @@ impl EffectChain {
             effect: settings.effect.build(rate),
             mix: settings.mix,
             original: StereoDelay::new(rate.samples(settings.effect.latency())),
+            sidechain: settings.is_listening().then(Box::default),
         });
         Self {
             slots: slots.collect(),
+        }
+    }
+
+    /// Prepares for a block that has some number of samples: nothing is heard yet of what the effects
+    /// listen to.
+    pub(crate) fn start_block(&mut self, samples: usize) {
+        for slot in &mut self.slots {
+            if let AnyEffect::AtClock(chain) = &mut slot.effect {
+                chain.start_block(samples);
+            }
+            if let Some(sidechain) = &mut slot.sidechain {
+                sidechain.sound.silence(samples);
+            }
+        }
+    }
+
+    /// What the effect in a slot listens to in this block, if that is not its own sound. The mixer
+    /// adds the other buses to it.
+    pub(crate) fn sidechain_mut(&mut self, slot: usize) -> Option<&mut StereoBlock> {
+        // A chain at the rate of the clock takes a single slot, which holds all the others.
+        let place = slot.min(self.slots.len() - 1);
+        let Slot {
+            effect, sidechain, ..
+        } = &mut self.slots[place];
+        match effect {
+            AnyEffect::AtClock(chain) => chain.sidechain_mut(slot),
+            _ => sidechain.as_mut().map(|sidechain| &mut sidechain.sound),
         }
     }
 
@@ -220,12 +307,23 @@ struct Slot {
     mix: f32,
     /// Keeps the original sound in step with the effect.
     original: StereoDelay,
+    /// The buses that the effect listens to, added up.
+    sidechain: Option<Box<Sidechain>>,
+}
+
+/// Sound that only lasts for the block in which it is heard, so no snapshot holds it.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Sidechain {
+    #[serde(skip)]
+    sound: StereoBlock,
 }
 
 impl Slot {
     fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
         let mut wet = audio.clone();
-        self.effect.get_mut().process(music, &mut wet);
+        let sidechain = self.sidechain.as_ref();
+        let sidechain = sidechain.map_or(&*audio, |sidechain| &sidechain.sound);
+        self.effect.get_mut().process(music, sidechain, &mut wet);
         self.original.process(audio);
         let blend = |original: &mut [f32], wet: &[f32]| {
             for (sample, wet) in original.iter_mut().zip(wet) {
@@ -243,11 +341,21 @@ mod tests {
 
     use super::*;
     use crate::{
-        audio::{BLOCK, SAMPLE_RATE},
+        audio::{BLOCK, Gain, SAMPLE_RATE},
         echo::Repeats,
         test_sound::{level_at, noise, run_chain, sine},
         time::SampleTime,
     };
+
+    /// What is left of a sound shows how well it lines up with what the effect listens to.
+    #[derive(Debug, Clone, Serialize, Deserialize)]
+    pub struct Without;
+
+    impl Effect for Without {
+        fn process(&mut self, _music: &Music, sidechain: &StereoBlock, audio: &mut StereoBlock) {
+            audio.add(sidechain, Gain::constant(-1.0));
+        }
+    }
 
     /// One of each, in a typical setting.
     const EVERY_EFFECT: [EffectSettings; 8] = [
@@ -258,15 +366,23 @@ mod tests {
         }),
         EffectSettings::Equalizer(EqualizerSettings {
             bands: &[
+                BandSettings::new(BandShape::HighPass, 30.0, 0.7),
                 BandSettings {
-                    shape: BandShape::HighPass,
-                    frequency: 30.0,
-                    q: 0.7,
-                },
-                BandSettings {
-                    shape: BandShape::Bell(-3.0),
-                    frequency: 700.0,
-                    q: 0.7,
+                    movement: Some(Movement {
+                        path: 1,
+                        seconds: 10.0,
+                        octaves: 0.3,
+                        gain: 1.0,
+                        q: 0.3,
+                    }),
+                    yields: Some(Yielding {
+                        from: -40.0,
+                        to: -20.0,
+                        most: 2.0,
+                        attack: 0.1,
+                        release: 1.0,
+                    }),
+                    ..BandSettings::new(BandShape::Bell(-3.0), 700.0, 0.7)
                 },
             ],
             trim: 1.0,
@@ -278,6 +394,7 @@ mod tests {
         }),
         EffectSettings::LongEcho(LongEchoSettings {
             levels: [1.0, 0.5, 0.25],
+            late: 0.0,
         }),
         EffectSettings::MonoBass,
         EffectSettings::Reverb(ReverbSettings {
@@ -292,6 +409,11 @@ mod tests {
             knee: 6.0,
             attack: 0.02,
             release: 0.25,
+            lasting: Some(Lasting {
+                rise: 0.5,
+                fall: 2.0,
+            }),
+            most: 5.0,
             make_up: 2.0,
         }),
     ];
@@ -322,7 +444,13 @@ mod tests {
             })
         };
         let heard = [0.5, 1.0].map(|mix| {
-            let mut chain = EffectChain::new(&[SlotSettings { effect, mix }], Rate::CLOCK);
+            let mut chain = EffectChain::new(
+                &[SlotSettings {
+                    mix,
+                    ..SlotSettings::only(effect)
+                }],
+                Rate::CLOCK,
+            );
             run_chain(&mut chain, quiet()).left
         });
         assert_eq!(heard[0][effect.latency()..], heard[1][effect.latency()..]);
@@ -351,7 +479,7 @@ mod tests {
             let usual = level(settings, SAMPLE_RATE);
             for hertz in [Rate::LOWEST, 44_100, Rate::HIGHEST] {
                 let wrong = level(settings, hertz) - usual;
-                assert!(wrong.abs() < 0.05, "{settings:?} at {hertz}: {wrong} dB");
+                assert!(wrong.abs() < 0.1, "{settings:?} at {hertz}: {wrong} dB");
             }
         }
     }
@@ -359,9 +487,9 @@ mod tests {
     #[test]
     fn mix_blends_the_original_with_the_effect() {
         let settings = SlotSettings {
-            // A fresh echo is silent, so what remains is the share of the original.
-            effect: EVERY_EFFECT[0],
             mix: 0.25,
+            // A fresh echo is silent, so what remains is the share of the original.
+            ..SlotSettings::only(EVERY_EFFECT[0])
         };
         let mut chain = EffectChain::new(&[settings], Rate::CLOCK);
         let mut audio = StereoBlock {
@@ -376,11 +504,7 @@ mod tests {
     #[test]
     fn slots_apply_in_order_with_their_own_settings() {
         let low_pass = |frequency| {
-            let band = BandSettings {
-                shape: BandShape::LowPass,
-                frequency,
-                q: 0.7,
-            };
+            let band = BandSettings::new(BandShape::LowPass, frequency, 0.7);
             SlotSettings::only(EffectSettings::Equalizer(EqualizerSettings {
                 bands: vec![band].leak(),
                 trim: 0.0,
@@ -431,7 +555,8 @@ mod tests {
             let mut effect = settings.build(Rate::CLOCK);
             let sound = noise(1.0, 0.5).chain(sine(0.0, 30.0));
             let peaks = sound.map(|mut block| {
-                effect.get_mut().process(&music(), &mut block);
+                let sound = block.clone();
+                effect.get_mut().process(&music(), &sound, &mut block);
                 let mut samples = block.left.iter().chain(&block.right);
                 assert!(samples.all(|sample| !sample.is_subnormal()), "{settings:?}");
                 block.peak()

@@ -81,7 +81,7 @@ const RUMBLE: f32 = 45.0;
 /// Picks the [`WhiteNoise`].
 const SOURCE: u8 = 1;
 
-/// Ticks between the places from which two successive notes read that noise, far longer than one
+/// Ticks between the places from which two successive notes read their noise, far longer than one
 /// note takes to replace another. Two that overlap are therefore independent, whatever instruments
 /// they play. In whole seconds, it is a whole number of samples at every rate.
 const APART: u64 = seconds(6 * 60);
@@ -104,6 +104,11 @@ pub struct Noise {
     dark: [f32; 2],
     /// The rumble that is taken out of each side.
     rumble: [f32; 2],
+}
+
+/// How far ahead of the time a note reads the noise, in ticks. Every note has a place of its own.
+pub(super) fn ahead(note: NoteId) -> u64 {
+    u64::from(note.0 % PLACES) * APART
 }
 
 /// Share of the remaining distance that a low-pass stage covers per sample.
@@ -130,7 +135,7 @@ impl Noise {
 impl Instrument for Noise {
     fn note_on(&mut self, note: Note, profile: &Profile, _music: &Music) {
         self.note.start(note, profile);
-        self.ahead = u64::from(note.id.0 % PLACES) * APART;
+        self.ahead = ahead(note.id);
     }
 
     fn note_off(&mut self, id: NoteId) {

@@ -591,7 +591,7 @@ fn seeds_start_with_different_instruments() {
 #[test]
 fn rare_instrument_plays_if_the_listener_allows_no_other() {
     for (element, instrument) in [
-        (Element::Pads, InstrumentId::SoftStrings),
+        (Element::Bass, InstrumentId::Upright),
         (Element::Bells, InstrumentId::SingingBowl),
     ] {
         let mut controls = full_cast();

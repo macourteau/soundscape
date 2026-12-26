@@ -27,6 +27,15 @@ impl Glide {
         self.value
     }
 
+    /// Changes the present speed, all but a share of it, to that of an even fall. With
+    /// [`towards`](Self::towards) and the same `seconds`, the value then loses the same ratio of its
+    /// distance in every stretch of time, from now on.
+    pub(crate) fn fall(&mut self, target: f32, seconds: f32, kept: f32) {
+        let rate = TO_99 / (seconds * SAMPLE_RATE as f32);
+        let even = (target - self.value) * rate;
+        self.speed = even + (self.speed - even) * kept;
+    }
+
     /// Moves on by some ticks, at a pace that covers 99% of any distance in `seconds`.
     pub(crate) fn towards(&mut self, target: f32, seconds: f32, ticks: usize) -> f32 {
         let rate = TO_99 / (seconds * SAMPLE_RATE as f32);

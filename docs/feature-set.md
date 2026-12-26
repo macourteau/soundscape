@@ -30,7 +30,7 @@ The default sound is mostly texture, with a loose pulse, a slow steady bass, bel
 | Muted percussion | Low thuds and kicks, some without a clear pitch, taps, brushed strokes and very muted hats, which sometimes feed the echoes. Rarely a crash or a reverse crash at a very low level. No crisp highs | Off |
 | Rain, surf, gongs | Textures and rare low strikes | Later version |
 
-Effects: a dark reverb, echoes timed to the beat (one of them leans gently to the left and right in turn, and a long one sometimes repeats a single phrase 1, 2 or 4 bars later), gentle saturation, and a limiter as a safety net.
+Effects: a dark reverb, echoes timed to the beat (one of them leans gently to the left and right in turn, and a long one sometimes repeats a single phrase 1, 2 or 4 bars later), a glue that lowers everything a little while the whole is loud, so that the sounds move together, gentle saturation, and a limiter as a safety net.
 
 ## Musical behaviour
 
@@ -49,17 +49,17 @@ An instrument profile holds the envelope (ADSR), harmonics or waveforms, filteri
 
 | Element | Instruments |
 |---|---|
-| Noise | Brown |
+| Noise | Brown, Far wind |
 | Tuned noise | Airy, Night air, Glassy, Aeolian, Frost |
 | Drone | Slow organ, Soft reed, Breathing organ, Breathing reed, Hollow pipe, Rubbed bowl, Blown bottle, Humming string |
-| Pads | Warm analogue, Bowed metal, Soft strings, Breath flutes, Hollow wood |
+| Pads | Warm analogue, Bowed metal, Soft strings, Breath flutes, Hollow wood, Drifting pulse, Distant horns |
 | Bass, long notes | Round, Sub, Slow analogue, Warm sub, Hollow, Velvet, Reedy |
 | Bass, plucked patterns | Rubber, Upright, Palmed, Low tines, Velvet, Reedy |
 | Bells | Small glass, Bronze, Soft vibes, Singing bowl, Rubbed glass, Rosewood |
 | Leads | Soft pluck, Long pluck, Sine pluck, Felt piano, Felt upright, Grand piano, Electric piano, Soft tines, Thumb piano, Hollow harp, Gliding sine, Gliding string, Hollow glide |
-| Muted percussion | Felt drums, Hand drums, Paper drums, Wood drums |
+| Muted percussion | Felt drums, Hand drums, Paper drums, Wood drums, Skin drums, Soft machine |
 
-Each scene allows the ones that suit it. The listener can allow others. Some are chosen about a third as often as the rest: Soft strings, Blown bottle, Sub, Hollow, Low tines, Upright, Singing bowl, Soft vibes and Hollow glide.
+Each scene allows the ones that suit it. The listener can allow others. Two are chosen about a third as often as the rest: Upright and Singing bowl.
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.
@@ -85,7 +85,7 @@ One step further: a slider per element, pulse, key and mode, instrument choices,
 - Each element slider is a fixed value or a range the system wanders within.
 - **Less of that** turns down the most noticeable recent sound, says which one it chose, and offers undo and the next most likely choice.
 - Every control responds within about two seconds, by sound where possible and otherwise by a visible acknowledgement.
-- Each sound is balanced once, in advance. The page does not level overall loudness automatically, because turning one sound down would raise the others. The one exception is the safety limiter: with nearly everything at its maximum it holds the sum down, and turning one sound down then lets the others rise.
+- Each sound is balanced once, in advance. The page does not level overall loudness automatically, because turning one sound down would raise the others. There are two exceptions. When many sliders are far up, the whole mix gets room below full scale, so that the safety limiter does not have to push it down. That gain follows the sliders and not the music. And the glue takes back 2 to 3 dB while the whole is loud, however loud the listener wants it. One slider changes the other sounds by 1.6 dB at most through both together, and by up to 2.4 dB for a few seconds. Turning any of them up still makes the whole louder.
 
 ## Scenes
 
@@ -123,7 +123,7 @@ Listeners can save their own scenes. They can also copy the current settings as 
 - **Two ways to save a stretch,** for audio, separate tracks and MIDI alike:
   - **As heard** (default): exactly what played, including earlier notes and tails, with a fade of about 2 seconds at each end. In MIDI, a note already sounding starts with the file, and one still sounding at the end stops there.
   - **As a finished piece:** starts from silence and builds up. Long notes already sounding start again with their normal attack; earlier bells, leads and percussion are left out. At the end no new notes begin, held notes are released, noise fades, and the effects ring out until nearly silent. Audio files are therefore longer than the selection, while MIDI ends with it.
-- **Separate tracks:** the command-line renderer can also write one audio file per sound element, plus one each for the reverb and the three echoes. Together they add up to the mix before the master's effects and limiter, which make it 6 dB louder. An element that changes instrument stays in one file. The page may offer this in a later version.
+- **Separate tracks:** the command-line renderer can also write one audio file per sound element, plus one each for the reverb and the three echoes. Together they add up to the mix before the master's effects and limiter, which make it 6 dB louder, or less while many sliders are far up. An element that changes instrument stays in one file. The page may offer this in a later version.
 - **Sample rate:** the command-line renderer can generate the sound at any whole rate from 8,000 to 192,000 Hz instead of 48,000, for a project or a device that needs it. The notes are the same at every rate. A rate above 48,000 Hz adds only faint noise above 24 kHz, higher than people can hear. One below 44,100 Hz leaves out the highest sounds.
 - **Replay file:** the page can save the recipe of the whole timeline, usually a few kilobytes: its seed, settings and every change the listener made. The command-line renderer turns it into audio, separate tracks or MIDI, in full or for a stretch. The same version of the engine is needed for the same music.
 - **If the engine fails,** the page offers to reload, to save a replay file that leads to the fault, and to start a new piece with the listener's settings. The file says nothing about the listener or the browser.

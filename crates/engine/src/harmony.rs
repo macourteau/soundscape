@@ -247,6 +247,13 @@ impl Tuning {
         let semitones = key_note - 69.0 + self.cents[usize::from(step)] / 100.0;
         440.0 * (semitones / 12.0).exp2()
     }
+
+    /// Frequency of the pitch in this key that is nearest to a frequency. No step may be half a
+    /// semitone or more away from equal temperament.
+    pub(crate) fn nearest(&self, hertz: f64, key: PitchClass) -> f64 {
+        let semitones = 69.0 + 12.0 * (hertz / 440.0).log2();
+        self.frequency(Pitch(semitones.round() as u8), key)
+    }
 }
 
 #[cfg(test)]

@@ -18,11 +18,12 @@ use self::{
     board::{Board, Sympathy, mobility},
     strings::{PARTIALS, Strings, stretch},
 };
-use super::{Instrument, Profile};
+use super::{Instrument, Profile, quietest};
 use crate::{
     audio::{MOST, StereoMut},
-    chance::mix,
+    chance::Chance,
     dsp::{Place, PlacedSines, ease},
+    element::Element,
     event::{Note, NoteId},
     harmony::Pitch,
     music::Music,
@@ -41,15 +42,18 @@ const GROUPS: usize = PARTIALS / PlacedSines::COUNT;
 const DAMPER: f32 = 9.0;
 const AT_ONCE: f32 = 70.0;
 
+/// Picks one of many pianos of the same make, which differ in the irregularities that [`choice`]
+/// draws. The notes of this one fade like those of the one that was measured. With one seed in
+/// eight, they fade too slowly at first.
+const SEED: u32 = 15_727;
+
 /// One of the fixed irregularities of the instrument, from 0 to 1. They are drawn once and for all,
 /// as in a piano that one gets to know.
 fn choice(key: u8, index: usize, purpose: &str) -> f32 {
-    let purpose =
-        purpose.bytes().fold(
-            u64::from(key),
-            |hash, byte| mix(hash ^ u64::from(byte) << 8),
-        );
-    (mix(purpose ^ index as u64) >> 40) as f32 / (1 << 24) as f32
+    /// As many as an [`f32`] can tell apart.
+    const COUNT: u32 = 1 << 24;
+    let slot = u64::from(key) << 32 | index as u64;
+    Chance::new(SEED).choose(Element::Leads, slot, purpose, COUNT) as f32 / COUNT as f32
 }
 
 /// The instrument.
@@ -82,11 +86,11 @@ impl Instrument for Piano {
             .for_each(|voice| voice.damp(AT_ONCE, music));
         let ringing = |voice: &&mut Voice| !voice.is_damped && !voice.is_silent();
         if self.voices.iter_mut().filter(ringing).count() >= RINGING
-            && let Some(voice) = quietest(self.voices.iter_mut().filter(ringing))
+            && let Some(voice) = quietest(self.voices.iter_mut().filter(ringing), Voice::energy)
         {
             voice.damp(AT_ONCE, music);
         }
-        if let Some(voice) = quietest(self.voices.iter_mut()) {
+        if let Some(voice) = quietest(self.voices.iter_mut(), Voice::energy) {
             *voice = Voice::strike(note, profile, music);
         }
         let strength = note.velocity.gain();
@@ -115,8 +119,7 @@ impl Instrument for Piano {
             }
             voice.render(middle, side);
         }
-        let corner = 1500.0 - 1100.0 * profile.case.felt;
-        self.board.render(corner, music.rate, [middle, side]);
+        self.board.render(profile, music.rate, [middle, side]);
 
         let mut played = [0.0; MOST];
         let played = &mut played[..length];
@@ -136,17 +139,11 @@ impl Instrument for Piano {
     }
 }
 
-fn quietest<'a>(voices: impl Iterator<Item = &'a mut Voice>) -> Option<&'a mut Voice> {
-    voices.min_by(|a, b| a.energy().total_cmp(&b.energy()))
-}
-
 impl Voice {
     fn strike(note: Note, profile: &Profile, music: &Music) -> Self {
         let case = &profile.case;
         let key = note.pitch.0;
-        let cents = f64::from(stretch(key, case.size));
-        let main = music.frequency(note.pitch) * (cents / 1200.0).exp2();
-        let strings = Strings::new(key, main as f32, case);
+        let (main, strings) = strung(note.pitch, profile, music);
         let strength = note.velocity.gain();
 
         let mut voice = Self {
@@ -176,21 +173,22 @@ impl Voice {
         // The strings of the upper keys are lighter and hand over their energy more quickly. How
         // far apart they are tuned decides how loud the long end of a note is, so a tuner listens
         // for that, and keeps to the same share of what the bridge takes.
-        let pull = |hertz: f32| (hertz / 262.0).sqrt() * mobility(hertz);
+        let pull = |hertz: f32| (hertz / 262.0).powf(0.7) * mobility(hertz);
         let apart = profile.detune * pull(main as f32) * (0.85 + 0.3 * choice(key, 0, "apart"));
-        let bridge = case.bridge() * (main as f32 / 262.0).sqrt();
+        let bridge = case.bridge() * (main as f32 / 262.0).powf(0.7);
         for (index, part) in levels.into_iter().enumerate() {
             if part == 0.0 {
                 continue;
             }
-            let hertz = main * f64::from(strings.ratio(index + 1));
+            let hertz = tuned(main, &strings, index + 1, music);
             let bridge = bridge * mobility(hertz as f32);
             let tones = strings.tones(index + 1, bridge, apart);
             let (group, lane) = (index / PlacedSines::COUNT, index % PlacedSines::COUNT);
             for (which, tone) in tones.into_iter().enumerate() {
                 let place = place(key, index, which, profile.width);
                 let tones = &mut voice.tones[group][which];
-                let hertz = hertz + f64::from(tone.offset);
+                // Each by itself, so that an echo of the note finds their beat at the same point.
+                let hertz = music.in_step(hertz + f64::from(tone.offset));
                 tones.tune(lane, hertz, tone.damping, place, music.rate);
                 tones.strike(lane, tone.start.map(|start| start * part * level));
             }
@@ -238,20 +236,43 @@ impl Voice {
     }
 }
 
+/// The frequency that a tuner gives a key, and its strings.
+fn strung(pitch: Pitch, profile: &Profile, music: &Music) -> (f64, Strings) {
+    let cents = f64::from(stretch(pitch.0, profile.case.size));
+    let main = music.frequency(pitch) * (cents / 1200.0).exp2();
+    (main, Strings::new(pitch.0, main as f32, &profile.case))
+}
+
+/// The frequency of a partial, counted from 1.
+fn tuned(main: f64, strings: &Strings, partial: usize, music: &Music) -> f64 {
+    music.in_step(main * f64::from(strings.ratio(partial)))
+}
+
 /// Where one of the tones of a partial is heard.
 ///
 /// The soundboard sends every partial somewhere else, the more so the higher it is, and the second
-/// tone in other directions than the first one, so that the sound opens as it fades.
+/// tone to another side than the first one, so that the sound opens as it fades. Both reach the
+/// sides with the same delay, because the cycles of the two would otherwise not match there.
 fn place(key: u8, index: usize, which: usize, width: f32) -> Place {
-    let part = 2 * index + which;
-    let [left, ahead] = ["left", "ahead"].map(|purpose| 2.0 * choice(key, part, purpose) - 1.0);
-    let wide = [0.7, 1.0][which] * (index + 1) as f32 / (index + 2) as f32;
+    let left = 2.0 * choice(key, 2 * index + which, "left") - 1.0;
+    let ahead = 2.0 * choice(key, index, "ahead") - 1.0;
+    let wide = (index + 1) as f32 / (index + 2) as f32;
     // Low keys are on the left, as the player hears it.
     let row = (72.0 - f32::from(key)) / 60.0;
     Place {
-        left: width * (row + wide * 0.6 * left).clamp(-0.8, 0.8),
-        ahead: width * wide * ahead,
+        left: width * (row + [0.4, 0.6][which] * wide * left).clamp(-0.8, 0.8),
+        ahead: width * 0.85 * wide * ahead,
     }
+}
+
+/// The frequencies of all partials of a note, from the lowest.
+#[cfg(test)]
+pub(crate) fn partials(pitch: Pitch, profile: &Profile, music: &Music) -> Vec<f64> {
+    let (main, strings) = strung(pitch, profile, music);
+    let partials = 1..=PARTIALS;
+    partials
+        .map(|partial| tuned(main, &strings, partial, music))
+        .collect()
 }
 
 #[cfg(test)]

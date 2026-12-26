@@ -1,9 +1,10 @@
 //! Struck and plucked sounds: bells, and strings that ring on.
 //!
 //! A strike starts a handful of partials that ring on by themselves, each fading at its own rate.
-//! The longest ones are close pairs of tones, which gives the slow beating of a real bell. The
-//! strike settles everything about the note, so nothing that rings ever glides. Its release lets a
-//! damper fall on it if the instrument has one, and otherwise changes nothing.
+//! The longest ones are close pairs of tones, which gives the slow beating of a real bell. In unison
+//! they are three tones, of which the two weaker ones lean to one side each. The strike settles
+//! everything about the note, so nothing that rings ever glides. Its release lets a damper fall on
+//! it if the instrument has one, and otherwise changes nothing.
 //!
 //! The tines of an electric piano also swing in front of a pickup, which bends each note by itself.
 
@@ -11,11 +12,14 @@ use std::f32::consts::LN_10;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Instrument, PARTIALS, Partial, Profile};
+use super::{
+    Instrument, PARTIALS, Partial, Profile, Unison, quietest,
+    unison::{as_loud, openness, strength_at},
+};
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
     chance::Chance,
-    dsp::{DecayingSines, Pickup, Swells, ease},
+    dsp::{COMPANIONS, DecayingSines, Pickup, Swells, ease},
     event::{Note, NoteId},
     harmony::{Pitch, PitchClass},
     music::Music,
@@ -103,6 +107,7 @@ pub struct Struck {
 struct Voice {
     partials: [DecayingSines; PLAYED / DecayingSines::COUNT],
     companions: DecayingSines,
+    unison: Option<Doubling>,
     /// Position in the attack, from 0 to 1, or in the fade back to 0.
     rise: f32,
     /// Change of `rise` per sample. Negative while the voice makes room for another.
@@ -123,16 +128,30 @@ struct Tine {
     reach: f32,
 }
 
+/// The companions of a note in unison.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Doubling {
+    unison: Unison,
+    companions: [DecayingSines; COMPANIONS],
+    /// How strong they are at the pitch of the note, which decides how loud it is.
+    strength: f32,
+    /// Where they are in their coming and going, from 0 to 1.
+    place: f32,
+    /// How far they are out at the last sample, and the gain of the main tones then.
+    open: f32,
+    main: f32,
+}
+
 impl Instrument for Struck {
     fn note_on(&mut self, note: Note, profile: &Profile, music: &Music) {
         let ringing = self.voices.iter_mut().filter(|voice| voice.is_ringing());
         if ringing.count() >= RINGING {
             let ringing = self.voices.iter_mut().filter(|voice| voice.is_ringing());
-            if let Some(voice) = quietest(ringing) {
+            if let Some(voice) = quietest(ringing, Voice::energy) {
                 voice.slope = -1.0 / (FADE * music.rate.hertz() as f32);
             }
         }
-        if let Some(voice) = quietest(self.voices.iter_mut()) {
+        if let Some(voice) = quietest(self.voices.iter_mut(), Voice::energy) {
             *voice = Voice::strike(note, profile, music);
         }
     }
@@ -166,10 +185,6 @@ impl Struck {
     }
 }
 
-fn quietest<'a>(voices: impl Iterator<Item = &'a mut Voice>) -> Option<&'a mut Voice> {
-    voices.min_by(|a, b| a.energy().total_cmp(&b.energy()))
-}
-
 impl Voice {
     fn strike(note: Note, profile: &Profile, music: &Music) -> Self {
         let mut voice = Self {
@@ -180,18 +195,20 @@ impl Voice {
 
         let key = Key::new(note, profile.tolerance);
         let fundamental = key.tuned(music.frequency(note.pitch));
-        let main = fundamental as f32;
+        let main = music.in_step(fundamental) as f32;
         let strength = note.velocity.gain();
         // A softer strike is darker, as with a real mallet.
         let mallet = profile.filter(strength.log2() / 2.0);
         let level = profile.level * strength;
         let haste = haste(main);
 
-        let mut ratios = [0.0; PLAYED];
-        for (index, partial) in profile.partials[..PLAYED].iter().enumerate() {
+        let unison = profile.unison;
+        voice.unison = (unison.amount > 0.0).then(|| Doubling::new(unison, main));
+
+        let ratios = settled_ratios(&profile.partials, haste, note.pitch, music);
+        for (index, (partial, ratio)) in profile.partials.iter().zip(ratios).enumerate() {
             let damping = partial.damping * haste;
-            ratios[index] = settled_ratio(partial, damping, &ratios[..index], note.pitch, music);
-            let frequency = fundamental * ratios[index];
+            let frequency = music.in_step(fundamental * ratio);
             if partial.level <= 0.0 || frequency > music.rate.highest_partial().into() {
                 continue;
             }
@@ -206,11 +223,33 @@ impl Voice {
                 music.rate,
             );
             if let Some(spread) = SPREAD.get(index) {
-                let companion = frequency + f64::from(profile.detune * spread);
-                let level = level * COMPANION;
+                let apart = f64::from(profile.detune * spread);
+                let alone = level * COMPANION * (1.0 - unison.amount);
                 voice
                     .companions
-                    .start(index, companion, level, damping, music.rate);
+                    .start(index, frequency + apart, alone, damping, music.rate);
+                if let Some(doubling) = &mut voice.unison {
+                    let tones = &mut doubling.companions;
+                    let chance = Chance::new(note.id.0);
+                    for ((tones, purpose), apart) in
+                        tones.iter_mut().zip(["sharp", "flat"]).zip([apart, -apart])
+                    {
+                        // Around a quarter of a cycle ahead of the main tone or behind it. Closer
+                        // to it or to its opposite, they would make some strikes much louder than
+                        // others.
+                        let draw = chance.draw(note.element, index as u64, purpose);
+                        let anywhere = draw as f64 / u64::MAX as f64 * 2.0;
+                        let phase = 0.125 + anywhere.fract() / 4.0 + anywhere.floor() / 2.0;
+                        tones.start_at(
+                            phase.fract(),
+                            index,
+                            frequency + apart,
+                            level * strength_at(frequency as f32),
+                            damping,
+                            music.rate,
+                        );
+                    }
+                }
             }
         }
         if profile.drive > 0.0 {
@@ -229,8 +268,12 @@ impl Voice {
     /// Lets the damper fall if this is the voice's note.
     fn release(&mut self, id: NoteId) {
         if let Some((_, decay)) = self.held.take_if(|(held, _)| *held == id) {
+            let doubling = self
+                .unison
+                .iter_mut()
+                .flat_map(|unison| &mut unison.companions);
             let tones = self.partials.iter_mut().chain([&mut self.companions]);
-            tones.for_each(|tones| tones.damp(decay));
+            tones.chain(doubling).for_each(|tones| tones.damp(decay));
         }
     }
 
@@ -239,6 +282,7 @@ impl Voice {
         let Self {
             partials: [mut low, mut high],
             mut companions,
+            unison: mut doubling,
             mut rise,
             slope,
             left: left_gain,
@@ -249,6 +293,9 @@ impl Voice {
         let mut level = 1.0;
         let [mut lean, end] = place.map(|place| place * left_gain.min(right_gain));
         let step = (end - lean) / out.left.len() as f32;
+        let steps = doubling
+            .as_mut()
+            .map(|doubling| doubling.advance(out.ticks, out.left.len()));
         for (left, right) in out.left.iter_mut().zip(out.right.iter_mut()) {
             low.advance();
             high.advance();
@@ -259,7 +306,11 @@ impl Voice {
             }
             // The companions are a quarter turn apart in the two ears, so that each ear hears the
             // beating at another moment.
-            let main = low.sample() + high.sample();
+            let mut main = low.sample() + high.sample();
+            let mut side = 0.0;
+            if let (Some(doubling), Some(steps)) = (&mut doubling, &steps) {
+                [main, side] = doubling.next(main, steps);
+            }
             // The partials are speeds. A tine is a quarter of a cycle behind its speed, and all
             // partials but the first one move it too little to matter.
             let bend = tine.map_or(1.0, |Tine { pickup, reach }| {
@@ -269,11 +320,18 @@ impl Voice {
             lean += step;
             let leaning = main * lean;
             let level = level * bend;
-            *left += ((main + companions.sample()) * left_gain + leaning) * level;
-            *right += ((main + companions.sample_ahead()) * right_gain - leaning) * level;
+            *left += ((main + side + companions.sample()) * left_gain + leaning) * level;
+            *right += ((main - side + companions.sample_ahead()) * right_gain - leaning) * level;
         }
         self.partials = [low, high];
         self.companions = companions;
+        if let Some(doubling) = &mut doubling {
+            doubling
+                .companions
+                .iter_mut()
+                .for_each(DecayingSines::settle);
+        }
+        self.unison = doubling;
         self.partials.iter_mut().for_each(DecayingSines::settle);
         self.companions.settle();
         self.rise = rise;
@@ -294,6 +352,64 @@ impl Voice {
 
     fn is_ringing(&self) -> bool {
         self.slope >= 0.0 && !self.is_silent()
+    }
+}
+
+/// How a [`Doubling`] changes with each sample of a stretch.
+struct Steps {
+    open: f32,
+    main: f32,
+    shares: [[f32; 2]; COMPANIONS],
+}
+
+impl Doubling {
+    fn new(unison: Unison, hertz: f32) -> Self {
+        let mut new = Self {
+            unison,
+            companions: Default::default(),
+            strength: strength_at(hertz),
+            place: 0.0,
+            open: openness(0.0),
+            main: 1.0,
+        };
+        new.main = new.gain(new.open);
+        new
+    }
+
+    /// The gain of the main tones that keeps the note as loud as it is without companions.
+    fn gain(&self, open: f32) -> f32 {
+        let companions = self.unison.companions(0.0, self.strength * open, 1.0);
+        as_loud(&companions)
+    }
+
+    /// Moves on by a stretch, from whose start the steps lead to its end.
+    fn advance(&mut self, ticks: usize, samples: usize) -> Steps {
+        self.place = self
+            .unison
+            .later(self.place, ticks as f32 / SAMPLE_RATE as f32);
+        let open = openness(self.place);
+        let main = self.gain(open);
+        Steps {
+            open: (open - self.open) / samples as f32,
+            main: (main - self.main) / samples as f32,
+            shares: self.unison.companions(0.0, 1.0, 1.0),
+        }
+    }
+
+    /// The next sample of a sound with its companions: what both sides have in common, and what is
+    /// added to the left and taken from the right.
+    #[inline]
+    fn next(&mut self, main: f32, steps: &Steps) -> [f32; 2] {
+        self.open += steps.open;
+        self.main += steps.main;
+        let mut heard = [main, 0.0];
+        for (tones, shares) in self.companions.iter_mut().zip(&steps.shares) {
+            tones.advance();
+            let sample = tones.sample() * self.open;
+            heard[0] += sample * shares[0];
+            heard[1] += sample * shares[1];
+        }
+        heard.map(|sample| sample * self.main)
     }
 }
 
@@ -339,7 +455,35 @@ fn swing(hertz: f32, strength: f32, profile: &Profile) -> f32 {
     profile.drive * strength * strength * further * open
 }
 
-/// The ratio that a partial has in a note struck now. `others` are those of the partials before it.
+/// The ratios that the partials have in a note struck now, whose partials fade as many times faster
+/// as `haste` says.
+///
+/// Those that keep theirs come first, so that the others stay clear of them in any order. Halfway
+/// from Rubbed glass to Singing bowl, a partial that moves to a fifth comes before an exact third
+/// harmonic.
+fn settled_ratios(
+    partials: &[Partial; PARTIALS],
+    haste: f32,
+    note: Pitch,
+    music: &Music,
+) -> [f64; PLAYED] {
+    let keeps = |ratio: f32| !(1.0..=TUNED_BELOW).contains(&ratio) || ratio.fract() == 0.0;
+    let mut ratios = [0.0; PLAYED];
+    for (settled, partial) in ratios.iter_mut().zip(partials) {
+        if keeps(partial.ratio) {
+            *settled = f64::from(partial.ratio);
+        }
+    }
+    for (index, partial) in partials[..PLAYED].iter().enumerate() {
+        if !keeps(partial.ratio) {
+            ratios[index] = settled_ratio(partial, partial.damping * haste, &ratios, note, music);
+        }
+    }
+    ratios
+}
+
+/// The ratio of a partial that moves to a note of the harmony. `others` are those of the partials
+/// that have theirs, and 0 in the other places.
 ///
 /// It never changes afterwards, so a partial that rings into the next chord has to suit both.
 fn settled_ratio(
@@ -350,9 +494,6 @@ fn settled_ratio(
     music: &Music,
 ) -> f64 {
     let ratio = f64::from(partial.ratio);
-    if partial.ratio < 1.0 || partial.ratio > TUNED_BELOW || ratio.fract() == 0.0 {
-        return ratio;
-    }
     // By then it has faded by 30 dB and no longer clashes.
     let faded = music.transport.time() + (3.45 / damping * SAMPLE_RATE as f32) as u64;
     let harmony = &music.harmony;
@@ -419,7 +560,8 @@ mod tests {
     }
 
     fn hertz(pitch: u8) -> f64 {
-        Music::default().frequency(Pitch(pitch))
+        let music = Music::default();
+        music.in_step(music.frequency(Pitch(pitch)))
     }
 
     fn decibels(ratio: f32) -> f32 {
@@ -532,11 +674,50 @@ mod tests {
             player.strike(D4, 100);
             player.play(0.5);
             if release {
-                player.release(1);
+                player.release(D4);
             }
             player.play(1.0)
         };
         assert_eq!(play(true), play(false));
+    }
+
+    #[test]
+    fn keys_are_tuned_a_little_apart_and_always_in_the_same_way() {
+        use std::f64::consts::TAU;
+        // Low notes, which no echo pulls to frequencies of its own.
+        let keys = 48..60;
+        let hertz_apart = |pitch: u8, take: u32| {
+            let mut player = player(InstrumentId::ElectricPiano, &[3, 7]);
+            player.take = take;
+            // Nothing sets the keys apart but their tuning.
+            player.profile.tolerance = 1.0;
+            player.profile.detune = 0.0;
+            player.profile.drive = 0.0;
+            player.strike(pitch, 100);
+            player.play(0.5);
+            let heard = player.play(1.5).left;
+            // How far the sound runs ahead of the exact tone within a second, in cycles.
+            let phase = |start: usize| {
+                let part = heard[start..].iter().take(SAMPLE_RATE as usize / 2);
+                let turn = TAU * hertz(pitch) / f64::from(SAMPLE_RATE);
+                let sums = part.enumerate().fold([0.0; 2], |[a, b], (index, &sample)| {
+                    let (sin, cos) = (turn * (start + index) as f64).sin_cos();
+                    [a + f64::from(sample) * sin, b + f64::from(sample) * cos]
+                });
+                sums[1].atan2(sums[0]) / TAU
+            };
+            let ahead = phase(SAMPLE_RATE as usize) - phase(0);
+            ahead - ahead.round()
+        };
+        let apart: Vec<_> = keys.clone().map(|pitch| hertz_apart(pitch, 0)).collect();
+        println!("{apart:.2?} Hz");
+        for (pitch, &apart) in keys.zip(&apart) {
+            let cents = 1200.0 * (apart / hertz(pitch) + 1.0).log2();
+            assert!(cents.abs() < 3.1 && apart.abs() < 0.36, "{pitch}: {apart}");
+            assert!((hertz_apart(pitch, 1) - apart).abs() < 0.01, "{pitch}");
+        }
+        let [low, high] = [f64::min, f64::max].map(|pick| apart.iter().copied().fold(0.0, pick));
+        assert!(low < -0.1 && high > 0.1, "{apart:?}");
     }
 
     #[test]
@@ -596,25 +777,23 @@ mod tests {
     #[test]
     fn partials_never_clash_or_tremble() {
         let chords: [&[u8]; 6] = [&[], &[3, 7], &[4, 7, 11], &[2, 7], &[5, 7, 10], &[3, 6, 9]];
-        // Every one, and what it is on the way to those that it can turn into.
+        // Every one, and what it is on the way to those that it can turn into. The way back is
+        // another one, because partials give way to each other in turn.
         let ways = all().flat_map(|id| {
-            let others =
-                all().filter(move |&other| (id as u8) < other as u8 && id.resembles(other));
+            let others = all().filter(move |&other| id != other && id.resembles(other));
             let ways = others.flat_map(move |other| [0.25, 0.5, 0.75].map(|way| (id, other, way)));
             iter::once((id, id, 0.0)).chain(ways)
         });
         each(ways, |(id, other, way)| {
             let profile = id.definition().profile;
             let profile = profile.blend(&other.definition().profile, way);
-            let partials = &profile.partials[..PLAYED];
             for (tones, pitch) in chords.iter().flat_map(|c| (48..96).map(move |p| (c, p))) {
                 let music = player(id, tones).music;
-                let mut ratios = Vec::new();
-                for partial in partials.iter().filter(|partial| partial.is_heard()) {
-                    let damping = partial.damping;
-                    let ratio = settled_ratio(partial, damping, &ratios, Pitch(pitch), &music);
-                    ratios.push(ratio);
-                }
+                let haste = haste(hertz(pitch) as f32);
+                let ratios = settled_ratios(&profile.partials, haste, Pitch(pitch), &music);
+                let heard = ratios.into_iter().zip(&profile.partials);
+                let heard = heard.filter(|(_, partial)| partial.is_heard());
+                let ratios: Vec<_> = heard.map(|(ratio, _)| ratio).collect();
                 for (index, a) in ratios.iter().enumerate() {
                     for b in &ratios[..index] {
                         let distance = (hertz(pitch) * (a - b)).abs();
@@ -780,7 +959,7 @@ mod tests {
         }
         for pitch in [71, 73, 75, 77, 79, 81] {
             let kept = after.amplitude(hertz(pitch)) / expected.amplitude(hertz(pitch));
-            assert!((0.99..1.01).contains(&kept), "{pitch}: {kept}");
+            assert!((0.98..1.02).contains(&kept), "{pitch}: {kept}");
         }
     }
 

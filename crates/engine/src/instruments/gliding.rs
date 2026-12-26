@@ -44,7 +44,7 @@ pub struct Gliding {
 impl Instrument for Gliding {
     fn note_on(&mut self, note: Note, profile: &Profile, music: &Music) {
         self.held = Some(note.id);
-        self.note = music.frequency(note.pitch) as f32;
+        self.note = music.in_step(music.frequency(note.pitch)) as f32;
         self.velocity = note.velocity.gain() * profile.level;
         if self.envelope.level() < PHRASE_OVER {
             self.pitch = Glide::at(self.note);
@@ -56,6 +56,7 @@ impl Instrument for Gliding {
             decay: profile.decay / haste(self.note),
             sustain: profile.sustain,
             release: profile.release,
+            pluck: 0.0,
         });
     }
 
@@ -156,7 +157,8 @@ mod tests {
     }
 
     fn hertz(pitch: u8) -> f64 {
-        Music::default().frequency(Pitch(pitch))
+        let music = Music::default();
+        music.in_step(music.frequency(Pitch(pitch)))
     }
 
     #[test]

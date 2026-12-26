@@ -45,13 +45,8 @@ const CHANGING: [Element; 7] = [
 /// How often an instrument is chosen, next to the others that could be. The rarer ones are good to
 /// hear now and then, but not as often as the rest.
 const fn weight(instrument: InstrumentId) -> usize {
-    use InstrumentId::{
-        BlownBottle, Hollow, HollowGlide, LowTines, SingingBowl, SoftStrings, SoftVibes, Sub,
-        Upright,
-    };
     match instrument {
-        BlownBottle | Hollow | HollowGlide | LowTines | SingingBowl | SoftStrings | SoftVibes
-        | Sub | Upright => 1,
+        InstrumentId::SingingBowl | InstrumentId::Upright => 1,
         _ => 3,
     }
 }
@@ -437,6 +432,9 @@ mod tests {
     use super::*;
     use crate::scenes::{Course, Scene};
 
+    /// The rarer instruments: a third as common as the others.
+    const RARE: [InstrumentId; 2] = [InstrumentId::Upright, InstrumentId::SingingBowl];
+
     const fn part(instrument: InstrumentId) -> Part {
         Part {
             instrument,
@@ -483,8 +481,46 @@ mod tests {
     }
 
     #[test]
+    fn distant_instrument_is_reached_in_up_to_three_steps() {
+        // Four in a row, of which each one leads to its neighbours only.
+        use InstrumentId::{GlidingSine, LongPluck, SinePluck, SoftPluck};
+        let mut controls = Scene::Everyday.controls();
+        for (element, allowed) in controls.instruments.iter_mut() {
+            *allowed = if element == Element::Leads {
+                [SoftPluck, LongPluck, SinePluck, GlidingSine]
+                    .into_iter()
+                    .collect()
+            } else {
+                allowed.iter().take(1).collect()
+            };
+        }
+        let controls = controls.musical(Course::Free);
+        let mut distant = 0;
+        for chance in (0..50).map(Chance::new) {
+            let mut cast = Cast::default();
+            cast.follow(SampleTime(0), controls, chance);
+            // The goal, and how many steps have been made towards it.
+            let mut way = None;
+            for change in 1..=20 {
+                // It is warm enough for a change whenever there may be one.
+                cast.warmth = u64::MAX;
+                let turn = cast.evolve(SampleTime(change * SPACING), controls, chance);
+                let Some(turn) = turn else { continue };
+                let part = cast.part(Element::Leads).expect("the leads are on");
+                let (goal, steps) = way.unwrap_or((part.goal.unwrap_or(turn.instrument), 0));
+                way = (turn.instrument != goal).then_some((goal, steps + 1));
+                distant += u32::from(steps > 0 && way.is_none());
+                assert!(steps + 1 < 3 || way.is_none(), "{goal:?} is not reached");
+            }
+        }
+        println!("{distant} were reached by way of others");
+        assert!(distant > 100, "{distant}");
+    }
+
+    #[test]
     fn rarer_instruments_come_up_about_a_third_as_often() {
         const SEEDS: u32 = 4000;
+        let mut met = InstrumentSet::default();
         for scene in Scene::ALL {
             let controls = scene.controls();
             let on = CHANGING
@@ -492,12 +528,13 @@ mod tests {
                 .filter(|&element| controls.levels[element].is_on());
             for element in on {
                 let allowed = suitable(element, controls.musical(Course::Free));
-                let is_rare = |id: &InstrumentId| weight(*id) == 1;
+                let is_rare = |id: &InstrumentId| RARE.contains(id);
                 let rare = allowed.iter().filter(is_rare).count() as u32;
                 let usual = allowed.iter().count() as u32 - rare;
                 if rare == 0 || usual == 0 {
                     continue;
                 }
+                met = met.iter().chain(allowed.iter().filter(is_rare)).collect();
                 // At the start of a piece, and after four changes of the element, some hours later.
                 let mut counts = [0; 2];
                 for chance in (0..SEEDS).map(Chance::new) {
@@ -525,6 +562,7 @@ mod tests {
                 assert!((0.2..0.55).contains(&later), "{scene:?}, {element:?}");
             }
         }
+        assert_eq!(met, RARE.into_iter().collect(), "all are in some scene");
     }
 
     #[test]
@@ -533,11 +571,13 @@ mod tests {
         // soon.
         const SEEDS: u32 = 1000;
         const TURNS: u32 = 8;
+        let mut met = InstrumentSet::default();
         for scene in Scene::ALL {
             let controls = scene.controls();
             for element in CHANGING {
                 let allowed = suitable(element, controls.musical(Course::Free));
-                let rare: Vec<_> = allowed.iter().filter(|&id| weight(id) == 1).collect();
+                let rare = RARE.into_iter().filter(|&id| allowed.contains(id));
+                let rare: Vec<_> = rare.collect();
                 if !controls.levels[element].is_on() || rare.is_empty() {
                     continue;
                 }
@@ -558,9 +598,11 @@ mod tests {
                     let share = f64::from(turns[rare as usize]) / f64::from(SEEDS * TURNS);
                     println!("{scene:?}, {rare:?}: {share:.2}");
                     assert!(share < 0.25, "{scene:?}, {rare:?}: {share:.2}");
+                    met = met.iter().chain([rare]).collect();
                 }
             }
         }
+        assert_eq!(met, RARE.into_iter().collect(), "all are in some scene");
     }
 
     #[test]

@@ -9,6 +9,7 @@
 //! exist, never on what plays.
 
 mod bus;
+mod glue;
 mod level;
 mod routing;
 mod track;
@@ -21,8 +22,8 @@ use crate::{
     chance::Chance,
     dsp::Glide,
     echo::{LongEcho, ShortEcho},
-    effects::{EffectChain, total_latency},
-    element::PerElement,
+    effects::{EffectChain, SlotSettings, total_latency},
+    element::{Element, PerElement},
     event::{Event, TimedEvent},
     instruments::InstrumentId,
     music::Music,
@@ -32,7 +33,7 @@ use crate::{
 };
 use bus::Buses;
 pub(crate) use level::wander;
-use level::{Smooth, gain};
+use level::{Smooth, gain, room};
 pub use routing::BusId;
 use routing::{PerBus, Routing};
 use track::Track;
@@ -41,18 +42,23 @@ use wiring::WIRING;
 /// Seconds in which the sends move to another short echo.
 const ECHO_FADE: f32 = 20.0;
 
+/// Seconds in which the others give the lows to the bass when it is switched on, or take them back.
+const BASS_CHANGE: f32 = 10.0;
+
 /// Every track, every bus and the master.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mixer {
-    chance: Chance,
     music: Music,
     brightness: Smooth,
     tracks: PerElement<Tracks>,
     levels: PerBus<Smooth>,
-    short_echo: ShortEcho,
     /// How much of what tracks send to the ping-pong echo and not to the other one, from 0 to 1.
     ping_pong: Glide,
+    /// Goes to [`Music::bass`].
+    bass: Glide,
     buses: Buses,
+    /// Lowers the mix ahead of the master while many sliders are far up.
+    room: Smooth,
     master: EffectChain,
     output_latency: usize,
     #[serde(skip)]
@@ -66,6 +72,29 @@ impl Mixer {
         Self::with_routing(chance, controls, start, &WIRING, rate)
     }
 
+    /// The same without the shared effects and the master, which take most of the time. For tests
+    /// that listen to elements only.
+    #[cfg(test)]
+    pub(crate) fn without_shared_effects(
+        chance: Chance,
+        controls: &Controls,
+        start: SampleTime,
+    ) -> Self {
+        let bus = |id| match id {
+            BusId::Element(_) => (WIRING.bus)(id),
+            _ => routing::Route {
+                effects: &[],
+                ..(WIRING.bus)(id)
+            },
+        };
+        let routing = Routing {
+            bus,
+            glue: None,
+            master: &[],
+        };
+        Self::with_routing(chance, controls, start, &routing, Rate::CLOCK)
+    }
+
     fn with_routing(
         chance: Chance,
         controls: &Controls,
@@ -73,21 +102,30 @@ impl Mixer {
         routing: &Routing,
         rate: Rate,
     ) -> Self {
+        let definitions = InstrumentId::ALL.map(InstrumentId::definition);
+        let alone = definitions.iter().flat_map(|definition| definition.effects);
+        assert!(
+            !alone.chain(routing.master).any(SlotSettings::is_listening),
+            "only the effects of a bus can listen to others"
+        );
         let buses =
             Buses::new(routing, Track::latency(rate), rate).expect("the wiring has no loop");
+        let bass = Glide::at(has_bass(controls));
         Self {
-            chance,
             music: Music {
                 rate,
+                chance,
+                bass: bass.value(),
                 ..Music::default()
             },
+            bass,
             brightness: Smooth::new(controls.brightness.fraction()),
             tracks: PerElement::default(),
             levels: PerBus::from_fn(|id| Smooth::new(level_of(id, controls, chance, start))),
-            short_echo: ShortEcho::default(),
             ping_pong: Glide::default(),
             output_latency: buses.latency() + total_latency(routing.master, rate),
             buses,
+            room: Smooth::new(room(&controls.levels)),
             master: EffectChain::new(routing.master, rate),
             output: StereoBlock::SILENCE,
         }
@@ -100,9 +138,11 @@ impl Mixer {
         self.render_tracks(now, events, brightness);
 
         self.music.transport = now;
+        self.music.bass = self.bass.towards(has_bass(controls), BASS_CHANGE, BLOCK);
         let end = now.after_block().time();
-        let levels =
-            PerBus::from_fn(|id| self.levels[id].towards(level_of(id, controls, self.chance, end)));
+        let levels = PerBus::from_fn(|id| {
+            self.levels[id].towards(level_of(id, controls, self.music.chance, end))
+        });
         let sends = self.fade_echoes();
         self.buses.start_block(self.music.rate.block(now.time()));
         for (element, tracks) in self.tracks.iter_mut() {
@@ -119,14 +159,17 @@ impl Mixer {
         }
         self.buses.process(&self.music, &levels);
 
-        self.output.clone_from(&self.buses.mix);
+        // Blocks differ in length at most rates.
+        self.output.silence(self.buses.mix.left.len());
+        let room = self.room.towards(room(&controls.levels));
+        self.output.add(&self.buses.mix, room);
         self.master.process(&self.music, &mut self.output);
     }
 
     /// Moves the sends of the tracks to the short echo in use. Returns how open they are for each
     /// bus.
     fn fade_echoes(&mut self) -> PerBus<Gain> {
-        let target = match self.short_echo {
+        let target = match self.music.short_echo {
             ShortEcho::Steady => 0.0,
             ShortEcho::PingPong => 1.0,
         };
@@ -145,6 +188,18 @@ impl Mixer {
     /// Samples per second of the sound.
     pub(crate) const fn rate(&self) -> Rate {
         self.music.rate
+    }
+
+    /// Takes the glue away, to compare.
+    #[cfg(test)]
+    pub(crate) fn remove_glue(&mut self) {
+        self.buses.remove_glue();
+    }
+
+    /// The reduction of the glue at the end of the block, in decibels.
+    #[cfg(test)]
+    pub(crate) fn glue_reduction(&self) -> f32 {
+        self.buses.glue().map_or(0.0, glue::Glue::reduction)
     }
 
     /// The finished block, after the master's effects.
@@ -186,7 +241,7 @@ impl Mixer {
     /// Renders every instrument, applying each event exactly on its sample.
     fn render_tracks(&mut self, now: Transport, events: &[TimedEvent], brightness: f32) {
         for (_, tracks) in self.tracks.iter_mut() {
-            tracks.start_block(self.chance, now.time(), self.music.rate);
+            tracks.start_block(self.music.chance, now.time(), self.music.rate);
         }
         let mut rendered = 0;
         for timed in events {
@@ -234,11 +289,15 @@ impl Mixer {
                 let tracks = &mut self.tracks[element];
                 match tracks.list.last_mut() {
                     Some(track) if gradual => track.morph_into(instrument, now),
-                    _ => tracks.start(instrument, self.chance, &self.music),
+                    _ => tracks.start(instrument, self.music.chance, &self.music),
                 }
             }
             Event::NoteOn(note) => {
-                if let Some(track) = self.tracks[note.element].for_note(self.music.rate) {
+                let tracks = &mut self.tracks[note.element];
+                if note.element.is_one_player() {
+                    tracks.give_way();
+                }
+                if let Some(track) = tracks.for_note(self.music.rate) {
                     track.note_on(note, brightness, &self.music);
                 }
             }
@@ -247,7 +306,7 @@ impl Mixer {
                     track.note_off(id);
                 }
             }
-            Event::ShortEcho(echo) => self.short_echo = echo,
+            Event::ShortEcho(echo) => self.music.short_echo = echo,
             Event::LongEcho(change) => {
                 for (_, tracks) in self.tracks.iter_mut() {
                     tracks.in_long_echo = false;
@@ -269,6 +328,11 @@ impl Mixer {
             }
         }
     }
+}
+
+/// 1 if the bass is switched on, or 0. As for the composer, it does not matter how loud it is.
+fn has_bass(controls: &Controls) -> f32 {
+    f32::from(u8::from(controls.levels[Element::Bass].is_on()))
 }
 
 /// Gain of a bus at one moment.
@@ -322,6 +386,16 @@ impl Tracks {
         self.list.last_mut()
     }
 
+    /// Lets all that sounds give way to a note that starts now.
+    fn give_way(&mut self) {
+        let Some(attack) = self.list.last().map(|track| track.profile().attack) else {
+            return;
+        };
+        self.list
+            .iter_mut()
+            .for_each(|track| track.give_way(attack));
+    }
+
     /// Gives later notes to this instrument. The previous track becomes the outgoing one, and a
     /// track that was still outgoing has to make room for it. If that one has this instrument, it
     /// comes back instead, with the notes it still plays.
@@ -361,15 +435,19 @@ mod tests {
         *,
     };
     use crate::{
+        audio::SAMPLE_RATE,
         echo::Repeats,
-        effects::{EchoSettings, EffectSettings, LimiterSettings, NoteValue, SlotSettings},
-        element::Element,
+        effects::{
+            BandSettings, BandShape, CompressorSettings, EchoSettings, EffectSettings,
+            EqualizerSettings, LimiterSettings, Movement, NoteValue, ReverbSettings, Yielding,
+        },
         event::{Note, NoteId, Velocity},
         harmony::Pitch,
-        instruments::InstrumentSet,
+        instruments::{InstrumentSet, piano_partials},
         scenes::{Amount, ControlChange, LevelRange, Scene},
         test_sound::{
-            Recording, each, level_at, noise, peak, run_chain, scaled, sine, steepest_step,
+            Recording, each, level_at, noise, peak, run_chain, scaled, sine, spectrum,
+            steepest_step,
         },
     };
 
@@ -651,6 +729,132 @@ mod tests {
         });
     }
 
+    /// A short echo in use, an echo that is measured, the beats between its repeats, which of them
+    /// are measured, and the least decibels that one may add to its note.
+    type RepeatCase = (ShortEcho, BusId, f32, &'static [f32], f64);
+
+    /// A second is one beat here. Tones are in step with the short echo in use. The bars of the long
+    /// one can be a third of a cycle off for tones that suit the ping-pong echo. A repeat half as
+    /// strong then takes 1.25 dB away, and a little more with what the filters turn.
+    const REPEATS: [RepeatCase; 4] = [
+        (ShortEcho::Steady, BusId::Echo, 1.0, &[1.0, 2.0, 3.0], 0.0),
+        (
+            ShortEcho::PingPong,
+            BusId::PingPongEcho,
+            0.75,
+            &[1.0, 2.0, 3.0],
+            0.0,
+        ),
+        (ShortEcho::Steady, BusId::LongEcho, 4.0, &[1.0], 0.0),
+        (ShortEcho::PingPong, BusId::LongEcho, 4.0, &[1.0], -1.7),
+    ];
+
+    /// Plays one note into an echo. Says for every repeat and every tone how many decibels the
+    /// repeat adds to it, on two speakers and on one.
+    fn gained_by_repeats(
+        id: InstrumentId,
+        key: u8,
+        (short_echo, echo, beats, repeats, _): RepeatCase,
+        tones: impl Fn(&Music) -> Vec<f64>,
+    ) -> Vec<(f32, usize, [f64; 2])> {
+        let element = id.definition().element;
+        let mut desk = Desk::new(0);
+        let full = Amount::try_from(1000).expect("a valid amount");
+        let full = LevelRange::new(full, full).expect("a valid range");
+        desk.controls.levels[element] = full;
+        desk.mixer.ping_pong = Glide::at(f32::from(short_echo == ShortEcho::PingPong));
+        let instrument = Event::Instrument {
+            element,
+            instrument: id,
+            gradual: false,
+        };
+        desk.block(&[(0, instrument), (0, Event::ShortEcho(short_echo))]);
+        desk.listen(2, DRONE);
+        let note = Event::NoteOn(Note {
+            id: NoteId(1),
+            element,
+            pitch: Pitch(key),
+            velocity: Velocity(100),
+        });
+        let opens = Event::LongEcho(LongEcho::Opens {
+            element,
+            repeats: Repeats {
+                delay: 4 * 48_000,
+                count: 1,
+            },
+        });
+        let start = [(0, opens), (0, note)];
+        let mut heard = [(); 2].map(|()| Recording::default());
+        let seconds = beats * (repeats.len() as f32 + 1.0);
+        for block in 0..(seconds * 375.0) as usize {
+            desk.block(if block == 0 { &start } else { &[] });
+            let mut both = desk.mixer.stem(BusId::Element(element)).clone();
+            heard[0].push(&both);
+            both.add(desk.mixer.stem(echo), Gain::constant(1.0));
+            heard[1].push(&both);
+        }
+        let mut gained = Vec::new();
+        for &repeat in repeats {
+            for (index, &hertz) in tones(&desk.mixer.music).iter().enumerate() {
+                // A lead first has to rise and stay at its pitch.
+                let start = beats * repeat + 0.15;
+                let levels = [Recording::clone, Recording::mono].map(|side| {
+                    heard.each_ref().map(|heard| {
+                        let part = side(&heard.between(start, start + 0.5 * beats));
+                        level_at(&part.left, hertz)
+                    })
+                });
+                let added = levels.map(|[note, both]| both - note);
+                gained.push((repeat, index + 1, added));
+            }
+        }
+        gained
+    }
+
+    #[test]
+    fn a_melody_never_gets_quieter_when_its_repeat_arrives() {
+        for id in InstrumentId::ALL {
+            if !matches!(id.definition().element, Element::Bells | Element::Leads) {
+                continue;
+            }
+            for case in REPEATS {
+                let (short_echo, echo, .., least) = case;
+                for key in [60, 64, 69, 74, 79] {
+                    let tones = |music: &Music| vec![music.in_step(music.frequency(Pitch(key)))];
+                    for (repeat, _, gained) in gained_by_repeats(id, key, case, tones) {
+                        assert!(
+                            gained.iter().all(|&gained| gained > least),
+                            "{id:?}, {short_echo:?}, {echo:?}, {key}, repeat {repeat}: {gained:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_partial_of_a_piano_gets_quieter_when_its_repeat_arrives() {
+        let pianos = [InstrumentId::FeltUpright, InstrumentId::GrandPiano];
+        let keys = pianos
+            .into_iter()
+            .flat_map(|id| (60..=79).map(move |key| (id, key)));
+        each(keys, |(id, key)| {
+            for case in REPEATS {
+                let (short_echo, echo, .., least) = case;
+                let tones = |music: &Music| {
+                    let partials = piano_partials(id, key, music);
+                    partials.into_iter().take(5).collect()
+                };
+                for (repeat, partial, gained) in gained_by_repeats(id, key, case, tones) {
+                    assert!(
+                        gained.iter().all(|&gained| gained > least),
+                        "{id:?}, {short_echo:?}, {echo:?}, {key}, partial {partial}, repeat {repeat}: {gained:?}"
+                    );
+                }
+            }
+        });
+    }
+
     #[test]
     fn level_scales_the_element_and_its_sends() {
         let peaks = [500, 1000].map(|level| {
@@ -699,6 +903,88 @@ mod tests {
             1,
             "a silent instrument stays for later notes"
         );
+    }
+
+    /// Levels of the bass in decibels, in steps of 50 ms, from the last one before its second note
+    /// until a second after it. The first note starts 3 seconds earlier. Either may be left out.
+    fn around_a_change(
+        instruments: [InstrumentId; 2],
+        pitches: [u8; 2],
+        velocities: [Option<u8>; 2],
+        offset: u64,
+    ) -> Vec<f64> {
+        let element = Element::Bass;
+        let mut desk = Desk::new(1000);
+        // It would hide a part of what piles up.
+        desk.mixer.remove_glue();
+        let mut heard = Vec::new();
+        let mut present = None;
+        for ((instrument, pitch), velocity) in instruments.into_iter().zip(pitches).zip(velocities)
+        {
+            let mut events = Vec::new();
+            if present.replace(instrument) != Some(instrument) {
+                let gradual = false;
+                let change = Event::Instrument {
+                    element,
+                    instrument,
+                    gradual,
+                };
+                events.push((offset, change));
+            }
+            events.extend(velocity.map(|velocity| {
+                let note = Note {
+                    id: NoteId(pitch.into()),
+                    element,
+                    pitch: Pitch(pitch),
+                    velocity: Velocity(velocity),
+                };
+                (offset, Event::NoteOn(note))
+            }));
+            for block in 0..3 * 375 {
+                desk.block(if block == 0 { &events } else { &[] });
+                heard.extend_from_slice(&desk.mixer.stem(BusId::Element(element)).left);
+            }
+        }
+        let level = |part: &[f32]| {
+            let power = part.iter().map(|s| f64::from(s * s)).sum::<f64>() / part.len() as f64;
+            10.0 * power.max(1e-12).log10()
+        };
+        heard[59 * 2400..81 * 2400]
+            .chunks(2400)
+            .map(level)
+            .collect()
+    }
+
+    #[test]
+    fn a_bass_note_takes_over_from_the_one_before_without_a_pile_or_a_hole() {
+        let basses = InstrumentSet::all_for(Element::Bass);
+        let others = basses.iter().filter(|&id| id != InstrumentId::Round);
+        let others = others.map(|id| [InstrumentId::Round, id]);
+        for instruments in basses.iter().map(|id| [id, id]).chain(others) {
+            for [first, second] in [[38, 38], [38, 45], [45, 43]] {
+                // Only on one instrument does a repeated note go on in step.
+                if first == second && instruments[0] != instruments[1] {
+                    continue;
+                }
+                // Far too soft to be heard, a first note still takes a voice. The second one then
+                // plays on the same voice as after a loud one, and each has a pulse width of its own.
+                let [both, before, after] = [
+                    [Some(100), Some(100)],
+                    [Some(100), None],
+                    [Some(1), Some(100)],
+                ]
+                .map(|velocities| around_a_change(instruments, [first, second], velocities, 50));
+                let highest = |levels: &[f64]| levels.iter().copied().fold(f64::MIN, f64::max);
+                let lowest = both.iter().copied().fold(f64::MAX, f64::min);
+                let pile = highest(&both) - highest(&before).max(highest(&after));
+                let hole = before[0].min(after[21]) - lowest;
+                let what = format!("{instruments:?} {first} {second}: {pile:.1} {hole:.1}");
+                println!("{what}");
+                assert!(pile < 1.5, "a pile: {what}");
+                // While Sub changes slowly by a whole tone, its two notes are opposite for one step.
+                assert!(hole < 4.0, "a hole: {what}");
+            }
+        }
     }
 
     const fn instrument(instrument: InstrumentId, gradual: bool) -> Event {
@@ -852,20 +1138,238 @@ mod tests {
         })
     }
 
+    /// Far below its ceiling, a limiter does nothing but look ahead.
+    const AHEAD: SlotSettings = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
+        boost: 1.0,
+        ceiling: 1_000.0,
+        release: 1.0,
+    }));
+
+    /// A route to the master.
+    const fn to_master(effects: &'static [SlotSettings], sends: &'static [(BusId, f32)]) -> Route {
+        Route {
+            effects,
+            destination: Destination::Master,
+            sends,
+        }
+    }
+
+    const PADS: BusId = BusId::Element(Element::Pads);
+    const LEADS: BusId = BusId::Element(Element::Leads);
+
+    #[test]
+    fn what_an_effect_listens_to_is_in_step_to_the_sample() {
+        /// Takes away what it hears. Only a sound that is the same to the sample leaves nothing.
+        const WITHOUT: SlotSettings =
+            SlotSettings::only(EffectSettings::Without).listening_to(&[LEADS]);
+        const REVERB: SlotSettings = SlotSettings::only(EffectSettings::Reverb(ReverbSettings {
+            low_decay: 1.0,
+            decay: 1.0,
+            high_decay: 0.5,
+        }));
+
+        /// The drone feeds the pads and the leads, and the pads listen to the leads.
+        const fn wire(
+            id: BusId,
+            leads: &'static [SlotSettings],
+            pads: &'static [SlotSettings],
+        ) -> Route {
+            match id {
+                DRONE => to_master(&[], &[(PADS, 1.0), (LEADS, 1.0)]),
+                LEADS => to_master(leads, &[]),
+                PADS => to_master(pads, &[]),
+                _ => to_master(&[], &[]),
+            }
+        }
+        // The one that listens is early, late or both, and another chain has to run at the rate of
+        // the clock.
+        let wirings: [fn(BusId) -> Route; 6] = [
+            |id| wire(id, &[], &[WITHOUT]),
+            |id| wire(id, &[AHEAD], &[WITHOUT]),
+            |id| wire(id, &[], &[AHEAD, WITHOUT]),
+            |id| wire(id, &[AHEAD, AHEAD], &[AHEAD, WITHOUT, AHEAD]),
+            |id| wire(id, &[], &[AHEAD, WITHOUT, REVERB]),
+            |id| wire(id, &[AHEAD], &[WITHOUT, REVERB]),
+        ];
+        for hertz in [Rate::LOWEST, 44_100, 48_000, Rate::HIGHEST] {
+            let rate = Rate::new(hertz).expect("a rate in the range");
+            for (case, bus) in wirings.into_iter().enumerate() {
+                let mut desk = Desk::at_rate(1000, rate);
+                let full = Amount::try_from(1000).expect("a valid amount");
+                let full = LevelRange::new(full, full).expect("a valid range");
+                desk.controls.levels = PerElement::from_fn(|_| full);
+                let routing = Routing {
+                    bus,
+                    glue: None,
+                    master: &[],
+                };
+                let chance = Chance::new(1);
+                desk.mixer =
+                    Mixer::with_routing(chance, &desk.controls, SampleTime(0), &routing, rate);
+                desk.block(&[(0, INSTRUMENT), (0, note_on(1))]);
+                assert!(desk.listen(2, LEADS) > 0.05);
+                let left = desk.listen(1, PADS);
+                assert!(left <= 0.0, "case {case} at {hertz} Hz: {left}");
+            }
+        }
+    }
+
+    /// The pads make room for the leads in both ways, and a band of the leads moves.
+    const MAKING_ROOM: Routing = Routing {
+        glue: None,
+        bus: |id| match id {
+            LEADS => to_master(&[MOVING], &[]),
+            PADS => to_master(&[COMPRESSED, YIELDING], &[]),
+            _ => to_master(&[], &[]),
+        },
+        master: &[],
+    };
+    const COMPRESSED: SlotSettings =
+        SlotSettings::only(EffectSettings::Compressor(CompressorSettings {
+            threshold: -40.0,
+            ratio: 2.0,
+            knee: 6.0,
+            attack: 0.02,
+            release: 0.25,
+            lasting: None,
+            most: f32::INFINITY,
+            make_up: 0.0,
+        }))
+        .listening_to(&[LEADS]);
+    const YIELDING: SlotSettings = equalizer(&[BandSettings {
+        yields: Some(Yielding {
+            from: -50.0,
+            to: -30.0,
+            most: 3.0,
+            attack: 0.1,
+            release: 1.0,
+        }),
+        ..BandSettings::new(BandShape::Bell(0.0), 500.0, 0.7)
+    }])
+    .listening_to(&[LEADS]);
+    const MOVING: SlotSettings = equalizer(&[BandSettings {
+        movement: Some(Movement {
+            path: 1,
+            seconds: 10.0,
+            octaves: 0.3,
+            gain: 1.0,
+            q: 0.3,
+        }),
+        ..BandSettings::new(BandShape::Bell(0.0), 500.0, 0.7)
+    }]);
+
+    const fn equalizer(bands: &'static [BandSettings]) -> SlotSettings {
+        SlotSettings::only(EffectSettings::Equalizer(EqualizerSettings {
+            bands,
+            trim: 0.0,
+        }))
+    }
+
+    /// Pads and a lead with this level, which both hold a note, in a mixer where the pads make room.
+    fn pads_beside_a_lead(level: u16, rate: Rate) -> Desk {
+        let mut desk = Desk::at_rate(0, rate);
+        for (element, level) in [(Element::Pads, 700), (Element::Leads, level)] {
+            let level = Amount::try_from(level).expect("a valid amount");
+            desk.controls.levels[element] = LevelRange::new(level, level).expect("a valid range");
+        }
+        let chance = Chance::new(1);
+        desk.mixer = Mixer::with_routing(chance, &desk.controls, SampleTime(0), &MAKING_ROOM, rate);
+        let notes = [
+            (Element::Pads, InstrumentId::WarmAnalogue),
+            (Element::Leads, InstrumentId::GlidingSine),
+        ];
+        for (element, instrument) in notes {
+            let start = Event::Instrument {
+                element,
+                instrument,
+                gradual: false,
+            };
+            let note = Event::NoteOn(Note {
+                id: NoteId(element as u32),
+                element,
+                pitch: Pitch(72),
+                velocity: Velocity(100),
+            });
+            desk.block(&[(0, start), (0, note)]);
+        }
+        desk
+    }
+
+    #[test]
+    fn nothing_makes_room_for_a_sound_that_is_turned_down() {
+        let [without, muted, heard] = [None, Some(0), Some(700)].map(|level| {
+            let mut desk = pads_beside_a_lead(level.unwrap_or(0), Rate::CLOCK);
+            if level.is_none() {
+                desk.block(&[(
+                    0,
+                    Event::NoteOff {
+                        element: Element::Leads,
+                        id: NoteId(Element::Leads as u32),
+                    },
+                )]);
+            } else {
+                desk.block(&[]);
+            }
+            let mut pads = Vec::new();
+            for _ in 0..4 * 375 {
+                desk.block(&[]);
+                pads.extend(&desk.mixer.stem(PADS).left);
+            }
+            pads
+        });
+        assert!(peak(&without) > 0.01);
+        assert!(without == muted, "a lead that nobody hears");
+        assert!(peak(&heard[96_000..]) < 0.7 * peak(&without[96_000..]));
+    }
+
+    #[test]
+    fn making_room_continues_exactly_from_a_snapshot_without_allocating() {
+        for hertz in [Rate::LOWEST, 44_100, 48_000, Rate::HIGHEST] {
+            let rate = Rate::new(hertz).expect("a rate in the range");
+            let mut desk = pads_beside_a_lead(700, rate);
+            desk.listen(2, PADS);
+            let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
+            let mut copy = Desk {
+                mixer: postcard::from_bytes(&bytes).expect("a valid copy"),
+                controls: desk.controls,
+                now: desk.now,
+            };
+            for _ in 0..3 * 375 {
+                desk.block(&[]);
+                copy.block(&[]);
+                assert_eq!(desk.mixer.mix(), copy.mixer.mix(), "at {hertz} Hz");
+            }
+            let (now, controls) = (desk.now, desk.controls);
+            let allocations =
+                allocation_counter::measure(|| desk.mixer.render(now, &[], &controls));
+            assert_eq!(allocations.count_total, 0, "at {hertz} Hz");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "only the effects of a bus can listen to others")]
+    fn a_master_that_listens_is_refused() {
+        let routing = Routing {
+            master: &[YIELDING],
+            ..MAKING_ROOM
+        };
+        let controls = Scene::Everyday.controls();
+        Mixer::with_routing(
+            Chance::new(1),
+            &controls,
+            SampleTime(0),
+            &routing,
+            Rate::CLOCK,
+        );
+    }
+
     #[test]
     fn effects_that_look_ahead_leave_everything_in_step() {
-        // Far below its ceiling, a limiter does nothing but look ahead.
-        const AHEAD: SlotSettings = SlotSettings::only(EffectSettings::Limiter(LimiterSettings {
-            boost: 1.0,
-            ceiling: 1_000.0,
-            release: 1.0,
-        }));
         const ECHO: SlotSettings = SlotSettings::only(EffectSettings::Echo(EchoSettings {
             interval: NoteValue::Eighth,
             feedback: 0.5,
             lean: 0.0,
         }));
-        const PADS: BusId = BusId::Element(Element::Pads);
 
         /// The drone reaches the master directly, through the echo, and through the reverb, which
         /// the echo feeds as well. The pads' bus serves as a group for the echo.
@@ -886,6 +1390,7 @@ mod tests {
         }
         let plain = Routing {
             bus: |id| wire(id, [&[], &[ECHO], &[], &[]]),
+            glue: None,
             master: &[],
         };
         let expected = aligned(&plain);
@@ -898,6 +1403,7 @@ mod tests {
             Routing {
                 bus: |id| wire(id, [&[], &[AHEAD, ECHO], &[], &[AHEAD]]),
                 master: &[AHEAD],
+                ..plain
             },
             Routing {
                 bus: |id| wire(id, [&[], &[ECHO], &[AHEAD, AHEAD], &[]]),
@@ -940,6 +1446,8 @@ mod tests {
             gradual: false,
         };
         let mut desk = Desk::new(0);
+        // It would let each sound move all others.
+        desk.mixer.remove_glue();
         let mut heard = [const { Vec::new() }; 2];
         for (events, is_wanted) in [
             (&[(0, instrument), (9, bell(1, 69))][..], [true, around]),
@@ -1040,17 +1548,24 @@ mod tests {
             instrument.expect("an instrument can be written").len()
         };
         let mut desk = Desk::at_rate(1000, rate);
-        let mut events = Vec::new();
-        for element in Element::ALL {
+        let instruments = Element::ALL.map(|element| {
             let theirs = InstrumentSet::all_for(element).iter();
             let instrument = theirs.max_by_key(|&id| size(id)).expect("an instrument");
-            events.push(Event::Instrument {
-                element,
-                instrument,
-                gradual: false,
-            });
-            // Phrases for the long echo take turns with others, each on a track of its own.
-            for track in 0..Tracks::ROOM as u32 {
+            let gradual = false;
+            (
+                0,
+                Event::Instrument {
+                    element,
+                    instrument,
+                    gradual,
+                },
+            )
+        });
+        desk.block(&instruments);
+        for track in 0..Tracks::ROOM as u32 {
+            let mut events = Vec::new();
+            for element in Element::ALL {
+                // Phrases for the long echo take turns with others, each on a track of its own.
                 events.push(Event::LongEcho(if track % 2 == 0 {
                     LongEcho::Closes
                 } else {
@@ -1072,12 +1587,12 @@ mod tests {
                     })
                 }));
             }
-        }
-        let events: Vec<_> = events.into_iter().map(|event| (0, event)).collect();
-        desk.block(&events);
-        // The first tracks still fade out then.
-        for _ in 0..100 {
-            desk.block(&[]);
+            let events: Vec<_> = events.into_iter().map(|event| (0, event)).collect();
+            desk.block(&events);
+            // The notes have to be heard, because those of the bass give way to the next ones.
+            for _ in 0..20 {
+                desk.block(&[]);
+            }
         }
         for (element, tracks) in desk.mixer.tracks.iter() {
             assert_eq!(tracks.list.len(), Tracks::ROOM, "{element:?}");
@@ -1096,7 +1611,7 @@ mod tests {
         assert!(desk.listen(1, BusId::PingPongEcho) <= 0.0);
         let mut heard = Vec::new();
         let mut levels = Vec::new();
-        for second in 0..40 {
+        for second in 0..45 {
             let events = [(0, Event::ShortEcho(ShortEcho::PingPong))];
             desk.block(if second == 1 { &events } else { &[] });
             let mut loudest = [0.0_f32; 2];
@@ -1111,9 +1626,202 @@ mod tests {
         for (sound, level) in heard.chunks(48_000).zip(&levels) {
             assert!(steepest_step(sound) < 0.1 * (level[0] + level[1]));
         }
-        let [halfway, end] = [levels[8], levels[39]];
+        let [halfway, end] = [levels[8], levels[44]];
         assert!(halfway.iter().all(|&level| level > 3e-4), "{halfway:?}");
         assert!(end[0] < 1e-4 * end[1] && end[1] > 1e-3, "{end:?}");
+    }
+
+    /// The low cut of an element, in hertz, and the lowest tone that the composer and its instruments
+    /// make, if it has tones. Both are those without a bass, whose range the drone then takes over.
+    const LOWS: [(Element, f64, Option<f64>); 8] = [
+        (Element::Noise, 20.0, None),
+        (Element::TunedNoise, 55.0, Some(110.0)),
+        (Element::Drone, 32.0, Some(65.4)),
+        (Element::Pads, 70.0, Some(146.8)),
+        (Element::Bass, 20.0, Some(49.0)),
+        (Element::Bells, 95.0, Some(196.0)),
+        (Element::Leads, 130.0, Some(261.6)),
+        (Element::Percussion, 20.0, Some(55.0)),
+    ];
+
+    /// A sound behind the effects of an element, once they have settled. The bass is switched off.
+    fn behind_effects(element: Element, sound: impl Iterator<Item = StereoBlock>) -> Recording {
+        let mut mixer = Desk::new(1000).mixer;
+        let music = Music::default();
+        let chain = mixer.buses.effects_mut(BusId::Element(element));
+        let mut heard = Recording::default();
+        for mut block in sound {
+            chain.process(&music, &mut block);
+            heard.left.extend(block.left);
+            heard.right.extend(block.right);
+        }
+        heard.between(1.0, heard.left.len() as f32 / SAMPLE_RATE as f32)
+    }
+
+    #[test]
+    fn every_element_has_a_low_cut_below_its_lowest_tone() {
+        for (element, cut, lowest) in LOWS {
+            let gain = |hertz| {
+                let heard = behind_effects(element, sine(hertz, 5.0));
+                level_at(&heard.left, hertz)
+            };
+            assert!((gain(cut) + 3.0).abs() < 0.1, "{element:?}: {}", gain(cut));
+            assert!(gain(cut / 4.0) < -23.0, "{element:?}: {}", gain(cut / 4.0));
+            if let Some(lowest) = lowest {
+                assert!(gain(lowest) > -0.4, "{element:?}: {}", gain(lowest));
+            }
+        }
+    }
+
+    #[test]
+    fn the_drone_leaves_the_lowest_range_to_a_bass() {
+        // Its lowest tone without a bass, and the lowest beside one.
+        const TONES: [f64; 2] = [65.4, 130.8];
+        let mut desk = Desk::new(1000);
+        // It would lower the drone while the bass plays.
+        desk.mixer.remove_glue();
+        let notes = [36, 48].map(|pitch| {
+            Event::NoteOn(Note {
+                id: NoteId(pitch.into()),
+                element: Element::Drone,
+                pitch: Pitch(pitch),
+                velocity: Velocity(100),
+            })
+        });
+        let organ = instrument(InstrumentId::SlowOrgan, false);
+        let mut beside = Desk {
+            mixer: desk.mixer.clone(),
+            ..desk
+        };
+        for (desk, bass) in [(&mut desk, 0), (&mut beside, 1)] {
+            let level = Amount::try_from(bass).expect("a valid amount");
+            let level = LevelRange::new(level, level).expect("a valid range");
+            desk.controls.levels[Element::Bass] = level;
+            desk.block(&[(0, organ), (0, notes[0]), (0, notes[1])]);
+            // The cut takes 10 s to move.
+            desk.listen(12, DRONE);
+        }
+        let mut hear = |desk: &mut Desk| {
+            let mut heard = Vec::new();
+            for _ in 0..4 * 375 {
+                desk.block(&[]);
+                heard.extend(&desk.mixer.stem(DRONE).left);
+            }
+            TONES.map(|hertz| level_at(&heard, hertz))
+        };
+        let [alone, beside] = [&mut desk, &mut beside].map(&mut hear);
+        let taken = [0, 1].map(|tone| alone[tone] - beside[tone]);
+        println!("taken from {TONES:?} Hz: {taken:.2?} dB");
+        assert!(taken[0] > 2.0, "the lowest tone gives way: {taken:?}");
+        assert!(taken[1] < 0.4, "the one above it stays: {taken:?}");
+    }
+
+    #[test]
+    fn no_low_cut_clicks_when_the_instrument_or_the_bass_changes() {
+        let bare = Routing {
+            glue: None,
+            bus: |_| to_master(&[], &[]),
+            master: &[],
+        };
+        let wiring = Routing {
+            glue: None,
+            ..WIRING
+        };
+        let [cut, without] = [wiring, bare].map(|routing| {
+            let mut desk = Desk::new(700);
+            let chance = Chance::new(1);
+            desk.mixer =
+                Mixer::with_routing(chance, &desk.controls, SampleTime(0), &routing, Rate::CLOCK);
+            let mut heard = Recording::default();
+            let changes = [
+                (InstrumentId::HummingString, 500),
+                (InstrumentId::SlowOrgan, 0),
+                (InstrumentId::RubbedBowl, 500),
+            ];
+            for (id, (instrument, bass)) in (0..).zip(changes) {
+                let bass = Amount::try_from(bass).expect("a valid amount");
+                desk.controls.levels[Element::Bass] =
+                    LevelRange::new(bass, bass).expect("a valid range");
+                let start = Event::Instrument {
+                    element: Element::Drone,
+                    instrument,
+                    gradual: false,
+                };
+                let events = [(3, start), (3, note_off(id)), (3, note_on(id + 1))];
+                for block in 0..8 * 375 {
+                    desk.block(if block == 0 { &events } else { &[] });
+                    let stem = desk.mixer.stem(DRONE);
+                    heard.left.extend(&stem.left);
+                    heard.right.extend(&stem.right);
+                }
+            }
+            // Clicks reach far above the tones of a drone, where the cut leaves everything alone.
+            let highs = |part: &[f32]| {
+                let first = 6_000 * part.len() / SAMPLE_RATE as usize;
+                spectrum(part)[first..].iter().sum::<f64>()
+            };
+            let parts = heard.left.as_chunks::<4096>().0.iter();
+            let highest = parts.map(|part| highs(part)).fold(0.0, f64::max);
+            10.0 * highest.log10()
+        });
+        println!("{cut:.1} dB, and {without:.1} dB without a cut");
+        assert!(cut < without + 3.0, "{cut} dB instead of {without}");
+    }
+
+    #[test]
+    fn no_track_rumbles_below_its_low_cut() {
+        // The lows of these are meant to be heard.
+        let has_lows = |element| {
+            matches!(
+                element,
+                Element::Noise | Element::Bass | Element::Percussion
+            )
+        };
+        let others = LOWS.into_iter().filter(|&(element, ..)| !has_lows(element));
+        let cases = others.flat_map(|(element, cut, _)| {
+            let instruments = InstrumentSet::all_for(element).iter();
+            instruments.map(move |instrument| (element, instrument, cut))
+        });
+        each(cases, |(element, instrument, cut)| {
+            let mut desk = Desk::new(0);
+            let full = Amount::try_from(1000).expect("a valid amount");
+            desk.controls.levels[element] = LevelRange::new(full, full).expect("a valid range");
+            let start = Event::Instrument {
+                element,
+                instrument,
+                gradual: false,
+            };
+            desk.block(&[(0, start)]);
+            let mut heard = Recording::default();
+            // The composer leaves the range of the held notes to them.
+            let lowest = match element {
+                Element::Bells => 67,
+                Element::Leads => 60,
+                _ => 50,
+            };
+            for pitch in [0, 7, 12, 17].map(|above| lowest + above) {
+                let id = NoteId(pitch.into());
+                let note = Event::NoteOn(Note {
+                    id,
+                    element,
+                    pitch: Pitch(pitch),
+                    velocity: Velocity(100),
+                });
+                for event in [note, Event::NoteOff { element, id }] {
+                    for block in 0..2 * 375 {
+                        let events = [(0, event)];
+                        desk.block(if block == 0 { &events } else { &[] });
+                        let stem = desk.mixer.stem(BusId::Element(element));
+                        heard.left.extend(&stem.left);
+                        heard.right.extend(&stem.right);
+                    }
+                }
+            }
+            let below = heard.share(1.0, cut);
+            println!("{instrument:?}: {below:.1} dB below {cut} Hz");
+            // The loudest is the hammer of Felt upright, whose knock is meant to be heard.
+            assert!(below < -29.0, "{instrument:?}: {below} dB");
+        });
     }
 
     #[test]
@@ -1142,6 +1850,39 @@ mod tests {
             };
             assert!(level(50.0) < level(400.0) - 20.0);
         }
+    }
+
+    #[test]
+    fn an_echo_sounds_in_the_same_room_as_its_note() {
+        // How loud the reverb is once that of the note has faded for some seconds.
+        let [without, with] = [0, 1000].map(|echo| {
+            let mut desk = Desk::new(1000);
+            desk.controls.echo = Amount::try_from(echo).expect("a valid amount");
+            // It would lower the reverb while the echo sounds.
+            desk.mixer.remove_glue();
+            desk.block(&[(0, ECHOING), (0, note_on(1))]);
+            desk.listen(1, DRONE);
+            desk.block(&[(0, note_off(1))]);
+            desk.listen(5, DRONE);
+            desk.listen(1, BusId::Reverb)
+        });
+        println!("{without} without an echo, {with} with it");
+        assert!(with > 1.2 * without, "{with} {without}");
+    }
+
+    #[test]
+    fn the_reverb_is_dark() {
+        let mut mixer = Desk::new(1000).mixer;
+        let reverb = mixer.buses.effects_mut(BusId::Reverb);
+        let sound = || noise(0.5, 10.0);
+        let bands = [Recording::of(sound()), run_chain(reverb, sound())].map(|heard| {
+            let bands = heard.between(5.0, 10.0).levels_in_bands();
+            bands.means().collect::<Vec<_>>()
+        });
+        // What it makes of the third of an octave around 1 kHz and of that around 6 kHz.
+        let [middle, high] = [10, 17].map(|band| 10.0 * (bands[1][band] / bands[0][band]).log10());
+        println!("{middle:.1} dB at 1 kHz, {high:.1} dB at 6 kHz");
+        assert!(high < middle - 6.0, "{high} {middle}");
     }
 
     #[test]

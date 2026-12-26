@@ -93,6 +93,18 @@ impl Engine {
         self.mixer.rate()
     }
 
+    /// Takes the glue away, to compare.
+    #[cfg(test)]
+    pub(crate) fn without_glue(mut self) -> Self {
+        self.mixer.remove_glue();
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn mixer(&self) -> &Mixer {
+        &self.mixer
+    }
+
     /// Time of the first sample of the next block.
     #[must_use]
     pub const fn time(&self) -> SampleTime {
@@ -153,13 +165,19 @@ impl Engine {
     /// Only the first call allocates memory. That includes the first one after an engine was
     /// restored or cloned.
     pub fn render(&mut self) -> &StereoBlock {
+        let (now, controls) = self.write();
+        self.mixer.render(now, &self.events, &controls);
+        self.mixer.output()
+    }
+
+    /// Writes the next block without any sound: its events, and what a mixer needs beside them.
+    pub(crate) fn write(&mut self) -> (Transport, Controls) {
         self.steering.advance(self.time());
         let controls = self.steering.current(self.time());
         let now = self.transport.steer(controls.tempo);
         self.compose(now, &controls);
-        self.mixer.render(now, &self.events, &controls);
         self.transport = now.after_block();
-        self.mixer.output()
+        (now, controls)
     }
 
     fn compose(&mut self, now: Transport, controls: &Controls) {

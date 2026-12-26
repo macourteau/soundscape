@@ -17,6 +17,12 @@ const LONGEST: usize = 60_000 * HALF_RATE as usize / Tempo::MIN.milli_bpm() as u
 /// Step of the low-pass stages: each repeat loses what lies above about 2.5 kHz.
 const DARKENING: f32 = 0.48;
 
+/// Frames by which the two low-pass stages make every repeat late.
+const FILTERED: usize = (2.0 * (1.0 - DARKENING) / DARKENING + 0.5) as usize;
+
+/// Frames by which the conversion of the rate makes what is heard late.
+const CONVERTED: usize = HalfRate::LATENCY / 2;
+
 /// Frames over which the sound moves to a new distance when the tempo changes: one second. A
 /// gliding tempo causes one move after another, and shorter ones make a held note flutter.
 const CROSSFADE: u32 = HALF_RATE;
@@ -58,6 +64,11 @@ impl NoteValue {
             Self::DottedEighth => 0.75,
             Self::Eighth => 0.5,
         }
+    }
+
+    /// Seconds from one repeat to the next.
+    pub(crate) fn seconds(self, tempo: Tempo) -> f64 {
+        self.frames(tempo) as f64 / f64::from(HALF_RATE)
     }
 
     /// Frames in this value, or in the longest shorter one that fits the memory.
@@ -102,12 +113,14 @@ impl Echo {
     }
 
     /// Takes one frame and returns the repeat heard with it.
+    ///
+    /// Both the repeats that are heard and those that are repeated again leave the memory early, by
+    /// as much as they are late in the end. A tone that makes whole cycles from one repeat to the
+    /// next then meets all of its repeats in step: see [`Music::in_step`].
     fn next(&mut self, dry: [f32; 2]) -> [f32; 2] {
-        let mut wet = self.read(self.distance);
+        let heard = self.repeat(FILTERED + CONVERTED);
+        let wet = self.repeat(FILTERED);
         if let Some((incoming, remaining)) = self.incoming {
-            let share = 1.0 - remaining as f32 / CROSSFADE as f32;
-            let new = self.read(incoming);
-            wet = [0, 1].map(|c| wet[c] + (new[c] - wet[c]) * share);
             if remaining > 1 {
                 self.incoming = Some((incoming, remaining - 1));
             } else {
@@ -128,7 +141,18 @@ impl Echo {
             self.memory[self.position][c] = (*second).into();
         }
         self.position = (self.position + 1) % self.memory.len();
-        wet
+        heard
+    }
+
+    /// The repeat that is due some frames from now.
+    fn repeat(&self, early: usize) -> [f32; 2] {
+        let old = self.read(self.distance - early);
+        let Some((incoming, remaining)) = self.incoming else {
+            return old;
+        };
+        let share = 1.0 - remaining as f32 / CROSSFADE as f32;
+        let new = self.read(incoming - early);
+        [0, 1].map(|c| old[c] + (new[c] - old[c]) * share)
     }
 
     /// The frame written `distance` frames ago.
@@ -139,7 +163,7 @@ impl Echo {
 }
 
 impl Effect for Echo {
-    fn process(&mut self, music: &Music, audio: &mut StereoBlock) {
+    fn process(&mut self, music: &Music, _sidechain: &StereoBlock, audio: &mut StereoBlock) {
         let wanted = self.settings.interval.frames(music.transport.tempo());
         if self.incoming.is_none() && wanted != self.distance {
             self.incoming = Some((wanted, CROSSFADE));
@@ -156,7 +180,8 @@ impl Effect for Echo {
 mod tests {
     use super::*;
     use crate::{
-        audio::BLOCK,
+        audio::{BLOCK, Gain},
+        echo::ShortEcho,
         test_sound::{Recording, level_at, noise, peak, scaled, sine},
         transport::Transport,
     };
@@ -182,7 +207,7 @@ mod tests {
             lean,
         });
         for mut silence in sine(0.0, 1.1) {
-            echo.process(music, &mut silence);
+            echo.process(music, &StereoBlock::SILENCE, &mut silence);
         }
         echo
     }
@@ -197,7 +222,7 @@ mod tests {
                 left: [level; BLOCK].into(),
                 right: [level; BLOCK].into(),
             };
-            echo.process(&music, &mut audio);
+            echo.process(&music, &StereoBlock::SILENCE, &mut audio);
             audio.peak()
         });
         peaks.collect()
@@ -208,11 +233,51 @@ mod tests {
         for tempo in [Tempo::MIN, Tempo::from_bpm(60), Tempo::MAX] {
             let beat = tempo.samples_per_beat() as usize / BLOCK;
             let heard = repeats(NoteValue::Quarter, tempo, beat * 2 + 3);
-            let first = heard[beat].max(heard[beat + 1]);
-            let second = heard[beat * 2].max(heard[beat * 2 + 1]);
-            assert!(heard[..beat].iter().all(|&peak| peak < 1e-3), "{tempo:?}");
+            let around = |block: usize| heard[block - 1..block + 2].iter().copied();
+            let [first, second] = [beat, beat * 2].map(|block| around(block).fold(0.0, f32::max));
+            // The filters of the rate conversion ring a little ahead of the sound.
+            assert!(
+                heard[..beat - 1].iter().all(|&peak| peak < 1e-3),
+                "{tempo:?}"
+            );
             assert!((0.8..1.1).contains(&first), "{tempo:?}: {first}");
             assert!((0.3..0.6).contains(&second), "{tempo:?}: {second}");
+        }
+    }
+
+    #[test]
+    fn repeats_add_to_a_tone_that_still_sounds() {
+        for (short_echo, lean) in [(ShortEcho::Steady, 0.0), (ShortEcho::PingPong, 0.3)] {
+            for (bpm, near) in [(46, 300.0), (60, 700.0), (76, 1_200.0), (120, 2_000.0)] {
+                let music = Music {
+                    short_echo,
+                    ..at(Tempo::from_bpm(bpm))
+                };
+                let interval = short_echo.interval();
+                let tone = music.in_step(near);
+                let mut echo = leaning_echo(interval, lean, &music);
+                let mut both = Recording::default();
+                let seconds = interval.seconds(music.transport.tempo());
+                for dry in sine(tone, 5.0 * seconds) {
+                    let mut wet = dry.clone();
+                    echo.process(&music, &dry, &mut wet);
+                    wet.add(&dry, Gain::constant(1.0));
+                    both.push(&wet);
+                }
+                // With no repeat, with one and so on.
+                let levels = [0.0, 1.0, 2.0, 3.0].map(|number| {
+                    let start = (number + 0.2) * seconds as f32;
+                    let heard = both.between(start, start + 0.7 * seconds as f32);
+                    [&heard, &heard.mono(), &heard.swapped()].map(|side| level_at(&side.left, tone))
+                });
+                for pair in levels.windows(2) {
+                    let steps = [0, 1, 2].map(|side| pair[1][side] - pair[0][side]);
+                    let holds = steps.iter().all(|&step| step > -0.5);
+                    assert!(holds, "{bpm}, {tone} Hz: {levels:.1?}");
+                }
+                let first = [0, 1, 2].map(|side| levels[1][side] - levels[0][side]);
+                assert!(first.iter().all(|&step| step > 3.0), "{tone} Hz: {first:?}");
+            }
         }
     }
 
@@ -239,7 +304,7 @@ mod tests {
     ) -> Recording {
         let mut heard = Recording::default();
         for mut block in sound {
-            echo.process(music, &mut block);
+            echo.process(music, &StereoBlock::SILENCE, &mut block);
             heard.left.extend(block.left);
             heard.right.extend(block.right);
         }
@@ -301,7 +366,7 @@ mod tests {
         let click = noise(1.0, 0.1).chain(sine(0.0, 2.0));
         let heard: Vec<_> = click
             .flat_map(|mut block| {
-                echo.process(&at(tempo), &mut block);
+                echo.process(&at(tempo), &StereoBlock::SILENCE, &mut block);
                 block.left
             })
             .collect();
@@ -328,7 +393,7 @@ mod tests {
         let mut echo = echo(NoteValue::Quarter, &at(Tempo::MIN));
         for (step, mut block) in noise(1.0, 20.0).enumerate() {
             let bpm = if step / 600 % 2 == 0 { 30 } else { 120 };
-            echo.process(&at(Tempo::from_bpm(bpm)), &mut block);
+            echo.process(&at(Tempo::from_bpm(bpm)), &StereoBlock::SILENCE, &mut block);
             // The filters of the rate conversion can overshoot a little.
             assert!(block.peak() <= 1.5 / (1.0 - FEEDBACK));
         }

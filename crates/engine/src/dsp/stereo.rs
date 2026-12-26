@@ -24,13 +24,18 @@ pub(crate) fn spread(width: f32) -> [f32; 2] {
     [near, far]
 }
 
+/// The level of the side tone of a partial of some width, next to its centre tone.
+pub(crate) fn side(width: f32) -> f32 {
+    SIDE * width
+}
+
 /// The gains of the two tones that make up a partial of some width: one in the centre, the same on
 /// both sides, and one added on the left and taken away on the right.
 ///
 /// On a single speaker the side tone vanishes and the centre tone stays, so that nothing can cancel
 /// there, whatever the frequencies of the two. The power is the same at any width.
 pub(crate) fn centre_and_side(width: f32) -> [f32; 2] {
-    let side = SIDE * width;
+    let side = side(width);
     let centre = (1.0 + side * side).sqrt().recip();
     [centre, side * centre]
 }

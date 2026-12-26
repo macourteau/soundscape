@@ -1,6 +1,6 @@
 use std::{array, f64::consts::TAU};
 
-use super::drums::Kit;
+use super::{drums::Kit, unison::Unison};
 use crate::{Transport, dsp::LowPassResponse};
 
 /// The most partials a sound is described with.
@@ -29,6 +29,12 @@ pub struct Profile {
     /// How much faster a struck note fades once it is released, in nepers (8.7 dB) per second. At 0
     /// it rings on as if nothing had happened.
     pub damper: f32,
+    /// How much a note is plucked and not played, from 0 to 1. A plucked one is at its height when
+    /// its attack ends and falls from there, and its partials start together, as those of a string
+    /// that is let go. An unplucked one goes on swelling after a quick attack.
+    pub pluck: f32,
+    /// How loud the finger is on the string when a note starts, next to the note.
+    pub finger: f32,
 
     /// What the sound consists of before the filter.
     pub partials: [Partial; PARTIALS],
@@ -46,6 +52,9 @@ pub struct Profile {
     pub evenness: f32,
     /// The waveforms that a filtered sound starts from, in place of the partials.
     pub waves: Waves,
+    /// Slightly detuned copies of each note that come and go. [`detune`](Self::detune) is their
+    /// distance from it.
+    pub unison: Unison,
     /// What a kit of drums plays besides its partials.
     pub(crate) kit: &'static Kit,
     /// How a piano is built. Its partials follow from that, and its [`detune`](Self::detune) is the
@@ -54,12 +63,14 @@ pub struct Profile {
     /// How hard each voice is driven into a soft curve. At 0 it stays clean. The same drive bends
     /// every instrument equally, whatever its [`level`](Self::level). For a struck sound the curve is
     /// the pickup of an electric piano, and this is how wide the strongest A4 swings in front of it.
+    /// Filtered waveforms are bent in each stage of their filter instead, always evenly, and get
+    /// darker with it.
     pub drive: f32,
     /// How uneven that curve is, from 0. An uneven one adds even harmonics. The pickup needs more
     /// than 0: it is how far from its middle the tine rests.
     pub offset: f32,
-    /// How far the voices differ from each other in pitch and filter, and wander, from 0 to 1. In a
-    /// struck sound it is the keys that differ, always in the same way.
+    /// How far the keys of a struck sound differ from each other, always in the same way, from 0
+    /// to 1.
     pub tolerance: f32,
     /// Seconds until a glide from one note to the next has almost arrived.
     pub glide: f32,
@@ -109,12 +120,15 @@ impl Profile {
         sustain: 1.0,
         release: 0.5,
         damper: 0.0,
+        pluck: 0.0,
+        finger: 0.0,
         partials: harmonics(&[1.0]),
         detune: 0.0,
         air: 0.0,
         narrowing: 0.0,
         evenness: 0.0,
         waves: Waves::NONE,
+        unison: Unison::NONE,
         kit: &Kit::NONE,
         case: Case::NONE,
         drive: 0.0,
@@ -188,6 +202,8 @@ impl Profile {
             sustain: line(from.sustain, to.sustain),
             release: ratio(from.release, to.release),
             damper: line(from.damper, to.damper),
+            pluck: line(from.pluck, to.pluck),
+            finger: line(from.finger, to.finger),
             partials: blend_partials(from, to, progress),
             detune: line(from.detune, to.detune),
             air: line(from.air, to.air),
@@ -200,6 +216,7 @@ impl Profile {
                 pulse_width: line(from.waves.pulse_width, to.waves.pulse_width),
                 movement: line(from.waves.movement, to.waves.movement),
             },
+            unison: from.unison.blend(to.unison, progress),
             // No kit turns into another one.
             kit: from.kit,
             case: Case {
@@ -519,6 +536,22 @@ mod tests {
             for (from, to) in [(&clean, &driven), (&driven, &clean)] {
                 let offset = from.blend(to, progress).offset;
                 assert!((offset - 0.6).abs() < 1e-6, "{offset} at {progress}");
+            }
+        }
+    }
+
+    #[test]
+    fn narrowing_that_only_one_profile_has_keeps_its_evenness() {
+        let plain = Profile::PLAIN;
+        let narrowed = Profile {
+            narrowing: 1.0,
+            evenness: 1.0,
+            ..plain
+        };
+        for progress in [0.1, 0.5, 0.9] {
+            for (from, to) in [(&plain, &narrowed), (&narrowed, &plain)] {
+                let evenness = from.blend(to, progress).evenness;
+                assert!((evenness - 1.0).abs() < 1e-6, "{evenness} at {progress}");
             }
         }
     }

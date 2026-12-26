@@ -1,6 +1,6 @@
 //! Instruments for wide, slow chords.
 
-use super::{Definition, Drift, Partial, Profile, harmonics, profile::sawtooth};
+use super::{Definition, Drift, Partial, Profile, Unison, harmonics, profile::sawtooth};
 use crate::element::Element;
 
 /// How pads drift.
@@ -92,7 +92,8 @@ pub(super) const SOFT_STRINGS: Definition = Definition {
         partials: harmonics(&[
             1.0, 0.6, 0.4, 0.2, 0.06, 0.25, 0.25, 0.05, 0.02, 0.14, 0.14, 0.02, 0.1, 0.08,
         ]),
-        detune: 0.35,
+        detune: 0.3,
+        unison: Unison::opening_in(10.0),
         cutoff: 1500.0,
         motion: 0.4,
         motion_time: 11.0,

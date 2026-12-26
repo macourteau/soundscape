@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::Effect;
+use super::{Effect, amplitude};
 use crate::{
     audio::{BLOCK, Gain, SAMPLE_RATE, StereoBlock, flush},
     dsp::LANES,
@@ -12,9 +12,10 @@ use crate::{
 /// Settings of [`EffectSettings::Compressor`](super::EffectSettings::Compressor).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct CompressorSettings {
-    /// The level in decibels above which sound is reduced: the mean square of both channels, so a
-    /// full-scale sine has -3. Tones below about 200 Hz read up to 3 dB higher, because a block is
-    /// shorter than their cycle and the release holds its loudest part.
+    /// The level in decibels above which sound is reduced. It is that of the sound that the effect
+    /// listens to: the mean square of both channels, so a full-scale sine has -3. Tones below about
+    /// 200 Hz read up to 3 dB higher, because a block is shorter than their cycle and the release
+    /// holds its loudest part.
     pub threshold: f32,
     /// How many decibels more must come in for one more to come out, from 1.
     pub ratio: f32,
@@ -24,21 +25,37 @@ pub struct CompressorSettings {
     pub attack: f32,
     /// Seconds until 63% of a reduction is gone, not counting the attack.
     pub release: f32,
+    /// How the part of a reduction that lasts moves. None leaves all of it to the release.
+    pub lasting: Option<Lasting>,
+    /// The largest reduction in decibels.
+    pub most: f32,
     /// Decibels added to everything, also to sound that is not reduced.
     pub make_up: f32,
 }
 
+/// A slow stage in front of the release. It takes over what a lasting sound asks for and leaves only
+/// the rest, such as a single stroke, to the release. The gain then recovers quickly after a stroke
+/// and slowly after a loud passage.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Lasting {
+    /// Seconds until it has taken over 63% of a reduction.
+    pub rise: f32,
+    /// Seconds until 63% of it is gone.
+    pub fall: f32,
+}
+
 /// The effect.
 ///
-/// Both channels share one gain, so the image does not move. It is chosen from the sound that comes
-/// in, once per block, and runs in a straight line in between. All smoothing is in decibels and
+/// Both channels share one gain, so the image does not move. It is chosen from the sound that the
+/// effect listens to, once per block, and runs in a straight line in between. All smoothing is in decibels and
 /// comes after the curve: a sound that only just passes the threshold is reduced as slowly as a
 /// loud one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Compressor {
     settings: CompressorSettings,
-    /// The reduction that the level asks for, in decibels. It rises at once and falls with the
-    /// release.
+    /// The part of the reduction that lasts, in decibels.
+    lasting: f32,
+    /// What the level asks for beyond that. It rises at once and falls with the release.
     held: f32,
     /// The reduction that is heard, which follows with the attack.
     reduction: f32,
@@ -47,23 +64,76 @@ pub struct Compressor {
 }
 
 impl Compressor {
-    pub(super) fn new(settings: CompressorSettings) -> Self {
+    pub(crate) fn new(settings: CompressorSettings) -> Self {
         Self {
             settings,
+            lasting: 0.0,
             held: 0.0,
             reduction: 0.0,
             gain: amplitude(settings.make_up),
         }
     }
 
-    /// Moves the reduction on by one block of this level.
-    fn follow(&mut self, level: f32) {
-        let wanted = self.settings.reduction_at(level);
-        let released = wanted + (self.held - wanted) * kept(self.settings.release);
-        // Without the flush, silence would leave both at denormal numbers.
-        self.held = flush(released.max(wanted));
-        let distance = self.reduction - self.held;
-        self.reduction = flush(self.held + distance * kept(self.settings.attack));
+    /// One that starts with the reduction that the make-up balances, as if it had been running for
+    /// long. Its gain is 1 at first.
+    pub(crate) fn settled(settings: CompressorSettings) -> Self {
+        let reduction = settings.make_up;
+        let (lasting, held) = match settings.lasting {
+            Some(_) => (reduction, 0.0),
+            None => (0.0, reduction),
+        };
+        Self {
+            lasting,
+            held,
+            reduction,
+            gain: 1.0,
+            ..Self::new(settings)
+        }
+    }
+
+    /// The reduction that is heard, in decibels.
+    #[cfg(test)]
+    pub(crate) const fn reduction(&self) -> f32 {
+        self.reduction
+    }
+
+    /// Moves the reduction on by one block of this level. Without `goes_on`, the part that lasts
+    /// stays as it is.
+    fn follow(&mut self, level: f32, goes_on: bool) {
+        let wanted = self.settings.reduction_at(level).min(self.settings.most);
+        // Without the flush, silence would leave all three at denormal numbers.
+        if let Some(Lasting { rise, fall }) = self.settings.lasting.filter(|_| goes_on) {
+            let seconds = if wanted > self.lasting { rise } else { fall };
+            self.lasting = flush(wanted + (self.lasting - wanted) * kept(seconds));
+        }
+        let rest = (wanted - self.lasting).max(0.0);
+        self.held = flush(rest + (self.held - rest).max(0.0) * kept(self.settings.release));
+        let target = (self.lasting + self.held).min(self.settings.most);
+        let distance = self.reduction - target;
+        self.reduction = flush(target + distance * kept(self.settings.attack));
+    }
+
+    /// The gain for the next block, for sound of this level in decibels. The level and the threshold
+    /// may both be against anything.
+    pub(crate) fn next_gain(&mut self, level: f32) -> Gain {
+        self.follow(level, true);
+        self.move_gain()
+    }
+
+    /// The same in a pause of the music, which is no reason to give up the part of the reduction that
+    /// lasts. The tails then do not come up, and the next note does not start too loud.
+    pub(crate) fn gain_in_pause(&mut self, level: f32) -> Gain {
+        self.follow(level, false);
+        self.move_gain()
+    }
+
+    fn move_gain(&mut self) -> Gain {
+        let gain = Gain {
+            from: self.gain,
+            to: amplitude(self.settings.make_up - self.reduction),
+        };
+        self.gain = gain.to;
+        gain
     }
 }
 
@@ -79,16 +149,12 @@ impl CompressorSettings {
 }
 
 /// How much of a distance is left after one block, for a time constant in seconds.
-fn kept(seconds: f32) -> f32 {
+pub(super) fn kept(seconds: f32) -> f32 {
     (-(BLOCK as f32) / (seconds * SAMPLE_RATE as f32)).exp()
 }
 
-fn amplitude(decibels: f32) -> f32 {
-    10.0_f32.powf(decibels / 20.0)
-}
-
-/// The mean square of both channels, in decibels.
-fn level(audio: &StereoBlock) -> f32 {
+/// The mean square of both channels.
+pub(crate) fn mean_square(audio: &StereoBlock) -> f32 {
     // Side by side, because the compiler may not reorder a plain sum of floats.
     let mut sums = [0.0; LANES];
     for channel in [&audio.left, &audio.right] {
@@ -99,24 +165,14 @@ fn level(audio: &StereoBlock) -> f32 {
             }
         }
     }
-    let power = sums.iter().sum::<f32>() / (2 * audio.left.len()) as f32;
-    // Silence has a level too, far below every threshold.
-    10.0 * (power + 1e-12).log10()
+    sums.iter().sum::<f32>() / (2 * audio.left.len()) as f32
 }
 
 impl Effect for Compressor {
-    fn process(&mut self, _music: &Music, audio: &mut StereoBlock) {
-        self.follow(level(audio));
-        let gain = Gain {
-            from: self.gain,
-            to: amplitude(self.settings.make_up - self.reduction),
-        };
-        let line = gain.over(audio.left.len());
-        for (i, (left, right)) in audio.left.iter_mut().zip(&mut audio.right).enumerate() {
-            *left *= line(i);
-            *right *= line(i);
-        }
-        self.gain = gain.to;
+    fn process(&mut self, _music: &Music, sidechain: &StereoBlock, audio: &mut StereoBlock) {
+        // Silence has a level too, far below every threshold.
+        let gain = self.next_gain(10.0 * (mean_square(sidechain) + 1e-12).log10());
+        audio.scale(gain);
     }
 }
 
@@ -134,6 +190,8 @@ mod tests {
         knee: 8.0,
         attack: 0.02,
         release: 0.25,
+        lasting: None,
+        most: f32::INFINITY,
         make_up: 0.0,
     };
 
@@ -151,7 +209,7 @@ mod tests {
         sound: impl Iterator<Item = StereoBlock>,
     ) -> Vec<f32> {
         let after = sound.map(|mut block| {
-            compressor.process(&Music::default(), &mut block);
+            compressor.process(&Music::default(), &block.clone(), &mut block);
             compressor.reduction
         });
         after.collect()
@@ -170,6 +228,31 @@ mod tests {
             let change = level_at(&heard.left[24_000..], EVEN) - f64::from(level + 3.0103);
             assert!((change + reduction - 1.5).abs() < 0.02, "{level}: {change}");
         }
+    }
+
+    #[test]
+    fn a_lasting_reduction_goes_slowly_and_that_of_a_stroke_quickly() {
+        let settings = CompressorSettings {
+            lasting: Some(Lasting {
+                rise: 1.5,
+                fall: 12.0,
+            }),
+            release: 0.1,
+            most: 5.0,
+            ..SETTINGS
+        };
+        // What is left of the reduction a second after a loud sound of some length.
+        let left = |seconds: f64| {
+            let mut compressor = Compressor::new(settings);
+            let loud = reductions(&mut compressor, tone(EVEN, -5.0, seconds));
+            let most = loud.into_iter().fold(0.0, f32::max);
+            assert!((4.5..=5.0).contains(&most), "{seconds} s: {most}");
+            let after = reductions(&mut compressor, tone(EVEN, -40.0, 1.0));
+            after[after.len() - 1]
+        };
+        let [stroke, passage] = [0.1, 10.0].map(left);
+        assert!(stroke < 0.5, "{stroke}");
+        assert!((4.0..5.0).contains(&passage), "{passage}");
     }
 
     #[test]

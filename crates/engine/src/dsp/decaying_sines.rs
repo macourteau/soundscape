@@ -31,11 +31,25 @@ impl DecayingSines {
     /// Starts one tone at the beginning of its cycle. `damping` is how fast it fades, in nepers
     /// (8.7 dB) per second.
     pub(crate) fn start(&mut self, lane: usize, hertz: f64, level: f32, damping: f32, rate: Rate) {
+        self.start_at(0.0, lane, hertz, level, damping, rate);
+    }
+
+    /// The same at a place in its cycle, from 0 to 1.
+    pub(crate) fn start_at(
+        &mut self,
+        phase: f64,
+        lane: usize,
+        hertz: f64,
+        level: f32,
+        damping: f32,
+        rate: Rate,
+    ) {
         let rate = f64::from(rate.hertz());
         let angle = hertz / rate * TAU;
         let decay = (-f64::from(damping) / rate).exp();
-        self.x[lane] = level;
-        self.y[lane] = 0.0;
+        let (sin, cos) = (TAU * phase).sin_cos();
+        self.x[lane] = level * cos as f32;
+        self.y[lane] = level * sin as f32;
         self.turn_x[lane] = (angle.cos() * decay) as f32;
         self.turn_y[lane] = (angle.sin() * decay) as f32;
     }

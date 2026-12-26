@@ -16,6 +16,8 @@ pub mod effects;
 pub mod element;
 mod engine;
 pub mod event;
+#[cfg(test)]
+mod faults;
 pub mod harmony;
 pub mod instruments;
 pub mod mixer;
