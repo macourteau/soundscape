@@ -4,8 +4,9 @@ use super::routing::{BusId, Destination, Route, Routing};
 use crate::{
     dsp::FLAT,
     effects::{
-        BandSettings, BandShape, EchoSettings, EffectSettings, EqualizerSettings, LimiterSettings,
-        LongEchoSettings, NoteValue, ReverbSettings, SaturationSettings, SlotSettings,
+        BandSettings, BandShape, BesideBass, EchoSettings, EffectSettings, EqualizerSettings,
+        LimiterSettings, LongEchoSettings, NoteValue, ReverbSettings, SaturationSettings,
+        SlotSettings,
     },
     element::Element,
 };
@@ -43,9 +44,14 @@ const fn echo(effects: &'static [SlotSettings]) -> Route {
     }
 }
 
+/// Takes the lows away gently.
+const fn low_cut(frequency: f32) -> BandSettings {
+    BandSettings::new(BandShape::HighPass, frequency, FLAT)
+}
+
 /// Deep bass would blur and pile up in the reverb and the echo. Two of these in a row cut it
 /// steeply.
-const LOW_CUT: BandSettings = BandSettings::new(BandShape::HighPass, 120.0, FLAT);
+const LOW_CUT: BandSettings = low_cut(120.0);
 
 /// An equalizer without a trim.
 const fn equalizer(bands: &'static [BandSettings]) -> SlotSettings {
@@ -111,12 +117,46 @@ const MASTER: &[SlotSettings] = &[
     })),
 ];
 
-/// The elements that own the lowest range.
-const LOW_ELEMENTS: &[SlotSettings] = &[SlotSettings::only(EffectSettings::MonoBass)];
-
+/// The effects of an element's bus.
+///
+/// Every element has a low cut, so that no rumble gets into the mix that nobody meant to be there. It
+/// lies at least an octave below the lowest tone that the element plays, where it takes less than
+/// 0.4 dB from that tone. The composer decides how low an element plays, whatever its instrument, so
+/// the cut belongs to the element: a change of instrument leaves it alone. What a single instrument
+/// has too much of is cut inside it, as in the drums made of noise.
 const fn element_effects(element: Element) -> &'static [SlotSettings] {
+    const NOISE: &[SlotSettings] = &[equalizer(&[low_cut(20.0)])];
+    // Half of its lowest note is A2.
+    const TUNED_NOISE: &[SlotSettings] = &[equalizer(&[low_cut(55.0)])];
+    // Without a bass it takes over the lowest range.
+    const DRONE: &[SlotSettings] = &[
+        MONO_BASS,
+        equalizer(&[BandSettings {
+            beside_bass: Some(BesideBass {
+                frequency: 65.0,
+                gain: 0.0,
+            }),
+            ..low_cut(32.0)
+        }]),
+    ];
+    const PADS: &[SlotSettings] = &[equalizer(&[low_cut(70.0)])];
+    const BASS: &[SlotSettings] = &[MONO_BASS, equalizer(&[low_cut(20.0)])];
+    // The hum of a bell is an octave below its note.
+    const BELLS: &[SlotSettings] = &[equalizer(&[low_cut(95.0)])];
+    const LEADS: &[SlotSettings] = &[equalizer(&[low_cut(130.0)])];
+    // For its low drum.
+    const PERCUSSION: &[SlotSettings] = &[equalizer(&[low_cut(20.0)])];
     match element {
-        Element::Drone | Element::Bass => LOW_ELEMENTS,
-        _ => &[],
+        Element::Noise => NOISE,
+        Element::TunedNoise => TUNED_NOISE,
+        Element::Drone => DRONE,
+        Element::Pads => PADS,
+        Element::Bass => BASS,
+        Element::Bells => BELLS,
+        Element::Leads => LEADS,
+        Element::Percussion => PERCUSSION,
     }
 }
+
+/// For the elements that own the lowest range.
+const MONO_BASS: SlotSettings = SlotSettings::only(EffectSettings::MonoBass);

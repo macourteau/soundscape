@@ -457,7 +457,7 @@ mod tests {
         for (scene, element, seed) in [
             (Scene::Glass, Element::Drone, 32),
             (Scene::Pulse, Element::Bells, 17),
-            (Scene::Pulse, Element::Drone, 12),
+            (Scene::Pulse, Element::Leads, 38),
         ] {
             let mut controls = scene.controls();
             controls.levels[element] = LevelRange::between(1000, 1000);

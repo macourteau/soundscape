@@ -381,6 +381,7 @@ mod tests {
         *,
     };
     use crate::{
+        audio::SAMPLE_RATE,
         echo::Repeats,
         effects::{
             BandSettings, BandShape, CompressorSettings, EchoSettings, EffectSettings,
@@ -1347,6 +1348,146 @@ mod tests {
         let [halfway, end] = [levels[8], levels[39]];
         assert!(halfway.iter().all(|&level| level > 3e-4), "{halfway:?}");
         assert!(end[0] < 1e-4 * end[1] && end[1] > 1e-3, "{end:?}");
+    }
+
+    /// The low cut of an element, in hertz, and the lowest tone that the composer and its instruments
+    /// make, if it has tones. Without a bass, those of the drone are an octave lower.
+    const LOWS: [(Element, f64, Option<f64>); 8] = [
+        (Element::Noise, 20.0, None),
+        (Element::TunedNoise, 55.0, Some(110.0)),
+        (Element::Drone, 65.0, Some(130.8)),
+        (Element::Pads, 70.0, Some(146.8)),
+        (Element::Bass, 20.0, Some(49.0)),
+        (Element::Bells, 95.0, Some(196.0)),
+        (Element::Leads, 130.0, Some(261.6)),
+        (Element::Percussion, 20.0, Some(55.0)),
+    ];
+
+    /// A sound behind the effects of an element, once they have settled. The bass is switched on.
+    fn behind_effects(element: Element, sound: impl Iterator<Item = StereoBlock>) -> Recording {
+        let mut mixer = Desk::new(1000).mixer;
+        let music = Music {
+            bass: 1.0,
+            ..Music::default()
+        };
+        let chain = mixer.buses.effects_mut(BusId::Element(element));
+        let mut heard = Recording::default();
+        for mut block in sound {
+            chain.process(&music, &mut block);
+            heard.left.extend(block.left);
+            heard.right.extend(block.right);
+        }
+        heard.between(1.0, heard.left.len() as f32 / SAMPLE_RATE as f32)
+    }
+
+    #[test]
+    fn every_element_has_a_low_cut_below_its_lowest_tone() {
+        for (element, cut, lowest) in LOWS {
+            let gain = |hertz| {
+                let heard = behind_effects(element, sine(hertz, 5.0));
+                level_at(&heard.left, hertz)
+            };
+            assert!((gain(cut) + 3.0).abs() < 0.1, "{element:?}: {}", gain(cut));
+            assert!(gain(cut / 4.0) < -23.0, "{element:?}: {}", gain(cut / 4.0));
+            if let Some(lowest) = lowest {
+                assert!(gain(lowest) > -0.4, "{element:?}: {}", gain(lowest));
+            }
+        }
+    }
+
+    #[test]
+    fn no_low_cut_clicks_when_the_instrument_or_the_bass_changes() {
+        let bare = Routing {
+            bus: |_| to_master(&[], &[]),
+            master: &[],
+        };
+        let [cut, without] = [WIRING, bare].map(|routing| {
+            let mut desk = Desk::new(700);
+            let chance = Chance::new(1);
+            desk.mixer =
+                Mixer::with_routing(chance, &desk.controls, SampleTime(0), &routing, Rate::CLOCK);
+            let mut heard = Recording::default();
+            let changes = [
+                (InstrumentId::HummingString, 500),
+                (InstrumentId::SlowOrgan, 0),
+                (InstrumentId::RubbedBowl, 500),
+            ];
+            for (id, (instrument, bass)) in (0..).zip(changes) {
+                let bass = Amount::try_from(bass).expect("a valid amount");
+                desk.controls.levels[Element::Bass] =
+                    LevelRange::new(bass, bass).expect("a valid range");
+                let start = Event::Instrument {
+                    element: Element::Drone,
+                    instrument,
+                    gradual: false,
+                };
+                let events = [(3, start), (3, note_off(id)), (3, note_on(id + 1))];
+                for block in 0..8 * 375 {
+                    desk.block(if block == 0 { &events } else { &[] });
+                    let stem = desk.mixer.stem(DRONE);
+                    heard.left.extend(&stem.left);
+                    heard.right.extend(&stem.right);
+                }
+            }
+            heard.steepest()
+        });
+        assert!(without > 0.0);
+        assert!(cut < 1.05 * without, "{cut} instead of {without}");
+    }
+
+    #[test]
+    fn no_track_rumbles_below_its_low_cut() {
+        // The lows of these are meant to be heard.
+        let has_lows = |element| {
+            matches!(
+                element,
+                Element::Noise | Element::Bass | Element::Percussion
+            )
+        };
+        let others = LOWS.into_iter().filter(|&(element, ..)| !has_lows(element));
+        let cases = others.flat_map(|(element, cut, _)| {
+            let instruments = InstrumentSet::all_for(element).iter();
+            instruments.map(move |instrument| (element, instrument, cut))
+        });
+        each(cases, |(element, instrument, cut)| {
+            let mut desk = Desk::new(0);
+            let full = Amount::try_from(1000).expect("a valid amount");
+            desk.controls.levels[element] = LevelRange::new(full, full).expect("a valid range");
+            let start = Event::Instrument {
+                element,
+                instrument,
+                gradual: false,
+            };
+            desk.block(&[(0, start)]);
+            let mut heard = Recording::default();
+            // The composer leaves the range of the held notes to them.
+            let lowest = match element {
+                Element::Bells => 67,
+                Element::Leads => 60,
+                _ => 50,
+            };
+            for pitch in [0, 7, 12, 17].map(|above| lowest + above) {
+                let id = NoteId(pitch.into());
+                let note = Event::NoteOn(Note {
+                    id,
+                    element,
+                    pitch: Pitch(pitch),
+                    velocity: Velocity(100),
+                });
+                for event in [note, Event::NoteOff { element, id }] {
+                    for block in 0..2 * 375 {
+                        let events = [(0, event)];
+                        desk.block(if block == 0 { &events } else { &[] });
+                        let stem = desk.mixer.stem(BusId::Element(element));
+                        heard.left.extend(&stem.left);
+                        heard.right.extend(&stem.right);
+                    }
+                }
+            }
+            let below = heard.share(1.0, cut);
+            println!("{instrument:?}: {below:.1} dB below {cut} Hz");
+            assert!(below < -30.0, "{instrument:?}: {below} dB");
+        });
     }
 
     #[test]
