@@ -484,21 +484,47 @@ header .volume {
   opacity: 0.55;
 }
 
-.rail svg {
+.setting,
+.sounding {
   position: absolute;
   top: 0;
   height: 16px;
-  overflow: visible;
   transform: translateX(-50%);
 }
 
-.rail .setting {
+.setting svg,
+.sounding {
+  overflow: visible;
+}
+
+/* Two ends of a fixed shape, and a straight middle that covers their seams. */
+.setting svg {
+  position: absolute;
+  top: 0;
+  height: 16px;
   fill: var(--ground);
   stroke: var(--ink);
   stroke-width: 1.5;
 }
 
-.rail .sounding {
+.setting .end {
+  left: 0;
+  width: 22px;
+}
+
+.setting .end:last-child {
+  left: auto;
+  right: 0;
+  transform: scaleX(-1);
+}
+
+.setting .middle {
+  left: 21px;
+  width: calc(100% - 42px);
+  background: var(--ground);
+}
+
+.sounding {
   width: 40px;
   fill: var(--hue);
   visibility: hidden;

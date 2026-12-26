@@ -47,8 +47,12 @@ interface Hold {
   slip: number;
 }
 
-const ONE = 'M0 8C28 8 33 .8 50 .8S72 8 100 8C72 8 67 15.2 50 15.2S28 8 0 8Z';
-const RANGE = 'M0 8C16 8 20 .8 38 .8H62C80 .8 84 8 100 8C84 8 80 15.2 62 15.2H38C20 15.2 16 8 0 8Z';
+/** The outline from its left tip to where its straight middle begins, in pixels. */
+const END = 'M22 .8C14.5 .8 12.3 8 0 8C12.3 8 14.5 15.2 22 15.2';
+/** Width of both ends together, in pixels. */
+const ENDS = 44;
+
+const SOUNDING = 'M0 8C28 8 33 .8 50 .8S72 8 100 8C72 8 67 15.2 50 15.2S28 8 0 8Z';
 
 /** A finger that moves less than this has not decided between scrolling and sliding. */
 const DECISION = 5;
@@ -167,21 +171,24 @@ export function Slider(props: Props) {
       ))}
       <span className="rail" ref={rail}>
         {values && (
-          <svg
+          <span
             className="setting"
-            viewBox="0 0 100 16"
-            preserveAspectRatio="none"
             aria-hidden="true"
             style={{
               left: left((low + high) / 2, margin),
-              width:
-                values.length === 2
-                  ? `calc(${high - low} * (100% - ${2 * margin}px) + 50px)`
-                  : '44px',
+              width: `calc(${high - low} * (100% - ${2 * margin}px) + ${ENDS}px)`,
             }}
           >
-            <path d={values.length === 2 ? RANGE : ONE} vectorEffect="non-scaling-stroke" />
-          </svg>
+            <svg className="middle" viewBox="0 0 1 16" preserveAspectRatio="none">
+              <path d="M0 .8H1M0 15.2H1" vectorEffect="non-scaling-stroke" />
+            </svg>
+            <svg className="end">
+              <path d={END} />
+            </svg>
+            <svg className="end">
+              <path d={END} />
+            </svg>
+          </span>
         )}
         <svg
           ref={active}
@@ -190,7 +197,7 @@ export function Slider(props: Props) {
           preserveAspectRatio="none"
           aria-hidden="true"
         >
-          <path d={ONE} />
+          <path d={SOUNDING} />
         </svg>
       </span>
     </span>
