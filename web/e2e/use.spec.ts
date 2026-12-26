@@ -1,3 +1,5 @@
+import type { Locator } from '@playwright/test';
+
 import { SCRIPTED_PAGE } from '../playwright.config';
 import { allowClipboard, readClipboard, writeClipboard } from './clipboard';
 import { openScripted, SIZES, usableSliders, waitForStillness } from './scripted';
@@ -216,6 +218,20 @@ test('a range that is pushed shut still has two ends', ONE_BROWSER, async ({ pag
   await expect(page.getByRole('slider', { name: 'Bells level, highest' })).toHaveValue('0.7');
   await page.getByRole('checkbox', { name: 'Bells wanders within a range' }).uncheck();
   await expect(page.getByRole('slider', { name: 'Bells level', exact: true })).toHaveValue('0.7');
+});
+
+test('a range grows only between its ends', ONE_BROWSER, async ({ page }) => {
+  await openScripted(page, 'more');
+  const lowest = page.getByRole('slider', { name: 'Bells level, lowest' });
+  const outline = page.locator('.slider', { has: lowest }).locator('.setting');
+  const width = async (part: Locator) => (await part.boundingBox())?.width ?? 0;
+  const ends = outline.locator('.end path');
+  const before = [await width(outline), await width(ends.first()), await width(ends.last())];
+  await lowest.press('Home');
+
+  expect(await width(outline)).toBeGreaterThan((before[0] ?? 0) + 20);
+  expect(await width(ends.first())).toBeCloseTo(before[1] ?? 0, 1);
+  expect(await width(ends.last())).toBeCloseTo(before[2] ?? 0, 1);
 });
 
 test('a scene of the listener survives a reload', ONE_BROWSER, async ({ page }) => {
