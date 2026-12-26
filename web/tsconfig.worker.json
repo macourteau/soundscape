@@ -17,6 +17,7 @@
     "audio/replay-file.ts",
     "audio/background.ts",
     "dev/worker.ts",
-    "dev/prepare.ts"
+    "dev/prepare.ts",
+    "listen/engine-worker.ts"
   ]
 }

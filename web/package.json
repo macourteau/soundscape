@@ -6,6 +6,7 @@
   "scripts": {
     "wasm": "cargo xtask wasm",
     "dev": "npm run wasm && vite --open /dev/",
+    "listen": "node listen/start.ts",
     "prelint": "npm run wasm",
     "lint": "eslint --max-warnings 0 .",
     "pretypecheck": "npm run wasm",

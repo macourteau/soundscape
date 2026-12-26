@@ -28,5 +28,5 @@ export default defineConfig(({ mode }) => ({
     mode === 'dev-page'
       ? { outDir: 'dist-dev', license: { fileName: LICENSES }, rolldownOptions: { input: ['dev/index.html', 'scripted/index.html', 'index.html'] } }
       : { license: { fileName: LICENSES } },
-  test: { include: ['{audio,src,scripted}/**/*.test.ts'] },
+  test: { include: ['{audio,src,scripted,listen}/**/*.test.ts'] },
 }));

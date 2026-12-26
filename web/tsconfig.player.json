@@ -5,5 +5,5 @@
     "lib": ["ES2023"],
     "types": ["audioworklet"]
   },
-  "include": ["audio/player.ts", "audio/chunk-queue.ts", "audio/player-messages.ts"]
+  "include": ["audio/player.ts", "audio/chunk-queue.ts", "audio/player-messages.ts", "listen/mixer-worklet.ts"]
 }

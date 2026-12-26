@@ -79,6 +79,7 @@ The browser tests need their browsers once: `npx playwright install`.
 - `crates/cli`: the command-line renderer
 - `crates/wasm`: the engine for the browser
 - `web`: the page
+- `web/listen`: a tool to compare builds of the engine by ear, described in [its README](web/listen/README.md)
 - `docs`: what the product does, how the page behaves, how the engine is designed and how the program is released
 
 `CLAUDE.md` lists the checks to run before a push, and which document decides what. [`CONTRIBUTING.md`](CONTRIBUTING.md) is for anyone who wants to report or change something, and [`SECURITY.md`](SECURITY.md) says how to report a vulnerability.
