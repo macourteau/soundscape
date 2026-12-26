@@ -392,7 +392,8 @@ mod tests {
         instruments::InstrumentSet,
         scenes::{Amount, ControlChange, LevelRange, Scene},
         test_sound::{
-            Recording, each, level_at, noise, peak, run_chain, scaled, sine, steepest_step,
+            Recording, each, level_at, noise, peak, run_chain, scaled, sine, spectrum,
+            steepest_step,
         },
     };
 
@@ -1427,10 +1428,17 @@ mod tests {
                     heard.right.extend(&stem.right);
                 }
             }
-            heard.steepest()
+            // Clicks reach far above the tones of a drone, where the cut leaves everything alone.
+            let highs = |part: &[f32]| {
+                let first = 6_000 * part.len() / SAMPLE_RATE as usize;
+                spectrum(part)[first..].iter().sum::<f64>()
+            };
+            let parts = heard.left.as_chunks::<4096>().0.iter();
+            let highest = parts.map(|part| highs(part)).fold(0.0, f64::max);
+            10.0 * highest.log10()
         });
-        assert!(without > 0.0);
-        assert!(cut < 1.05 * without, "{cut} instead of {without}");
+        println!("{cut:.1} dB, and {without:.1} dB without a cut");
+        assert!(cut < without + 3.0, "{cut} dB instead of {without}");
     }
 
     #[test]
