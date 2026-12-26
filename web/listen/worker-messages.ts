@@ -10,6 +10,8 @@ export interface Order {
   version: Version;
   /** The element that is heard alone, or nothing for the whole mix. */
   alone: SoundElement | undefined;
+  /** Whether its loudness is wanted, which takes longer than filling the tape. */
+  measure: boolean;
   tape: TapeMemory;
   clock: SharedArrayBuffer;
 }

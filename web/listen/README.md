@@ -93,7 +93,7 @@ Each version runs in a Worker of its own, and once more for the element alone. T
 
 Every change of what is heard is a crossfade of 16 ms. Gains that add up to 1 suit nearly identical sounds, and gains whose squares do suit unrelated ones. The mixer measures what both sides have in common during the crossfade and corrects the gains by it, so that the level stays level in both cases. A key that is pressed during a crossfade takes effect after it.
 
-Loudness is measured over the first minute of the block, as ITU-R BS.1770 defines it. All versions, alone and in the mix, are brought to −27 LUFS, or lower together if a peak would come within 3 dB of full scale. With `matchLoudness` off, they share one gain. If later peaks are cut off, the page says so.
+Loudness is measured over the first three minutes of the block, as ITU-R BS.1770 defines it. All versions, alone and in the mix, are brought to −27 LUFS, or lower together if a peak would come within 3 dB of full scale. With `matchLoudness` off, they share one gain. If later peaks are cut off, the page says so.
 
 With "Alone", the other elements play at the lowest level that still counts as playing, more than 120 dB below full scale, so that the notes do not change. The reverb and echo of the element stay.
 

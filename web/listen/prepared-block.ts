@@ -41,7 +41,7 @@ export class PreparedBlock {
     this.block = block;
     this.clock = Clock.at(first);
     const measured = block.versions.flatMap((_, version) => {
-      return viewsOf(block).map((view) => this.#start(version, view, first));
+      return viewsOf(block).map((view) => this.#start(version, view, first, !gains));
     });
     this.ready = Promise.all(measured).then((all) => gains ?? gainsFor(all, block.matchLoudness));
     // Whoever opens the block hears of a failure. Until then nobody needs to.
@@ -74,7 +74,7 @@ export class PreparedBlock {
     for (const worker of this.#workers) worker.terminate();
   }
 
-  #start(version: number, view: View, first: number): Promise<Loudness> {
+  #start(version: number, view: View, first: number, measure: boolean): Promise<Loudness> {
     const { block, clock } = this;
     const served = block.versions[version];
     if (!served) throw new Error(`there is no version ${version}`);
@@ -87,6 +87,7 @@ export class PreparedBlock {
       engine: new URL(`/engines/${served.engine}/soundscape_wasm.js`, location.href).href,
       version: served,
       alone: view === 'alone' ? block.element : undefined,
+      measure,
       tape: tape.memory,
       clock: clock.memory,
     };
