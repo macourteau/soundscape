@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest';
 
-import { actionFor, SHORTCUTS, type KeyPress } from './keys.ts';
+import { actionFor, KEY_GROUPS, type KeyPress } from './keys.ts';
+
+const SHORTCUTS = KEY_GROUPS.flatMap(({ shortcuts }) => shortcuts);
 
 const press = (key: string, changes: Partial<KeyPress> = {}): KeyPress => {
   return {
@@ -20,8 +22,7 @@ test('no key means two things', () => {
 });
 
 test('letters work with caps lock on', () => {
-  expect(actionFor(press('B'), false)).toEqual({ type: 'choose', index: 1 });
-  expect(actionFor(press('2'), false)).toEqual({ type: 'choose', index: 1 });
+  expect(actionFor(press('S'), false)).toEqual({ type: 'view' });
   expect(actionFor(press('Y'), false)).toEqual({ type: 'verdict', verdict: 'yes' });
 });
 
@@ -38,5 +39,5 @@ test('nothing happens while typing or with the keys of the browser', () => {
 
 test('holding a key down jumps on, and does not switch back and forth', () => {
   expect(actionFor(press('l', { repeat: true }), false)).toEqual({ type: 'jump', seconds: 5 });
-  expect(actionFor(press('m', { repeat: true }), false)).toBeUndefined();
+  expect(actionFor(press('s', { repeat: true }), false)).toBeUndefined();
 });

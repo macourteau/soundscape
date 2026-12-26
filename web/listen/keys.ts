@@ -29,68 +29,91 @@ interface Shortcut {
 }
 
 const choices = Object.fromEntries(
-  Array.from('abcdefgh', (letter, index): [string, Action][] => [
-    [letter, { type: 'choose', index }],
-    [String(index + 1), { type: 'choose', index }],
-  ]).flat(),
+  Array.from('12345678', (key, index): [string, Action] => [key, { type: 'choose', index }]),
 );
 
-/** All shortcuts, in the order in which the page lists them. */
-export const SHORTCUTS: Shortcut[] = [
-  { keys: ['Space'], does: 'Play or pause', actions: { ' ': { type: 'toggle' } } },
+/**
+ * All shortcuts, in the order in which the page lists them. Keys that belong together lie side by
+ * side on a QWERTY keyboard, so that a listener with closed eyes can leave both hands in place.
+ */
+export const KEY_GROUPS: { name: string; shortcuts: Shortcut[] }[] = [
   {
-    keys: ['←', '→'],
-    does: 'Previous or next version',
-    actions: { ArrowLeft: { type: 'step', by: -1 }, ArrowRight: { type: 'step', by: 1 } },
-  },
-  { keys: ['A to H', '1 to 8'], does: 'This version', actions: choices },
-  {
-    keys: ['↑', '↓'],
-    does: 'Previous or next block',
-    actions: { ArrowUp: { type: 'block', by: -1 }, ArrowDown: { type: 'block', by: 1 } },
-  },
-  {
-    keys: ['J', 'L'],
-    does: `Back or forward ${JUMP_SECONDS} seconds`,
-    actions: {
-      j: { type: 'jump', seconds: -JUMP_SECONDS },
-      l: { type: 'jump', seconds: JUMP_SECONDS },
-    },
-    repeats: true,
+    name: 'Versions and blocks',
+    shortcuts: [
+      { keys: ['1 to 8'], does: 'This version', actions: choices },
+      {
+        keys: ['←', '→'],
+        does: 'Previous or next version',
+        actions: { ArrowLeft: { type: 'step', by: -1 }, ArrowRight: { type: 'step', by: 1 } },
+      },
+      {
+        keys: ['↑', '↓'],
+        does: 'Previous or next block',
+        actions: { ArrowUp: { type: 'block', by: -1 }, ArrowDown: { type: 'block', by: 1 } },
+      },
+    ],
   },
   {
-    keys: ['Home', 'S'],
-    does: 'Start of the block',
-    actions: { Home: { type: 'start' }, s: { type: 'start' } },
+    name: 'Left hand: how you hear it',
+    shortcuts: [
+      { keys: ['S'], does: 'Solo: alone or in the mix', actions: { s: { type: 'view' } } },
+      { keys: ['D'], does: 'Mono or stereo', actions: { d: { type: 'mono' } } },
+      {
+        keys: ['R'],
+        does: 'Repeat the next 10 seconds, or stop repeating',
+        actions: { r: { type: 'loop' } },
+      },
+      {
+        keys: ['T'],
+        does: 'Type a remark on this version. Esc or Enter ends typing',
+        actions: { t: { type: 'remark' } },
+      },
+    ],
   },
   {
-    keys: ['R'],
-    does: 'Repeat the next 10 seconds, or stop repeating',
-    actions: { r: { type: 'loop' } },
+    name: 'Right hand, home row: playback',
+    shortcuts: [
+      { keys: ['H'], does: 'Start of the block', actions: { h: { type: 'start' } } },
+      {
+        keys: ['J', 'L'],
+        does: `Back or forward ${JUMP_SECONDS} seconds`,
+        actions: {
+          j: { type: 'jump', seconds: -JUMP_SECONDS },
+          l: { type: 'jump', seconds: JUMP_SECONDS },
+        },
+        repeats: true,
+      },
+      {
+        keys: ['K', 'Space'],
+        does: 'Play or pause',
+        actions: { k: { type: 'toggle' }, ' ': { type: 'toggle' } },
+      },
+    ],
   },
-  { keys: ['M'], does: 'Alone or in the mix', actions: { m: { type: 'view' } } },
-  { keys: ['O'], does: 'Mono or stereo', actions: { o: { type: 'mono' } } },
   {
-    keys: ['Y', 'U', 'N'],
-    does: 'Yes, unsure or no to the version you hear',
-    actions: {
-      y: { type: 'verdict', verdict: 'yes' },
-      u: { type: 'verdict', verdict: 'unsure' },
-      n: { type: 'verdict', verdict: 'no' },
-    },
-  },
-  {
-    keys: ['Backspace'],
-    does: 'Take that verdict back',
-    actions: { Backspace: { type: 'verdict', verdict: undefined } },
-  },
-  { keys: ['P'], does: 'Prefer the version you hear', actions: { p: { type: 'prefer' } } },
-  {
-    keys: ['T'],
-    does: 'Type a remark on it. Esc or Enter ends typing',
-    actions: { t: { type: 'remark' } },
+    name: 'Right hand, row above: your verdict',
+    shortcuts: [
+      {
+        keys: ['Y', 'U', 'I'],
+        does: 'Yes, unsure or no to the version you hear. N is no as well',
+        actions: {
+          y: { type: 'verdict', verdict: 'yes' },
+          u: { type: 'verdict', verdict: 'unsure' },
+          i: { type: 'verdict', verdict: 'no' },
+          n: { type: 'verdict', verdict: 'no' },
+        },
+      },
+      { keys: ['P'], does: 'Prefer the version you hear', actions: { p: { type: 'prefer' } } },
+      {
+        keys: ['Backspace'],
+        does: 'Take the verdict back',
+        actions: { Backspace: { type: 'verdict', verdict: undefined } },
+      },
+    ],
   },
 ];
+
+const SHORTCUTS = KEY_GROUPS.flatMap(({ shortcuts }) => shortcuts);
 
 /** What the page needs to know of a key that is pressed. */
 export type KeyPress = Pick<

@@ -4,17 +4,17 @@ import {
   answer,
   exportJson,
   exportText,
-  LETTERS,
-  lettersOf,
+  LABELS,
+  labelsOf,
   loadAnswers,
   saveAnswers,
   startOver,
   VERDICTS,
   versionOf,
   type Answers,
-  type Letter,
+  type Label,
 } from './answers.ts';
-import { actionFor, JUMP_SECONDS, SHORTCUTS, type Action } from './keys.ts';
+import { actionFor, JUMP_SECONDS, KEY_GROUPS, type Action } from './keys.ts';
 import { viewsOf } from './prepared-block.ts';
 import { LOOP_SECONDS, type ListeningPlayer, type PlayerState } from './player.ts';
 import type { ServedBlock, ServedSession } from './session.ts';
@@ -29,7 +29,7 @@ export function Page({ session, player }: { session: ServedSession; player: List
   const [answers, setAnswers] = useState(() => {
     return blocks.map((block) => loadAnswers(localStorage, block));
   });
-  const [letter, setLetter] = useState<Letter>('A');
+  const [label, setLabel] = useState<Label>('1');
   const [said, setSaid] = useState('');
 
   const block = blocks[state.block];
@@ -41,8 +41,8 @@ export function Page({ session, player }: { session: ServedSession; player: List
       const nextAnswers = answers[index];
       if (!next || !nextAnswers) return;
       localStorage.setItem(LAST_BLOCK, next.id);
-      setLetter('A');
-      player.openBlock(index, versionOf(next, nextAnswers, 'A'));
+      setLabel('1');
+      player.openBlock(index, versionOf(next, nextAnswers, '1'));
     },
     [blocks, answers, player],
   );
@@ -54,26 +54,26 @@ export function Page({ session, player }: { session: ServedSession; player: List
     setAnswers((all) => all.map((one, other) => (other === index ? changed : one)));
   };
 
-  const choose = (chosen: Letter) => {
+  const choose = (chosen: Label) => {
     if (!block || !own) return;
-    setLetter(chosen);
+    setLabel(chosen);
     player.choose(versionOf(block, own, chosen));
   };
 
   const act = (action: Action) => {
     if (!block || !own) return;
-    const letters = lettersOf(own);
+    const labels = labelsOf(own);
     switch (action.type) {
       case 'toggle':
         player.toggle();
         break;
       case 'choose': {
-        const chosen = letters[action.index];
+        const chosen = labels[action.index];
         if (chosen) choose(chosen);
         break;
       }
       case 'step': {
-        const next = letters.at((letters.indexOf(letter) + action.by) % letters.length);
+        const next = labels.at((labels.indexOf(label) + action.by) % labels.length);
         if (next) choose(next);
         break;
       }
@@ -96,13 +96,13 @@ export function Page({ session, player }: { session: ServedSession; player: List
         player.setMono(!state.mono);
         break;
       case 'verdict':
-        keep(state.block, answer(own, { verdicts: { ...own.verdicts, [letter]: action.verdict } }));
+        keep(state.block, answer(own, { verdicts: { ...own.verdicts, [label]: action.verdict } }));
         break;
       case 'prefer':
-        keep(state.block, answer(own, { preferred: letter }));
+        keep(state.block, answer(own, { preferred: label }));
         break;
       case 'remark':
-        document.getElementById(`remark-${letter}`)?.focus();
+        document.getElementById(`remark-${label}`)?.focus();
         break;
     }
   };
@@ -111,7 +111,7 @@ export function Page({ session, player }: { session: ServedSession; player: List
     const last = blocks.findIndex(({ id }) => id === localStorage.getItem(LAST_BLOCK));
     const index = Math.max(0, last);
     const [first, itsAnswers] = [blocks[index], answers[index]];
-    if (first && itsAnswers) player.openBlock(index, versionOf(first, itsAnswers, 'A'));
+    if (first && itsAnswers) player.openBlock(index, versionOf(first, itsAnswers, '1'));
     // Only when the page opens. Later the listener decides.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -178,12 +178,12 @@ export function Page({ session, player }: { session: ServedSession; player: List
   };
 
   const forget = () => {
-    if (!confirm('Forget all answers of this session and shuffle the letters again?')) return;
+    if (!confirm('Forget all answers of this session and shuffle the labels again?')) return;
     const fresh = blocks.map((one) => startOver(localStorage, one));
     setAnswers(fresh);
-    setLetter('A');
+    setLabel('1');
     const first = fresh[state.block];
-    if (first) player.choose(versionOf(block, first, 'A'));
+    if (first) player.choose(versionOf(block, first, '1'));
     setSaid('Forgotten.');
   };
 
@@ -213,7 +213,7 @@ export function Page({ session, player }: { session: ServedSession; player: List
         <Versions
           block={block}
           answers={own}
-          letter={letter}
+          label={label}
           choose={choose}
           keep={(changed) => {
             keep(state.block, changed);
@@ -258,18 +258,25 @@ export function Page({ session, player }: { session: ServedSession; player: List
       </section>
       <section aria-label="Keys">
         <h2>Keys</h2>
-        <dl>
-          {SHORTCUTS.map(({ keys, does }) => (
-            <div key={does}>
-              <dt>
-                {keys.map((key) => (
-                  <kbd key={key}>{key}</kbd>
+        <div className="keys">
+          {KEY_GROUPS.map(({ name, shortcuts }) => (
+            <section key={name} aria-label={name}>
+              <h3>{name}</h3>
+              <dl>
+                {shortcuts.map(({ keys, does }) => (
+                  <div key={does}>
+                    <dt>
+                      {keys.map((key) => (
+                        <kbd key={key}>{key}</kbd>
+                      ))}
+                    </dt>
+                    <dd>{does}</dd>
+                  </div>
                 ))}
-              </dt>
-              <dd>{does}</dd>
-            </div>
+              </dl>
+            </section>
           ))}
-        </dl>
+        </div>
       </section>
       <Measurements state={state} />
     </>
@@ -290,8 +297,8 @@ function Transport({ state, block, answers, act, player }: TransportProps) {
     act(action);
   };
   const hasAlone = viewsOf(block).length > 1;
-  const failed = lettersOf(answers).find((letter) => {
-    return versionOf(block, answers, letter) === state.failure?.version;
+  const failed = labelsOf(answers).find((label) => {
+    return versionOf(block, answers, label) === state.failure?.version;
   });
   return (
     <div className="transport">
@@ -335,18 +342,18 @@ function Transport({ state, block, answers, act, player }: TransportProps) {
         </label>
       </div>
       <p className="status" role="status">
-        <Status state={state} letter={failed} />
+        <Status state={state} label={failed} />
       </p>
     </div>
   );
 }
 
-function Status({ state, letter }: { state: PlayerState; letter: Letter | undefined }) {
+function Status({ state, label }: { state: PlayerState; label: Label | undefined }) {
   if (state.failure) {
     const { reason } = state.failure;
     return (
       <strong>
-        This block cannot be played. {letter && `Version ${letter}: `}
+        This block cannot be played. {label && `Version ${label}: `}
         {reason}
       </strong>
     );
@@ -359,35 +366,35 @@ function Status({ state, letter }: { state: PlayerState; letter: Letter | undefi
 interface VersionsProps {
   block: ServedBlock;
   answers: Answers;
-  letter: Letter;
-  choose: (letter: Letter) => void;
+  label: Label;
+  choose: (label: Label) => void;
   keep: (answers: Answers) => void;
 }
 
-function Versions({ block, answers, letter: heard, choose, keep }: VersionsProps) {
+function Versions({ block, answers, label: heard, choose, keep }: VersionsProps) {
   return (
     <ul className="versions">
-      {lettersOf(answers).map((letter) => (
-        <li key={letter} className={letter === heard ? 'heard' : ''}>
+      {labelsOf(answers).map((label) => (
+        <li key={label} className={label === heard ? 'heard' : ''}>
           <button
-            className="letter"
-            aria-pressed={letter === heard}
+            className="label"
+            aria-pressed={label === heard}
             onClick={() => {
-              choose(letter);
+              choose(label);
             }}
           >
-            {letter}
+            {label}
           </button>
-          <span className="verdicts" role="group" aria-label={`Verdict on ${letter}`}>
+          <span className="verdicts" role="group" aria-label={`Verdict on ${label}`}>
             {VERDICTS.map((verdict) => {
-              const isGiven = answers.verdicts[letter] === verdict;
+              const isGiven = answers.verdicts[label] === verdict;
               return (
                 <button
                   key={verdict}
                   aria-pressed={isGiven}
                   onClick={() => {
                     const given = isGiven ? undefined : verdict;
-                    const verdicts = { ...answers.verdicts, [letter]: given };
+                    const verdicts = { ...answers.verdicts, [label]: given };
                     keep(answer(answers, { verdicts }));
                   }}
                 >
@@ -397,10 +404,10 @@ function Versions({ block, answers, letter: heard, choose, keep }: VersionsProps
             })}
           </span>
           <button
-            aria-pressed={answers.preferred === letter}
-            aria-label={`Prefer ${letter}`}
+            aria-pressed={answers.preferred === label}
+            aria-label={`Prefer ${label}`}
             onClick={() => {
-              const preferred = answers.preferred === letter ? undefined : letter;
+              const preferred = answers.preferred === label ? undefined : label;
               keep(answer(answers, { preferred }));
             }}
           >
@@ -408,17 +415,17 @@ function Versions({ block, answers, letter: heard, choose, keep }: VersionsProps
           </button>
           <input
             type="text"
-            id={`remark-${letter}`}
-            aria-label={`Remark on ${letter}`}
+            id={`remark-${label}`}
+            aria-label={`Remark on ${label}`}
             placeholder="Remark"
             autoComplete="off"
-            value={answers.remarks[letter] ?? ''}
+            value={answers.remarks[label] ?? ''}
             onChange={({ target }) => {
-              const remarks = { ...answers.remarks, [letter]: target.value };
+              const remarks = { ...answers.remarks, [label]: target.value };
               keep(answer(answers, { remarks }));
             }}
           />
-          <span className="key">{answers.revealed && describeVersion(block, answers, letter)}</span>
+          <span className="key">{answers.revealed && describeVersion(block, answers, label)}</span>
         </li>
       ))}
     </ul>
@@ -437,11 +444,11 @@ function Measurements({ state }: { state: PlayerState }) {
   );
 }
 
-function describeVersion(block: ServedBlock, answers: Answers, letter: Letter): string {
-  const version = block.versions[versionOf(block, answers, letter)];
+function describeVersion(block: ServedBlock, answers: Answers, label: Label): string {
+  const version = block.versions[versionOf(block, answers, label)];
   if (!version) return '';
-  const twin = LETTERS.find((other, index) => {
-    return other !== letter && answers.key[index] === version.id;
+  const twin = LABELS.find((other, index) => {
+    return other !== label && answers.key[index] === version.id;
   });
   const build = version.build === version.engine ? version.build.slice(0, 7) : version.build;
   return `${version.name} (${build})${twin ? `, the same as ${twin}` : ''}`;

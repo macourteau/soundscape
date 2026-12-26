@@ -1,7 +1,7 @@
 import type { Command, ControlChange, InstrumentId, SoundElement } from '../audio/messages.ts';
 import { QUANTA_PER_SECOND } from './time.ts';
 
-/** The most versions of a block, because there are letters and keys for as many. */
+/** The most versions of a block, because there are labels and keys for as many. */
 export const MOST_VERSIONS = 8;
 
 /** The build of the checkout itself, with changes that are not committed. */
@@ -44,7 +44,7 @@ export interface Block {
   /** How the block is heard at first. */
   view: View;
   matchLoudness: boolean;
-  /** Whether one version is there twice, under two letters. */
+  /** Whether one version is there twice, under two labels. */
   hiddenPair: boolean;
   versions: Version[];
 }

@@ -3,17 +3,17 @@ import type { ServedBlock, ServedSession } from './session.ts';
 export const VERDICTS = ['yes', 'unsure', 'no'] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-export const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'] as const;
-export type Letter = (typeof LETTERS)[number];
+export const LABELS = ['1', '2', '3', '4', '5', '6', '7', '8'] as const;
+export type Label = (typeof LABELS)[number];
 
 /** What the listener said about a block. */
 export interface Answers {
-  /** The id of the version behind each letter, in the order of the letters. A pair is there twice. */
+  /** The id of the version behind each label, in the order of the labels. A pair is there twice. */
   key: string[];
-  verdicts: Partial<Record<Letter, Verdict | undefined>>;
-  remarks: Partial<Record<Letter, string>>;
+  verdicts: Partial<Record<Label, Verdict | undefined>>;
+  remarks: Partial<Record<Label, string>>;
   /** The version that the listener likes best. */
-  preferred: Letter | undefined;
+  preferred: Label | undefined;
   /** About the block as a whole. */
   remark: string;
   /** Whether the key was shown. */
@@ -25,7 +25,7 @@ export interface Answers {
 /** Where answers are kept. The browser's `localStorage` is one. */
 export type AnswerStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
-/** Answers without anything said, with letters in a new order. `random` gives numbers from 0 to 1. */
+/** Answers without anything said, with labels in a new order. `random` gives numbers from 0 to 1. */
 export function newAnswers(block: ServedBlock, random: () => number = Math.random): Answers {
   const key = block.versions.map(({ id }) => id);
   const pick = (count: number) => Math.min(count - 1, Math.floor(random() * count));
@@ -46,14 +46,14 @@ export function newAnswers(block: ServedBlock, random: () => number = Math.rando
   };
 }
 
-/** The letters of a block, in order. */
-export function lettersOf({ key }: Answers): Letter[] {
-  return LETTERS.slice(0, key.length);
+/** The labels of a block, in order. */
+export function labelsOf({ key }: Answers): Label[] {
+  return LABELS.slice(0, key.length);
 }
 
-/** Which version of the block a letter stands for. */
-export function versionOf(block: ServedBlock, answers: Answers, letter: Letter): number {
-  const id = answers.key[LETTERS.indexOf(letter)];
+/** Which version of the block a label stands for. */
+export function versionOf(block: ServedBlock, answers: Answers, label: Label): number {
+  const id = answers.key[LABELS.indexOf(label)];
   return Math.max(
     0,
     block.versions.findIndex((version) => version.id === id),
@@ -77,13 +77,13 @@ export function saveAnswers(storage: AnswerStorage, block: ServedBlock, answers:
   storage.setItem(storageName(block), JSON.stringify(answers));
 }
 
-/** What was answered before a reload, or new answers, which are kept at once with their letters. */
+/** What was answered before a reload, or new answers, which are kept at once with their labels. */
 export function loadAnswers(storage: AnswerStorage, block: ServedBlock): Answers {
   const saved = storage.getItem(storageName(block));
   return saved === null ? startOver(storage, block) : (JSON.parse(saved) as Answers);
 }
 
-/** Forgets what was answered, and gives the versions new letters. */
+/** Forgets what was answered, and gives the versions new labels. */
 export function startOver(storage: AnswerStorage, block: ServedBlock): Answers {
   const answers = newAnswers(block);
   saveAnswers(storage, block, answers);
@@ -104,11 +104,11 @@ export function exportJson(session: ServedSession, answers: Answers[]): string {
       remark: said.remark,
       revealed: said.revealed,
       changedAfterReveal: said.changedAfterReveal,
-      versions: lettersOf(said).map((letter) => ({
-        letter,
-        verdict: said.verdicts[letter],
-        remark: said.remarks[letter],
-        ...block.versions[versionOf(block, said, letter)],
+      versions: labelsOf(said).map((label) => ({
+        label,
+        verdict: said.verdicts[label],
+        remark: said.remarks[label],
+        ...block.versions[versionOf(block, said, label)],
       })),
     };
   });
@@ -140,9 +140,9 @@ export function hasAnswers({ verdicts, remarks, preferred, remark }: Answers): b
 }
 
 function describe(block: ServedBlock, said: Answers): string {
-  const versions = lettersOf(said).map((letter) => {
-    const remark = said.remarks[letter];
-    return `${letter} ${said.verdicts[letter] ?? '-'}${remark ? ` (${remark})` : ''}`;
+  const versions = labelsOf(said).map((label) => {
+    const remark = said.remarks[label];
+    return `${label} ${said.verdicts[label] ?? '-'}${remark ? ` (${remark})` : ''}`;
   });
   const parts = [`${block.title} [${block.id}]: ${versions.join(', ')}`];
   if (said.preferred) parts.push(`Prefers ${said.preferred}`);
@@ -153,7 +153,7 @@ function describe(block: ServedBlock, said: Answers): string {
 
 function keyText(said: Answers | undefined): string {
   if (!said) return '-';
-  return lettersOf(said)
-    .map((letter, index) => `${letter}=${said.key[index]}`)
+  return labelsOf(said)
+    .map((label, index) => `${label}=${said.key[index]}`)
     .join(' ');
 }

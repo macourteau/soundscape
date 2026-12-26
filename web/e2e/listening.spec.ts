@@ -15,12 +15,12 @@ interface Listening {
 
 type Measured = typeof globalThis & { listening: Listening };
 
-const versionButton = (page: Page, letter: string) => {
-  return page.getByRole('button', { name: letter, exact: true });
+const versionButton = (page: Page, label: string) => {
+  return page.getByRole('button', { name: label, exact: true });
 };
 
-async function expectHeard(page: Page, letter: string): Promise<void> {
-  await expect(versionButton(page, letter)).toHaveAttribute('aria-pressed', 'true');
+async function expectHeard(page: Page, label: string): Promise<void> {
+  await expect(versionButton(page, label)).toHaveAttribute('aria-pressed', 'true');
 }
 
 async function expectPressed(page: Page, name: string, pressed: boolean): Promise<void> {
@@ -45,44 +45,44 @@ test('the keyboard alone does everything', ONE_BROWSER, async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
   await expect.poll(() => position(page)).toBeGreaterThan(1);
 
-  await expectHeard(page, 'A');
+  await expectHeard(page, '1');
   await keyboard.press('2');
-  await expectHeard(page, 'B');
-  await keyboard.press('c');
-  await expectHeard(page, 'C');
+  await expectHeard(page, '2');
+  await keyboard.press('3');
+  await expectHeard(page, '3');
   await keyboard.press('ArrowRight');
-  await expectHeard(page, 'A');
+  await expectHeard(page, '1');
   await keyboard.press('ArrowLeft');
-  await expectHeard(page, 'C');
+  await expectHeard(page, '3');
   // There is no version for this key.
-  await keyboard.press('h');
-  await expectHeard(page, 'C');
+  await keyboard.press('8');
+  await expectHeard(page, '3');
 
   await keyboard.press('l');
   await keyboard.press('l');
   await expect.poll(() => position(page)).toBeGreaterThan(10);
   await keyboard.press('j');
   await expect.poll(() => position(page)).toBeLessThan(9);
-  await keyboard.press('Home');
+  await keyboard.press('h');
   await expect.poll(() => position(page)).toBeLessThan(3);
   await keyboard.press('r');
   await expectPressed(page, 'Repeat 10 s', true);
-  await keyboard.press('o');
+  await keyboard.press('d');
   await expectPressed(page, 'Mono', true);
   // Nothing is alone in this block.
-  await keyboard.press('m');
+  await keyboard.press('s');
   await expect(page.getByRole('button', { name: 'Alone' })).toBeDisabled();
 
-  await keyboard.press('n');
+  await keyboard.press('i');
   await keyboard.press('y');
-  const onC = page.getByRole('group', { name: 'Verdict on C' });
-  await expect(onC.getByRole('button', { name: 'yes' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(onC.getByRole('button', { name: 'no' })).toHaveAttribute('aria-pressed', 'false');
+  const onThird = page.getByRole('group', { name: 'Verdict on 3' });
+  await expect(onThird.getByRole('button', { name: 'yes' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(onThird.getByRole('button', { name: 'no' })).toHaveAttribute('aria-pressed', 'false');
   await keyboard.press('Backspace');
-  await expect(onC.getByRole('button', { name: 'yes' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(onThird.getByRole('button', { name: 'yes' })).toHaveAttribute('aria-pressed', 'false');
   await keyboard.press('u');
   await keyboard.press('p');
-  await expectPressed(page, 'Prefer C', true);
+  await expectPressed(page, 'Prefer 3', true);
 
   // Going on takes no time, because the next block is prepared by then.
   await expect(async () => {
@@ -91,10 +91,10 @@ test('the keyboard alone does everything', ONE_BROWSER, async ({ page }) => {
   }).toPass();
   await expectPressed(page, 'Repeat 10 s', false);
   await expectPressed(page, 'Mono', true);
-  await keyboard.press('m');
+  await keyboard.press('s');
   await expectPressed(page, 'Alone', true);
   await expect.poll(() => position(page), { timeout: 30_000 }).toBeGreaterThan(0.5);
-  await keyboard.press('Space');
+  await keyboard.press('k');
   await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
   await keyboard.press('ArrowUp');
   await expect(page.getByRole('heading', { name: 'Three scenes' })).toBeVisible();
@@ -105,7 +105,7 @@ test(
   ONE_BROWSER,
   async ({ page }) => {
     await open(page);
-    await page.getByRole('group', { name: 'Verdict on B' }).getByText('no').click();
+    await page.getByRole('group', { name: 'Verdict on 2' }).getByText('no').click();
     // The click leaves the keyboard to the shortcuts.
     await page.keyboard.press('Space');
     await expect(page.getByRole('button', { name: 'Pause' })).toBeVisible();
@@ -115,29 +115,29 @@ test(
     await page.getByLabel('Volume').focus();
     await page.keyboard.press('ArrowLeft');
     await expect(page.getByLabel('Volume')).toHaveValue('0.99');
-    await expectHeard(page, 'A');
+    await expectHeard(page, '1');
 
     // None of the letters in a remark is a shortcut.
     await page.keyboard.press('t');
     await page.keyboard.type('a bumpy melody, no');
     await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
-    await expectHeard(page, 'A');
+    await expectHeard(page, '1');
     await page.keyboard.press('Escape');
-    await page.keyboard.press('b');
-    await expectHeard(page, 'B');
+    await page.keyboard.press('2');
+    await expectHeard(page, '2');
     await page.getByLabel('Remark on the block').fill('All of them');
 
     await page.reload();
-    await expect(page.getByLabel('Remark on A')).toHaveValue('a bumpy melody, no');
+    await expect(page.getByLabel('Remark on 1')).toHaveValue('a bumpy melody, no');
     await expect(page.getByLabel('Remark on the block')).toHaveValue('All of them');
-    const onB = page.getByRole('group', { name: 'Verdict on B' });
-    await expect(onB.getByText('no')).toHaveAttribute('aria-pressed', 'true');
+    const onSecond = page.getByRole('group', { name: 'Verdict on 2' });
+    await expect(onSecond.getByText('no')).toHaveAttribute('aria-pressed', 'true');
 
     // Blind until asked.
     await expect(page.locator('body')).not.toContainText('Deep water');
     await page.getByRole('button', { name: 'Show which is which' }).click();
     const row = page.getByRole('listitem').filter({ hasText: 'Deep water (working-tree)' });
-    const letter = await row.getByRole('button').first().innerText();
+    const label = await row.getByRole('button').first().innerText();
 
     const [name, content] = await download(page, () => {
       return page.getByRole('button', { name: /Save as JSON/ }).click();
@@ -149,9 +149,9 @@ test(
     const [scenes, drones] = saved.blocks;
     expect(scenes?.remark).toBe('All of them');
     expect(scenes?.versions).toContainEqual(
-      expect.objectContaining({ letter, id: 'deep', scene: 'Deep', build: 'working-tree' }),
+      expect.objectContaining({ label, id: 'deep', scene: 'Deep', build: 'working-tree' }),
     );
-    expect(scenes?.versions[1]).toMatchObject({ letter: 'B', verdict: 'no' });
+    expect(scenes?.versions[1]).toMatchObject({ label: '2', verdict: 'no' });
     // Two versions, one of them twice.
     expect(drones?.versions).toHaveLength(3);
     expect(new Set(drones?.versions.map(({ id }) => id)).size).toBe(2);

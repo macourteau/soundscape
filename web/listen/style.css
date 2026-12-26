@@ -145,7 +145,7 @@ nav {
   background: var(--heard);
 }
 
-.versions .letter {
+.versions .label {
   font-size: 1.2rem;
   font-weight: 600;
 }
@@ -178,15 +178,33 @@ nav {
   min-height: 1.5rem;
 }
 
-dl {
+.keys {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr));
-  gap: 0.3rem 1.5rem;
+  gap: 1rem 1.5rem;
+}
+
+.keys section {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+h3 {
+  margin: 0 0 0.4rem;
+  font-size: 1rem;
+}
+
+dl {
+  display: grid;
+  align-content: start;
+  gap: 0.3rem;
+  margin: 0;
 }
 
 dl div {
   display: grid;
-  grid-template-columns: 9rem 1fr;
+  grid-template-columns: 7rem 1fr;
 }
 
 dd {

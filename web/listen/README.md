@@ -25,9 +25,9 @@ The session file is read at the start. After a change to it, or a new commit on 
 
 ## Listen
 
-Every key is listed on the page, and all of them work with your eyes closed. The page never makes a sound of its own.
+Every key is listed on the page. They are grouped for a QWERTY keyboard, so that you can leave both hands in place with your eyes closed: how you hear the music under the left hand (S for solo, D for mono), playback on the right home row (H, J, K, L), and your verdict on the row above (Y, U, I and P). The page never makes a sound of its own.
 
-- A block starts when you press the space bar, and goes on for as long as you like.
+- A block starts when you press K or the space bar, and goes on for as long as you like.
 - Repeating covers the ten seconds that follow the moment you press R.
 - A verdict or a preference goes to the version you hear. With the mouse, you can give one to any version.
 - Nothing you type in a remark counts as a shortcut. Esc or Enter leaves the field.
@@ -37,12 +37,12 @@ While you listen to one block, the next one is prepared, so that going on to it 
 Answers stay in the browser. "Copy as text" gives a line per block, and the key in base64 at the end, so that you do not read it by accident. To decode it:
 
 ```sh
-echo 'cGFkczogQT1ib3dlZE1ldGFs' | base64 --decode
+echo 'cGFkczogMT1ib3dlZE1ldGFs' | base64 --decode
 ```
 
 "Save as JSON" writes `answers.json`, with the key in plain text and the build, scene, seed and changes of every version. If you change an answer after the key was shown, both formats say so.
 
-Answers belong to what a block sounds like. If a branch has moved on or you change a version, the block asks again, with new letters. A new title or text changes nothing. "Start over" forgets all answers of the session and shuffles the letters.
+Answers belong to what a block sounds like. If a branch has moved on or you change a version, the block asks again, with new numbers. A new title or text changes nothing. "Start over" forgets all answers of the session and shuffles the numbers.
 
 ## Describe a session
 
@@ -63,7 +63,7 @@ A session is one JSON file. [`example.json`](example.json) compares two builds, 
 | `element` | Optional: the element that the block is about. It can then be heard alone as well as in the mix |
 | `view` | How the block starts: `mix` (the default) or `alone` |
 | `matchLoudness` | `false` for a block that compares levels. The default is `true` |
-| `hiddenPair` | `true` plays one version, chosen at random, under two letters. This leaves room for seven versions. The default is `false` |
+| `hiddenPair` | `true` plays one version, chosen at random, under two numbers. This leaves room for seven versions. The default is `false` |
 
 | Field of a version | |
 | --- | --- |
