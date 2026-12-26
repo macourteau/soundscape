@@ -88,16 +88,17 @@ pub(super) const SINGING_BOWL: Definition = Definition {
     effects: &[],
 };
 
-/// A vibraphone with soft mallets and its motor off. Its upper partial fades three times as fast and
-/// leaves a nearly pure tone.
+/// A vibraphone with soft mallets, whose motor hardly turns. Its upper partial, two octaves above the
+/// note, fades only a little sooner. Without it a bare sine would ring on. The low filter keeps that
+/// partial out of high notes, where it would be piercing.
 pub(super) const SOFT_VIBES: Definition = Definition {
     element: Element::Bells,
     profile: Profile {
         level: 0.2185,
         attack: 0.02,
-        partials: ringing(&[(1.0, 1.0, 0.88), (4.0, 0.24, 2.8)]),
-        detune: 0.25,
-        cutoff: 2200.0,
+        partials: ringing(&[(1.0, 1.0, 0.88), (4.0, 0.5, 1.3)]),
+        detune: 0.45,
+        cutoff: 900.0,
         width: 0.45,
         reverb_send: 0.5,
         echo_send: 0.45,
