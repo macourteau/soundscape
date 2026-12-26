@@ -1,6 +1,6 @@
 //! Finds the tones in a recording and follows their levels.
 
-use std::f64::consts::TAU;
+use std::f64::consts::{LN_2, TAU};
 
 use crate::{
     audio::SAMPLE_RATE,
@@ -26,6 +26,9 @@ const HOP: usize = RATE as usize / FRAMES;
 /// tone as part of it, as an ear does, so tones that beat are one whose level wavers.
 const REACH: usize = 8 * HOP;
 
+/// The same in seconds.
+pub(super) const SPAN: f64 = REACH as f64 / RATE;
+
 /// Levels before and after a window that are measured as well, so that filters can start up: 0.5
 /// seconds.
 pub(super) const MARGIN: usize = FRAMES / 2;
@@ -49,6 +52,9 @@ pub(super) struct Tone {
     pub(super) purity: f64,
     /// The same together with the strongest other tone near it. Noise is left out of both.
     pub(super) lines: f64,
+    /// The noise that is as far away again on both sides, as a share of all that is near, from 0
+    /// to 1.
+    pub(super) beyond: f64,
 }
 
 impl Tones {
@@ -77,6 +83,7 @@ impl Tones {
                         hertz: peak.hertz,
                         purity: peak.purity,
                         lines: peak.lines,
+                        beyond: peak.beyond,
                         window: start,
                         start: (start - MARGIN * HOP + REACH / 2) as f64 / RATE,
                         sides: self.follow(peak.hertz, start),
@@ -190,6 +197,7 @@ struct Peak {
     hertz: f64,
     purity: f64,
     lines: f64,
+    beyond: f64,
 }
 
 /// The strongest tones for an ear, at least 1.5 semitones apart.
@@ -216,14 +224,29 @@ fn peaks(spectrum: &[f64], most: usize) -> Vec<Peak> {
         let all = spectrum[near.clone()].iter().sum::<f64>();
         let others = near.filter(|other| other.abs_diff(at) > 2 * OWN).map(own);
         let purity = own(at) / all;
+        let sides = [
+            at.saturating_sub(2 * NEAR)..at - NEAR,
+            at + NEAR + 1..at + 2 * NEAR + 1,
+        ];
+        let beyond: f64 = sides.map(|side| noise_in(&spectrum[side])).iter().sum();
         found.push(Peak {
             hertz,
             purity,
             lines: purity + others.fold(0.0, f64::max) / all,
+            beyond: (beyond / all).min(1.0),
         });
         if found.len() == most {
             break;
         }
     }
     found
+}
+
+/// The power of the noise in a part of a spectrum. A tone in it does not count, because it fills only
+/// a few bins and leaves the middle one alone.
+fn noise_in(spectrum: &[f64]) -> f64 {
+    let mut powers = spectrum.to_vec();
+    powers.sort_by(f64::total_cmp);
+    // Half of the bins of noise have less than ln 2 of the mean.
+    powers[powers.len() / 2] / LN_2 * powers.len() as f64
 }

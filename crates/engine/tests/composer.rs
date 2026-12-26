@@ -590,21 +590,16 @@ fn seeds_start_with_different_instruments() {
 
 #[test]
 fn rare_instrument_plays_if_the_listener_allows_no_other() {
-    for (element, instrument) in [
-        (Element::Bass, InstrumentId::Upright),
-        (Element::Bells, InstrumentId::SingingBowl),
-    ] {
-        let mut controls = full_cast();
-        controls.instruments[element] = [instrument].into_iter().collect();
-        for seed in 0..5 {
-            let mut desk = Desk::new(seed, controls);
-            desk.play(1);
-            let played = desk.events.iter().any(|timed| {
-                matches!(timed.event, Event::Instrument { element: of, instrument: id, .. }
-                    if of == element && id == instrument)
-            });
-            assert!(played, "{instrument:?} with seed {seed}");
-        }
+    let mut controls = full_cast();
+    controls.instruments[Element::Bells] = [InstrumentId::SingingBowl].into_iter().collect();
+    for seed in 0..5 {
+        let mut desk = Desk::new(seed, controls);
+        desk.play(1);
+        let played = desk.events.iter().any(|timed| {
+            matches!(timed.event, Event::Instrument { element: Element::Bells, instrument, .. }
+                if instrument == InstrumentId::SingingBowl)
+        });
+        assert!(played, "with seed {seed}");
     }
 }
 

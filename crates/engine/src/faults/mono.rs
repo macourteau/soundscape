@@ -5,6 +5,8 @@
 //! more than 10 dB. The same happens at every place in a room, so only what lasts counts here, and
 //! only pulses that neither side has.
 
+use std::ops::Range;
+
 use super::partials::{FRAMES, Tone, mean};
 use crate::{
     audio::SAMPLE_RATE,
@@ -16,19 +18,23 @@ fn decibels(power: f64) -> f64 {
 }
 
 /// The octaves of an element, and the element as a whole, with what they lose over the whole
-/// recording: the middle of the octave and decibels.
+/// recording: the middle of the octave and decibels. What is heard too briefly is left out: the end of
+/// one note in a reverb is a single tone, whose sides can be opposite by chance.
 pub(super) fn lost_octaves(heard: &Recording) -> Vec<(Option<f64>, f64)> {
     const WINDOW: usize = 1 << 13;
     const OCTAVES: usize = 9;
     const LOWEST: f64 = 40.0;
+    /// Windows that share most of the power: 2 seconds, as in three strokes of a bell.
+    const LASTING: f64 = 12.0;
     let mono = heard.mono().left;
     let nothing = vec![0.0; WINDOW];
-    // Power on two speakers and on one.
-    let mut powers = [[0.0; 2]; OCTAVES];
+    // Power on two speakers and on one in each window.
+    let mut moments = Vec::new();
     for start in (0..(mono.len() + 1).saturating_sub(WINDOW)).step_by(WINDOW) {
         let window = start..start + WINDOW;
         let both = stereo_spectrum([&heard.left[window.clone()], &heard.right[window.clone()]]);
         let one = stereo_spectrum([&mono[window], &nothing]);
+        let mut powers = [[0.0; 2]; OCTAVES];
         for (bin, (both, one)) in both.into_iter().zip(one).enumerate().skip(1) {
             let hertz = bin as f64 * f64::from(SAMPLE_RATE) / WINDOW as f64;
             let octave = (hertz / LOWEST).log2();
@@ -40,22 +46,31 @@ pub(super) fn lost_octaves(heard: &Recording) -> Vec<(Option<f64>, f64)> {
                 powers[1] += one * weight * 2.0;
             }
         }
+        moments.push(powers);
     }
-    let all = [0, 1].map(|way| powers.iter().map(|powers| powers[way]).sum::<f64>());
-    if all[0] <= 0.0 {
-        return Vec::new();
-    }
-    let octaves = powers.iter().enumerate();
-    // Less than a hundredth of the power is covered by the rest.
-    let heard = octaves.filter(|(_, powers)| powers[0] > 0.01 * all[0]);
-    let octaves = heard.map(|(octave, powers)| {
+    // How strong some octaves are, for how many windows, and what they lose.
+    let measure = |octaves: Range<usize>| {
+        let [mut both, mut one, mut squares] = [0.0; 3];
+        for powers in &moments {
+            let moment: f64 = powers[octaves.clone()].iter().map(|powers| powers[0]).sum();
+            both += moment;
+            one += powers[octaves.clone()]
+                .iter()
+                .map(|powers| powers[1])
+                .sum::<f64>();
+            squares += moment.powi(2);
+        }
+        (both, both.powi(2) / squares, decibels(both) - decibels(one))
+    };
+    let (all, lasting, lost) = measure(0..OCTAVES);
+    let octaves = (0..OCTAVES).filter_map(|octave| {
+        let (power, lasting, lost) = measure(octave..octave + 1);
         let middle = LOWEST * (octave as f64 + 0.5).exp2();
-        (Some(middle), powers)
+        // Less than a hundredth of the power is covered by the rest.
+        (power > 0.01 * all && lasting > LASTING).then_some((Some(middle), lost))
     });
-    let every = octaves.chain([(None, &all)]);
-    every
-        .map(|(hertz, powers)| (hertz, decibels(powers[0]) - decibels(powers[1])))
-        .collect()
+    let every = (lasting > LASTING).then_some((None, lost));
+    octaves.chain(every).collect()
 }
 
 /// What happens to one pitch on one speaker, over all the time in which it is heard.

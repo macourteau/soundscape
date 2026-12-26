@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    audio::Rate,
+    audio::{Rate, SAMPLE_RATE},
     chance::Chance,
     echo::{Repeats, ShortEcho},
     harmony::{Chord, HarmonicPlan, Mode, PitchClass, Tuning},
@@ -24,7 +24,7 @@ pub struct Music {
     pub harmony: HarmonicPlan,
     /// Turns pitches into frequencies.
     pub tuning: Tuning,
-    /// The short echo that repeats what is played now.
+    /// The short echo that repeats most of what is played now.
     pub short_echo: ShortEcho,
     /// How the long echo repeats a phrase, and when it opened for it. None once it has ended.
     pub long_echo: Option<(SampleTime, Repeats)>,
@@ -59,9 +59,15 @@ impl Music {
         (hertz * seconds).round() / seconds
     }
 
-    /// Frequency of the pitch that is nearest to a frequency.
-    pub(crate) fn nearest(&self, hertz: f64) -> f64 {
-        self.tuning.nearest(hertz, self.harmony.key)
+    /// Where a tone that has always sounded would be in its cycle at this moment, from 0 to 1.
+    ///
+    /// Tones that start there are in step with all others at their frequency: with what is left of
+    /// an earlier note, and with every repeat of one if they are [`in_step`](Self::in_step) with the
+    /// echo. At another distance in the cycle, a new note could take away the tone of one that still
+    /// rings, and lose its own.
+    pub(crate) fn cycle(&self, hertz: f64) -> f64 {
+        let seconds = self.transport.time().0 as f64 / f64::from(SAMPLE_RATE);
+        (hertz * seconds).fract()
     }
 }
 

@@ -41,7 +41,7 @@ pub(super) const FELT_DRUMS: Definition = Definition {
                 (2.14, 0.3, 26.0),
                 (2.92, 0.15, 34.0),
             ],
-            &[(1.0, 0.8, 26.0), (2.76, 0.45, 45.0), (5.4, 0.2, 70.0)],
+            &[(1.0, 0.95, 24.0), (2.76, 0.28, 48.0), (5.4, 0.08, 70.0)],
         ),
         kit: &Kit {
             kick: KickShape::NONE,
@@ -99,10 +99,10 @@ pub(super) const HAND_DRUMS: Definition = Definition {
                 (4.28, 0.12, 40.0),
             ],
             &[
-                (1.0, 0.7, 34.0),
-                (1.59, 0.5, 40.0),
-                (2.3, 0.35, 46.0),
-                (3.6, 0.2, 55.0),
+                (1.0, 0.9, 30.0),
+                (1.59, 0.45, 40.0),
+                (2.3, 0.22, 48.0),
+                (3.6, 0.1, 58.0),
             ],
         ),
         kit: &Kit {
@@ -200,7 +200,7 @@ pub(super) const WOOD_DRUMS: Definition = Definition {
         level: 0.19,
         attack: 0.008,
         release: 0.8,
-        partials: kit(&[], &[(1.0, 0.75, 38.0), (2.4, 0.4, 55.0)]),
+        partials: kit(&[], &[(1.0, 0.95, 32.0), (2.4, 0.26, 55.0)]),
         kit: &Kit {
             kick: KickShape::PADDED,
             brush: NoiseShape {
@@ -250,10 +250,10 @@ pub(super) const SKIN_DRUMS: Definition = Definition {
         partials: kit(
             &[(1.59, 0.4, 60.0), (2.14, 0.4, 60.0), (2.65, 0.3, 60.0)],
             &[
-                (1.0, 0.1, 45.0),
+                (1.0, 0.16, 45.0),
                 (1.59, 0.16, 45.0),
-                (2.14, 0.16, 48.0),
-                (2.65, 0.14, 50.0),
+                (2.14, 0.12, 48.0),
+                (2.65, 0.08, 50.0),
             ],
         ),
         kit: &Kit {
@@ -278,11 +278,12 @@ pub(super) const SKIN_DRUMS: Definition = Definition {
                 ..NoiseShape::BEATER
             },
             tick: NoiseShape {
-                level: 13.0,
-                falls: Some(0.1),
-                from: 250.0,
-                open: 1.2,
-                up_to: 1500.0,
+                level: 20.0,
+                rises: 0.015,
+                falls: Some(0.12),
+                from: 180.0,
+                open: 0.85,
+                up_to: 1100.0,
                 ..NoiseShape::TICK
             },
             // Fingers rubbed over the skin.
@@ -343,12 +344,12 @@ pub(super) const SOFT_MACHINE: Definition = Definition {
             },
             beater: NoiseShape::NONE,
             tick: NoiseShape {
-                level: 28.0,
-                rises: 0.009,
-                falls: Some(0.06),
-                from: 150.0,
-                open: 0.9,
-                up_to: 900.0,
+                level: 32.0,
+                rises: 0.018,
+                falls: Some(0.08),
+                from: 160.0,
+                open: 1.0,
+                up_to: 460.0,
                 varies: 0.1,
                 ..NoiseShape::TICK
             },
@@ -402,8 +403,12 @@ const OF_THE_THUD: usize = PARTIALS / 2;
 /// The thud is tuned within the octave above this pitch: A1, 55 Hz.
 const LOWEST_THUD: Pitch = Pitch(33);
 
-/// The same for the tap: D4, 294 Hz.
-const LOWEST_TAP: Pitch = Pitch(62);
+/// The same for the tap: A3, 220 Hz.
+const LOWEST_TAP: Pitch = Pitch(57);
+
+/// Seconds in which a struck tap rises, whatever the low drum of its kit does. It answers that one
+/// and must not stand out from the mix as a knock.
+const TAP_RISES: f32 = 0.02;
 
 /// The partials of both struck drums, from their ratio, level and damping.
 const fn kit(thud: &[(f32, f32, f32)], tap: &[(f32, f32, f32)]) -> [Partial; PARTIALS] {
@@ -538,7 +543,11 @@ impl Instrument for Drums {
                 self.sweep(BEATER, note, profile);
             }
             Drum::Tap => {
-                self.strike(tap, LOWEST_TAP, note, profile, music);
+                let soft = Profile {
+                    attack: TAP_RISES,
+                    ..*profile
+                };
+                self.strike(tap, LOWEST_TAP, note, &soft, music);
                 self.sweep(TICK, note, profile);
             }
             Drum::Hat | Drum::EchoingHat => self.sweep(HAT, note, profile),
@@ -792,12 +801,12 @@ impl NoiseShape {
     };
     const TICK: Self = Self {
         source: 5,
-        level: 13.0,
-        rises: 0.007,
-        falls: Some(0.09),
-        from: 500.0,
-        open: 1.8,
-        up_to: 2000.0,
+        level: 19.0,
+        rises: 0.017,
+        falls: Some(0.11),
+        from: 350.0,
+        open: 1.2,
+        up_to: 1400.0,
         darkens: 0.0,
         varies: 0.3,
     };
@@ -1199,6 +1208,31 @@ mod tests {
                 has_pitch(id, drum),
                 "{id:?} {drum:?}: {tone} dB"
             );
+        }
+    }
+
+    #[test]
+    fn the_tap_is_no_knock() {
+        // Taps that got to half of their height within 5 ms, or had more above 1 kHz, were heard as
+        // wood or as a tom that distracts.
+        for (id, root) in KITS.into_iter().flat_map(|id| [(id, 0), (id, 7)]) {
+            let taps = [0.0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8, 2.1].map(|time| {
+                let mut player = player(id, PitchClass::D.up(root));
+                player.play(time);
+                player.strike(Tap.pitch().0, 72);
+                player.play(1.0)
+            });
+            let early = taps
+                .each_ref()
+                .map(|tap| tap.between(0.0, 0.005).peak() / tap.peak());
+            let early = early.iter().sum::<f32>() / early.len() as f32;
+            let shares = taps.each_ref().map(|tap| {
+                let power = power(tap);
+                power[bin(1000.0)..].iter().sum::<f64>() / power.iter().sum::<f64>()
+            });
+            let high = decibels(shares.iter().sum::<f64>() / shares.len() as f64);
+            println!("{id:?} on {root}: {early:.2} after 5 ms, {high:.0} dB above 1 kHz");
+            assert!(early < 0.3 && high < -9.0, "{id:?}: {early} {high}");
         }
     }
 

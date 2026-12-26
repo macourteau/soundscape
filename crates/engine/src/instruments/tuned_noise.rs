@@ -246,6 +246,7 @@ impl Instrument for TunedNoise {
             let pitch = Pitch(LOWEST.0 + index as u8);
             let presence = presences[index];
             let above = presences.get(index + 1).copied().unwrap_or(0.0);
+            let below = presences[(index + 11) % 12];
             if presence < ABSENT && !chord.contains(pitch.class()) {
                 // Emptied, so that it starts from silence when it returns.
                 *class = Class::default();
@@ -262,8 +263,13 @@ impl Instrument for TunedNoise {
                 let gain = array::from_fn(|band| {
                     let swell =
                         self.swells.gain(index * BANDS + band, profile.motion) * gusts[band];
-                    // In the lowest octave, tones a semitone apart beat 13 to 17 times a second.
-                    let clash = if width < 1.0 && band == 0 { above } else { 0.0 };
+                    // In the lowest octave, tones a semitone apart beat 12 to 17 times a second. Other
+                    // elements play both, so neither of the two is heard here.
+                    let clash = if width < 1.0 && band == 0 {
+                        above.max(below)
+                    } else {
+                        0.0
+                    };
                     let strength = partials[band].level * swell * presence * (1.0 - clash) * level;
                     strength * filter.gain(hertz[band] as f32)
                 });
@@ -357,9 +363,12 @@ mod tests {
             let points = (-6..=6).map(|step| heard.amplitude(hertz + f64::from(step) * 0.1));
             points.sum::<f32>()
         };
-        let [seventh, root] = [277.2, 293.7].map(level);
-        assert!(seventh < root * 0.03, "{seventh} {root}");
-        assert!(level(554.4) > root * 0.3, "it is heard an octave higher");
+        // The F sharp has no neighbour.
+        let [seventh, root, third] = [277.2, 293.7, 370.0].map(level);
+        assert!(seventh.max(root) < third * 0.03, "{seventh} {root} {third}");
+        for higher in [554.4, 587.3] {
+            assert!(level(higher) > third * 0.3, "{higher} Hz is heard");
+        }
     }
 
     #[test]

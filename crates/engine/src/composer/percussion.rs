@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    bass::{self, PATTERN, SECTION, VARIATION},
+    bass::{self, EIGHTH, PATTERN, SECTION, VARIATION},
     line::{Figure, Line, Planned, TICK, Tone},
     stage::Stage,
 };
@@ -34,9 +34,8 @@ const THIN: u64 = seconds(25);
 /// How many patterns are possible at one setting of the pulse.
 const CHOICES: usize = 4;
 
-/// Ticks in a bar, in an eighth note, which is the least between two strokes, and in a pattern.
+/// Ticks in a bar and in a pattern. Two strokes are at least an [`EIGHTH`] apart.
 const BAR: u64 = Transport::BAR / TICK;
-const EIGHTH: u64 = 6;
 const PATTERN_TICKS: usize = (PATTERN / TICK) as usize;
 
 /// Start in ticks, and the drum.
@@ -44,6 +43,9 @@ type Pattern = &'static [(u64, Drum)];
 
 /// From one brushed stroke to six strokes in two bars. The low drum plays on the first beat of a bar
 /// or halfway through it.
+///
+/// Where the tap plays, it does so halfway through both bars. In only one of them, or at another
+/// place in each, it sounds like a stroke off the beat and not like an answer to the low drum.
 const PATTERNS: [Pattern; 12] = [
     &[(24, Brush)],
     &[(0, Brush)],
@@ -51,18 +53,18 @@ const PATTERNS: [Pattern; 12] = [
     &[(0, Brush), (72, Brush)],
     &[(0, Thud), (72, Brush)],
     &[(0, Thud), (48, Thud), (72, Brush)],
-    &[(0, Thud), (24, Brush), (48, Thud), (72, Tap)],
-    &[(0, Thud), (24, Tap), (48, Thud), (84, Brush)],
-    &[(0, Thud), (24, Tap), (48, Thud), (72, Tap)],
-    &[(0, Thud), (24, Brush), (48, Thud), (60, Tap), (72, Brush)],
-    &[(0, Thud), (24, Tap), (48, Thud), (72, Thud), (84, Tap)],
+    &[(0, Thud), (24, Brush), (48, Thud), (72, Brush)],
+    &[(0, Thud), (24, Tap), (48, Thud), (72, Tap), (84, Brush)],
+    &[(0, Thud), (24, Tap), (36, Brush), (48, Thud), (72, Tap)],
+    &[(0, Thud), (24, Brush), (48, Thud), (60, Brush), (72, Brush)],
+    &[(0, Thud), (24, Tap), (48, Thud), (60, Brush), (72, Tap)],
     &[
         (0, Thud),
         (24, Tap),
-        (36, Tap),
+        (36, Brush),
         (48, Thud),
-        (72, Brush),
-        (84, Tap),
+        (72, Tap),
+        (84, Brush),
     ],
 ];
 
@@ -84,7 +86,7 @@ const WITH_HATS: [Pattern; 6] = [
         (42, Hat),
         (48, Thud),
         (66, Hat),
-        (72, Tap),
+        (72, Brush),
     ],
     &[
         (0, Thud),
@@ -101,7 +103,7 @@ const WITH_HATS: [Pattern; 6] = [
         (24, Tap),
         (42, Hat),
         (48, Thud),
-        (66, Hat),
+        (72, Tap),
         (90, Hat),
     ],
 ];
@@ -251,7 +253,7 @@ impl Percussion {
         }
         let is_thin = stage.cast.stretches().is_thin(stage.now.time());
         let position = stage.now.position();
-        let mut strokes = write(repeat, stage.controls, stage.chance);
+        let mut strokes = write(repeat, is_thin, stage.controls, stage.chance);
         if before.is_none_or(|(before, _)| before != repeat) {
             let cymbals = write_cymbals(repeat, is_thin, stage);
             self.cymbals.set(rest_of(cymbals, position, false));
@@ -319,8 +321,8 @@ fn write_cymbals(repeat: u64, is_thin: bool, stage: &Stage<'_>) -> Figure {
     figure
 }
 
-/// The strokes of the drums in one repeat.
-fn write(repeat: u64, controls: MusicalControls<'_>, chance: Chance) -> Figure {
+/// The strokes of the drums in one repeat. If it is thin, only the first of them will be heard.
+fn write(repeat: u64, is_thin: bool, controls: MusicalControls<'_>, chance: Chance) -> Figure {
     let choose = |slot, purpose, count| chance.choose(Element::Percussion, slot, purpose, count);
     let bass = bass::rhythm(repeat, controls, chance);
     // Some notes of the bass divide a bar in three. Other strokes would play against that.
@@ -343,16 +345,26 @@ fn write(repeat: u64, controls: MusicalControls<'_>, chance: Chance) -> Figure {
         patterns[sparsest + choose(section, "pattern", CHOICES as u32) as usize]
     };
 
+    // One of its strokes would be left out otherwise. The other one would then be alone.
+    let has_tap = !is_thin && bass::is_even(repeat, controls, chance);
     let mut strokes = [None; PATTERN_TICKS];
     for &(start, drum) in pattern {
-        strokes[start as usize] = Some(drum);
+        strokes[start as usize] = Some(match drum {
+            Tap if !has_tap => Brush,
+            _ => drum,
+        });
     }
-    if !echoes && let Some(&(last, drum)) = pattern.last().filter(|(_, drum)| *drum != Thud) {
-        strokes[last as usize] = match (choose(repeat / VARIATION, "variation", 5), drum) {
-            (0, _) if pattern.len() > 1 => None,
-            (1, Tap) => Some(Brush),
-            _ => Some(drum),
-        };
+    // The low drum and the tap carry the beat. What plays around them may stay away.
+    let mut others = pattern
+        .iter()
+        .rev()
+        .filter(|(_, d)| !matches!(d, Thud | Tap));
+    if !echoes
+        && pattern.len() > 1
+        && let Some(&(last, _)) = others.next()
+        && choose(repeat / VARIATION, "variation", 5) == 0
+    {
+        strokes[last as usize] = None;
     }
     // The low drum joins the bass on one of its notes between the beats that both have anyway.
     let has_thud = pattern.iter().any(|&(_, drum)| drum == Thud);
@@ -420,7 +432,7 @@ mod tests {
         let controls = controls.musical(Course::Free);
         let chance = Chance::new(1);
         let strokes = |repeat| -> Strokes {
-            let strokes = write(repeat, controls, chance).into_iter().flatten();
+            let strokes = write(repeat, false, controls, chance).into_iter().flatten();
             let drum = |stroke: Planned| match stroke.tone {
                 Tone::Drum(drum) => ((stroke.start - repeat * PATTERN) / TICK, drum),
                 tone => panic!("{tone:?} is no drum"),

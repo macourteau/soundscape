@@ -42,6 +42,7 @@ const INSTRUMENTS: Record<InstrumentId, readonly [SoundElement, string]> = {
   slowAnalogue: ['bass', 'Slow analogue'],
   feltPiano: ['leads', 'Felt piano'],
   upright: ['bass', 'Upright'],
+  softUpright: ['bass', 'Soft upright'],
   softStrings: ['pads', 'Soft strings'],
   breathFlutes: ['pads', 'Breath flutes'],
   rubbedBowl: ['drone', 'Rubbed bowl'],

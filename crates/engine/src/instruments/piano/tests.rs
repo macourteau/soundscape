@@ -8,7 +8,7 @@ use crate::{
     echo::ShortEcho,
     element::Element,
     harmony::{Chord, PitchClass},
-    test_sound::{Recording, each, spectrum},
+    test_sound::{Recording, each, spectrum, steepest_step},
     time::Tempo,
     transport::Transport,
 };
@@ -177,6 +177,45 @@ fn grand_piano_fades_like_a_real_one() {
             .map(|(ours, real)| (ours - real).abs());
         let mean = away.sum::<f32>() / times.len() as f32;
         assert!(mean < 5.0, "{pitch}: {ours:?}");
+    }
+}
+
+#[test]
+fn upper_partials_of_the_grand_piano_last_as_long_as_the_note() {
+    /// Decibels that the second to the seventh partial have lost after 1 and after 2 seconds, since
+    /// 0.15 seconds after the strike: medians of 16 keys of a Steinway B from C4 to G5, played mf.
+    const MEASURED: [[f32; 2]; 6] = [
+        [12.8, 21.6],
+        [14.5, 20.3],
+        [15.3, 24.8],
+        [16.2, 25.1],
+        [17.0, 27.6],
+        [17.3, 24.1],
+    ];
+    let keys = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77];
+    let falls = keys.map(|key| {
+        let mut player = player(InstrumentId::GrandPiano);
+        player.strike(key, 100);
+        let heard = player.play(2.1);
+        let partials = partials(Pitch(key), &player.profile, &player.music);
+        [1, 2, 3, 4, 5, 6].map(|index| {
+            let level = |at: f32| {
+                let part = heard.between(at - 0.05, at + 0.05);
+                decibels(part.amplitude(partials[index]))
+            };
+            [1.0, 2.0].map(|at| level(0.15) - level(at))
+        })
+    });
+    for (index, measured) in MEASURED.into_iter().enumerate() {
+        let ours = [0, 1].map(|time| {
+            let mut falls = falls.map(|partials| partials[index][time]);
+            falls.sort_by(f32::total_cmp);
+            falls[keys.len() / 2]
+        });
+        println!("{}: {ours:.1?}, measured {measured:.1?}", index + 2);
+        for (ours, measured) in ours.into_iter().zip(measured) {
+            assert!((ours - measured).abs() < 6.0, "{}: {ours}", index + 2);
+        }
     }
 }
 
@@ -438,6 +477,40 @@ fn knock_does_not_click_ahead_of_a_dark_note() {
                 assert!(contrast < 2.0, "{id:?} {brightness} {pitch}: {contrast}");
             }
         }
+    });
+}
+
+#[test]
+fn knock_comes_with_the_note_and_lasts_for_a_moment() {
+    each(PIANOS, |id| {
+        // Everything is added up, so what the knock adds to a note is the knock.
+        let [with, without] = [1.0, 0.0].map(|share| {
+            let mut player = player(id);
+            player.profile.case.knock *= share;
+            player.strike(72, 100);
+            player.play(0.2)
+        });
+        let mut knock = with.clone();
+        for (sample, note) in knock.left.iter_mut().zip(&without.left) {
+            *sample -= note;
+        }
+        // The note is at half of its height after about 4 ms. A click ahead of it would be the
+        // steepest part of the whole sound.
+        let ahead = steepest_step(&with.left[..96]) / with.steepest();
+        println!("{id:?}: {ahead:.2} of the steepest step in the first 2 ms");
+        assert!(ahead < 0.35, "{id:?}: {ahead}");
+
+        // In recordings the noise between the partials of notes above B4 falls by about 10 dB
+        // from the strike to 50 ms later between 1 and 4 kHz, and by about 20 to 120 ms later.
+        let highs = |at: f32| {
+            let part = knock.between(at, at + 0.02);
+            let power: f32 = part.left.iter().map(|sample| sample * sample).sum();
+            10.0 * power.log10() + part.share(1000.0, 4000.0)
+        };
+        let falls = [0.05, 0.12].map(|at| highs(0.0) - highs(at));
+        println!("{id:?}: the highs fall by {falls:.0?} dB");
+        assert!((8.0..25.0).contains(&falls[0]), "{id:?}: {falls:?}");
+        assert!((20.0..50.0).contains(&falls[1]), "{id:?}: {falls:?}");
     });
 }
 

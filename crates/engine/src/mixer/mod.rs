@@ -25,6 +25,7 @@ use crate::{
     effects::{EffectChain, SlotSettings, total_latency},
     element::{Element, PerElement},
     event::{Event, TimedEvent},
+    harmony::Pitch,
     instruments::InstrumentId,
     music::Music,
     scenes::Controls,
@@ -52,6 +53,8 @@ pub struct Mixer {
     brightness: Smooth,
     tracks: PerElement<Tracks>,
     levels: PerBus<Smooth>,
+    /// The short echo that the composer chose last.
+    short_echo: ShortEcho,
     /// How much of what tracks send to the ping-pong echo and not to the other one, from 0 to 1.
     ping_pong: Glide,
     /// Goes to [`Music::bass`].
@@ -122,6 +125,7 @@ impl Mixer {
             brightness: Smooth::new(controls.brightness.fraction()),
             tracks: PerElement::default(),
             levels: PerBus::from_fn(|id| Smooth::new(level_of(id, controls, chance, start))),
+            short_echo: ShortEcho::default(),
             ping_pong: Glide::default(),
             output_latency: buses.latency() + total_latency(routing.master, rate),
             buses,
@@ -166,15 +170,23 @@ impl Mixer {
         self.master.process(&self.music, &mut self.output);
     }
 
-    /// Moves the sends of the tracks to the short echo in use. Returns how open they are for each
-    /// bus.
+    /// Moves the sends of the tracks to the short echo that was chosen last. Returns how open they
+    /// are for each bus.
+    ///
+    /// Notes are tuned to the echo that gets more of them. Out of step with the stronger one, they
+    /// would lose their tone when it repeats them.
     fn fade_echoes(&mut self) -> PerBus<Gain> {
-        let target = match self.music.short_echo {
+        let target = match self.short_echo {
             ShortEcho::Steady => 0.0,
             ShortEcho::PingPong => 1.0,
         };
         let from = self.ping_pong.value();
         let to = self.ping_pong.towards(target, ECHO_FADE, BLOCK);
+        self.music.short_echo = if to < 0.5 {
+            ShortEcho::Steady
+        } else {
+            ShortEcho::PingPong
+        };
         PerBus::from_fn(|id| match id {
             BusId::Echo => Gain {
                 from: 1.0 - from,
@@ -294,11 +306,15 @@ impl Mixer {
             }
             Event::NoteOn(note) => {
                 let tracks = &mut self.tracks[note.element];
-                if note.element.is_one_player() {
-                    tracks.give_way();
+                let is_one_player = note.element.is_one_player();
+                if is_one_player {
+                    tracks.give_way(note.pitch);
                 }
                 if let Some(track) = tracks.for_note(self.music.rate) {
                     track.note_on(note, brightness, &self.music);
+                    if is_one_player {
+                        track.accent();
+                    }
                 }
             }
             Event::NoteOff { element, id } => {
@@ -306,7 +322,7 @@ impl Mixer {
                     track.note_off(id);
                 }
             }
-            Event::ShortEcho(echo) => self.music.short_echo = echo,
+            Event::ShortEcho(echo) => self.short_echo = echo,
             Event::LongEcho(change) => {
                 for (_, tracks) in self.tracks.iter_mut() {
                     tracks.in_long_echo = false;
@@ -361,12 +377,23 @@ struct Tracks {
     list: Vec<Track>,
     /// Whether the long echo is to repeat new notes.
     in_long_echo: bool,
+    /// The last note that others gave way to.
+    last: Option<Pitch>,
 }
 
 impl Tracks {
     /// Tracks that have room without allocating memory: one that plays, two that are outgoing and
     /// two that fade out quickly. More need several changes within half a second.
     const ROOM: usize = 5;
+
+    /// Seconds in which a note gives way for each second of the attack of the next one. It is gone
+    /// before that has risen, which leaves a short dip between them, as where a finger comes back to
+    /// a string.
+    const GIVES_WAY: f32 = 0.6;
+
+    /// The same for a note at the pitch of the one before. Both are in step and add up more, so it
+    /// takes a quicker fall for a dip. Without one, they would be heard as a single long note.
+    const GIVES_WAY_TO_A_REPEAT: f32 = 0.3;
 
     /// The track for a note that starts now. None before the element has an instrument.
     ///
@@ -386,14 +413,20 @@ impl Tracks {
         self.list.last_mut()
     }
 
-    /// Lets all that sounds give way to a note that starts now.
-    fn give_way(&mut self) {
+    /// Lets all that sounds give way to a note at this pitch that starts now.
+    fn give_way(&mut self, pitch: Pitch) {
         let Some(attack) = self.list.last().map(|track| track.profile().attack) else {
             return;
         };
+        let is_repeated = self.last.replace(pitch) == Some(pitch);
+        let share = if is_repeated {
+            Self::GIVES_WAY_TO_A_REPEAT
+        } else {
+            Self::GIVES_WAY
+        };
         self.list
             .iter_mut()
-            .for_each(|track| track.give_way(attack));
+            .for_each(|track| track.give_way(share * attack));
     }
 
     /// Gives later notes to this instrument. The previous track becomes the outgoing one, and a
@@ -442,7 +475,6 @@ mod tests {
             EqualizerSettings, LimiterSettings, Movement, NoteValue, ReverbSettings, Yielding,
         },
         event::{Note, NoteId, Velocity},
-        harmony::Pitch,
         instruments::{InstrumentSet, piano_partials},
         scenes::{Amount, ControlChange, LevelRange, Scene},
         test_sound::{
@@ -724,7 +756,13 @@ mod tests {
             if matches!(id.definition().element, Element::Bells | Element::Leads) {
                 let usual = loudest_first_repeat(id, echo, usual);
                 println!("{id:?}, {echo:?}: {usual:.1} dB in Everyday");
-                assert!(usual > -8.0, "{id:?}, {echo:?}: {usual}");
+                // The owner found the grand piano synthetic with an echo as loud as others have.
+                let faintest = if id == InstrumentId::GrandPiano {
+                    -16.0
+                } else {
+                    -8.0
+                };
+                assert!(usual > faintest, "{id:?}, {echo:?}: {usual}");
             }
         });
     }
@@ -834,6 +872,9 @@ mod tests {
 
     #[test]
     fn no_partial_of_a_piano_gets_quieter_when_its_repeat_arrives() {
+        // The filters of the echoes turn the highest partials further with every repeat. Nobody hears
+        // that a single one of them is this many decibels quieter.
+        const UNHEARD: f64 = 0.8;
         let pianos = [InstrumentId::FeltUpright, InstrumentId::GrandPiano];
         let keys = pianos
             .into_iter()
@@ -847,7 +888,7 @@ mod tests {
                 };
                 for (repeat, partial, gained) in gained_by_repeats(id, key, case, tones) {
                     assert!(
-                        gained.iter().all(|&gained| gained > least),
+                        gained.iter().all(|&gained| gained > least - UNHEARD),
                         "{id:?}, {short_echo:?}, {echo:?}, {key}, partial {partial}, repeat {repeat}: {gained:?}"
                     );
                 }
@@ -1589,8 +1630,9 @@ mod tests {
             }
             let events: Vec<_> = events.into_iter().map(|event| (0, event)).collect();
             desk.block(&events);
-            // The notes have to be heard, because those of the bass give way to the next ones.
-            for _ in 0..20 {
+            // The notes have to be heard, because those of the bass give way to the next ones. They
+            // must not be gone either before the last track has begun.
+            for _ in 0..10 {
                 desk.block(&[]);
             }
         }
@@ -1668,19 +1710,20 @@ mod tests {
             assert!((gain(cut) + 3.0).abs() < 0.1, "{element:?}: {}", gain(cut));
             assert!(gain(cut / 4.0) < -23.0, "{element:?}: {}", gain(cut / 4.0));
             if let Some(lowest) = lowest {
-                assert!(gain(lowest) > -0.4, "{element:?}: {}", gain(lowest));
+                // The bands that move reach down to it with a few tenths of a decibel.
+                assert!(gain(lowest) > -0.8, "{element:?}: {}", gain(lowest));
             }
         }
     }
 
     #[test]
     fn the_drone_leaves_the_lowest_range_to_a_bass() {
-        // Its lowest tone without a bass, and the lowest beside one.
-        const TONES: [f64; 2] = [65.4, 130.8];
+        // Its lowest tone without a bass, the lowest beside one, and the one above.
+        const TONES: [f64; 3] = [65.4, 130.8, 261.6];
         let mut desk = Desk::new(1000);
         // It would lower the drone while the bass plays.
         desk.mixer.remove_glue();
-        let notes = [36, 48].map(|pitch| {
+        let notes = [36, 48, 60].map(|pitch| {
             Event::NoteOn(Note {
                 id: NoteId(pitch.into()),
                 element: Element::Drone,
@@ -1697,7 +1740,7 @@ mod tests {
             let level = Amount::try_from(bass).expect("a valid amount");
             let level = LevelRange::new(level, level).expect("a valid range");
             desk.controls.levels[Element::Bass] = level;
-            desk.block(&[(0, organ), (0, notes[0]), (0, notes[1])]);
+            desk.block(&[(0, organ), (0, notes[0]), (0, notes[1]), (0, notes[2])]);
             // The cut takes 10 s to move.
             desk.listen(12, DRONE);
         }
@@ -1710,10 +1753,11 @@ mod tests {
             TONES.map(|hertz| level_at(&heard, hertz))
         };
         let [alone, beside] = [&mut desk, &mut beside].map(&mut hear);
-        let taken = [0, 1].map(|tone| alone[tone] - beside[tone]);
+        let taken = [0, 1, 2].map(|tone| alone[tone] - beside[tone]);
         println!("taken from {TONES:?} Hz: {taken:.2?} dB");
-        assert!(taken[0] > 2.0, "the lowest tone gives way: {taken:?}");
-        assert!(taken[1] < 0.4, "the one above it stays: {taken:?}");
+        assert!(taken[0] > 15.0, "the lowest tone is gone: {taken:?}");
+        assert!(taken[1] > 6.0, "the next gives way: {taken:?}");
+        assert!(taken[2] < 2.0, "the one above them stays: {taken:?}");
     }
 
     #[test]

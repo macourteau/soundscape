@@ -165,13 +165,13 @@ pub(super) const FELT_PIANO: Definition = Definition {
 pub(super) const SOFT_TINES: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.158,
+        level: 0.143,
         attack: 0.016,
         partials: ringing(&[
             (1.0, 1.0, 0.95),
             (2.0, 0.1, 1.5),
-            (7.0, 0.4, 6.0),
-            (8.0, 0.2, 7.0),
+            (7.0, 0.5, 6.0),
+            (8.0, 0.25, 7.0),
         ]),
         detune: 0.4,
         cutoff: 2000.0,
@@ -229,7 +229,7 @@ pub(super) const HOLLOW_HARP: Definition = Definition {
 pub(super) const HOLLOW_GLIDE: Definition = Definition {
     element: Element::Leads,
     profile: Profile {
-        level: 0.108,
+        level: 0.091,
         attack: 0.3,
         decay: 4.0,
         sustain: 0.65,
@@ -247,7 +247,7 @@ pub(super) const HOLLOW_GLIDE: Definition = Definition {
         cutoff: 1600.0,
         resonance: 1.0,
         motion_time: 14.0,
-        width: 0.15,
+        width: 0.08,
         reverb_send: 0.55,
         echo_send: 0.4,
         ..Profile::PLAIN
@@ -300,7 +300,7 @@ pub(super) const GRAND_PIANO: Definition = Definition {
         cutoff: 3000.0,
         width: 0.9,
         reverb_send: 0.45,
-        echo_send: 0.35,
+        echo_send: 0.12,
         ..Profile::PLAIN
     },
     drift: STRUCK,

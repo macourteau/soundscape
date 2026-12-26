@@ -11,9 +11,11 @@ use crate::{
     effects::{EffectSettings, LimiterSettings},
     element::Element,
     event::Event,
+    harmony::{Chord, HarmonicPlan, PitchClass},
     instruments::InstrumentId,
     scenes::Scene,
     test_sound::{Recording, noise, run},
+    time::{SampleTime, seconds},
 };
 
 /// Real sound of every element.
@@ -36,10 +38,16 @@ fn sine(hertz: f64, second: f64) -> f64 {
 
 /// A stretch in which an element has made this sound and nothing else is heard.
 fn stretch(element: Element, dry: &Recording, heard: &Recording) -> Stretch {
+    in_room(element, [dry, heard, heard])
+}
+
+/// The same with a reverb: without echoes, with them and with the reverb as well.
+fn in_room(element: Element, [dry, echoed, heard]: [&Recording; 3]) -> Stretch {
     let part = Part {
         element,
         dry: dry.clone(),
         heard: heard.clone(),
+        echoed: echoed.clone(),
         halves: None,
     };
     let doubled = |side: &[f32]| side.iter().map(|sample| sample * 2.0).collect();
@@ -126,7 +134,7 @@ fn beating_and_noisy_tones_trill_and_slow_or_single_moves_do_not() {
     assert_passes(Kind::Trill, &alone(Element::TunedNoise, &around(0.1)));
 
     // The breath of a flute, 14 dB below its tone in 50 Hz, wavers by itself. It does not hide a beat.
-    let breathy = |share: f64| {
+    let breathy = |share: f64, air: f64| {
         let [mut slow, mut turned] = [0.0; 2];
         let mut samples = hiss.left.iter().zip(&hiss.right);
         sound(9.9, |s| {
@@ -134,19 +142,47 @@ fn beating_and_noisy_tones_trill_and_slow_or_single_moves_do_not() {
             slow += (f64::from(next) - slow) * 0.0033;
             turned += (f64::from(other) - turned) * 0.0033;
             let breath = slow * sine(734.2, s) + turned * sine(734.2, s + 0.25 / 734.2);
-            both(0.1 * (sine(734.2, s) + share * sine(740.0, s) + 6.0 * breath))
+            both(0.1 * (sine(734.2, s) + share * sine(740.0, s) + air * breath))
         })
     };
-    assert_passes(Kind::Trill, &alone(Element::Pads, &breathy(0.0)));
+    assert_passes(Kind::Trill, &alone(Element::Pads, &breathy(0.0, 6.0)));
     assert_flags(
         Kind::Trill,
-        &alone(Element::Pads, &breathy(0.6)),
+        &alone(Element::Pads, &breathy(0.6, 6.0)),
         Some(734.2),
+    );
+    // The tones of tuned noise may be mostly breath.
+    assert_passes(
+        Kind::Trill,
+        &alone(Element::TunedNoise, &breathy(0.0, 40.0)),
     );
 }
 
 #[test]
-fn an_echo_that_cancels_its_note_is_found() {
+fn tones_a_semitone_or_less_apart_trill_and_tones_farther_apart_are_two() {
+    let pair = |[tone, other]: [f64; 2], share: f64| {
+        let heard = sound(10.0, |s| {
+            [0.1 * (sine(tone, s) + share * sine(other, s)); 2]
+        });
+        alone(Element::Pads, &heard)
+    };
+    // The octaves of D, and the seventh harmonic of E below them.
+    let seventh = pair([1174.7, 1153.7], 0.3);
+    assert_flags(Kind::Trill, &seventh, Some(1174.7));
+    let found = most(Kind::Trill, &seventh);
+    assert!((found.rate.expect("a rate") - 21.0).abs() < 0.5, "{found}");
+    assert!((found.amount - 0.3).abs() < 0.03, "{found}");
+    // C sharp and D in the middle range.
+    assert_flags(Kind::Trill, &pair([277.2, 293.7], 0.3), Some(277.2));
+
+    // D and E in the low range, D and E flat above it, and a faint seventh.
+    assert_passes(Kind::Trill, &pair([146.8, 164.8], 0.5));
+    assert_passes(Kind::Trill, &pair([587.3, 622.3], 0.5));
+    assert_passes(Kind::Trill, &pair([1174.7, 1153.7], 0.08));
+}
+
+#[test]
+fn an_echo_or_a_room_that_cancels_its_note_is_found() {
     // A bell that rings for seconds, and its repeat after half a second.
     let bell = |second: f64| {
         let ringing = if second < 0.0 {
@@ -171,6 +207,18 @@ fn an_echo_that_cancels_its_note_is_found() {
     assert_passes(Kind::Cancelled, &with_echo(0.0));
     // The bell itself falls by 9 dB a second.
     assert_passes(Kind::Dropped, &cancelled);
+
+    // A reverb that takes 0.8 of the bell from both ears, or from one.
+    let with_room = |shares: [f64; 2]| {
+        let heard = sound(8.0, |s| {
+            let arrived = ((s - 3.0) * 50.0).clamp(0.0, 1.0);
+            shares.map(|share| bell(s - 2.0) * (1.0 - share * arrived))
+        });
+        in_room(Element::Bells, [&dry, &dry, &heard])
+    };
+    assert_flags(Kind::CancelledInRoom, &with_room([0.8; 2]), Some(1000.0));
+    assert_passes(Kind::CancelledInRoom, &with_room([0.8, 0.0]));
+    assert_passes(Kind::Cancelled, &with_room([0.8; 2]));
 }
 
 #[test]
@@ -191,6 +239,40 @@ fn a_tone_that_breaks_off_is_found() {
 }
 
 #[test]
+fn a_piano_may_be_damped_when_the_chord_changes() {
+    // With F and without it. Both have the G that rings beside it.
+    let [with, without] = [5, 4].map(|other| Chord::new(PitchClass::C, &[other, 7]));
+    let notes = [(1.0, 1.5, 65), (1.6, 2.0, 67)];
+    let change_to = |chord| {
+        let end = SampleTime(seconds(8));
+        let controls = Scene::Everyday.controls();
+        let plan = HarmonicPlan {
+            key: controls.key,
+            mode: controls.mode,
+            chord,
+            chord_ends: end,
+            next: chord,
+            next_ends: end,
+        };
+        Passage::new(Scene::Everyday, with, 8)
+            .with(InstrumentId::FeltUpright, 600, notes)
+            .and(4.0, Event::Harmony(plan))
+            .play()
+    };
+    assert_passes(Kind::Dropped, &change_to(without));
+
+    // The same fall where the note stays in the harmony.
+    let mut broken = change_to(with);
+    assert_passes(Kind::Dropped, &broken);
+    let Recording { left, right } = &mut broken.parts[0].dry;
+    for side in [left, right] {
+        let end = 4 * SAMPLE_RATE as usize;
+        side[end..].iter_mut().for_each(|sample| *sample *= 0.2);
+    }
+    assert_flags(Kind::Dropped, &broken, None);
+}
+
+#[test]
 fn notes_that_pile_up_are_found() {
     use super::overlap::overlap;
     // The second note begins at 4 seconds, and the first one ends then, slowly or quickly.
@@ -203,7 +285,7 @@ fn notes_that_pile_up_are_found() {
         let (first, second) = (first(release), second(pitch));
         let halves = [sound(8.0, first), sound(8.0, second)];
         let all = sound(8.0, |s| [first(s)[0] + second(s)[0]; 2]);
-        let found = overlap(&all, &halves, 4.0).expect("time before it");
+        let found = overlap(&all, &halves, 4.0, 8.0).expect("time before it");
         println!("{release} s, {pitch} Hz: {found:?}");
         found.excess.min(found.rise - 1.0)
     };
@@ -218,11 +300,34 @@ fn notes_that_pile_up_are_found() {
     let coming = |s: f64| [0.1 * at(s) * sine(55.0, s); 2];
     let both = sound(8.0, |s| [leaving(s)[0] + coming(s)[0]; 2]);
     let halves = [sound(8.0, leaving), sound(8.0, coming)];
-    let found = overlap(&both, &halves, 4.0).expect("time before it");
+    let found = overlap(&both, &halves, 4.0, 8.0).expect("time before it");
     assert!(
         found.rise > 4.0 && found.excess < 0.5,
         "a single note does the same: {found:?}"
     );
+
+    // A note that has 1.4 times its own strength among the others, long after the one before.
+    let gone = sound(8.0, |s| {
+        [0.1 * (3.0 - s).clamp(0.0, 1.0) * sine(55.0, s); 2]
+    });
+    let louder = sound(8.0, |s| [1.4 * coming(s)[0]; 2]);
+    let halves = [gone, sound(8.0, coming)];
+    let found = overlap(&louder, &halves, 4.0, 8.0).expect("time before it");
+    assert!(found.excess < 0.5, "nothing else is heard: {found:?}");
+
+    // A drone that takes 3 seconds to rise where another one leaves.
+    let slowly = |s: f64| ((s - 4.0) / 3.0).clamp(0.0, 1.0);
+    let leaving = |s: f64| [0.05 * (1.0 - slowly(s)) * sine(110.0, s); 2];
+    let coming = |s: f64| [0.1 * slowly(s) * sine(110.0, s); 2];
+    let both = sound(8.0, |s| [leaving(s)[0] + coming(s)[0]; 2]);
+    let halves = [sound(8.0, leaving), sound(8.0, coming)];
+    let found = overlap(&both, &halves, 4.0, 8.0).expect("time before it");
+    assert!(found.excess < 0.5, "it only rises: {found:?}");
+    // If it is not heard for that long, nobody knows how loud it is by itself.
+    let cut = |heard: &Recording| heard.samples(0..6 * SAMPLE_RATE as usize);
+    let (both, halves) = (cut(&both), halves.each_ref().map(cut));
+    assert!(overlap(&both, &halves, 4.0, f64::MAX).is_none());
+    assert!(overlap(&both, &halves, 4.0, 5.0).is_some());
 }
 
 #[test]
@@ -316,6 +421,23 @@ fn sound_that_only_two_speakers_have_is_found() {
     };
     assert_flags(Kind::ToneLostInMono, &second(-1.0), Some(440.0));
     assert_passes(Kind::ToneLostInMono, &second(1.0));
+
+    // Bells whose sides are opposite, and one stroke, which can be so by chance in a reverb.
+    let strokes = |count: f64| {
+        let heard = sound(12.0, |s| {
+            let since = if s < 2.0 * count {
+                s % 2.0
+            } else {
+                s - 2.0 * (count - 1.0)
+            };
+            let tone = 0.1 * (-3.0 * since).exp() * sine(880.0, s);
+            [tone, -0.5 * tone]
+        });
+        alone(Element::Bells, &heard)
+    };
+    assert_flags(Kind::OctaveLostInMono, &strokes(6.0), None);
+    let one = measure(&strokes(1.0));
+    assert!(one.iter().all(|found| found.kind != Kind::OctaveLostInMono));
 }
 
 #[test]

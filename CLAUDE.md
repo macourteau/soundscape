@@ -8,6 +8,7 @@ A web page that generates endless ambient music. A Rust engine runs as WASM in t
 
 - `docs/feature-set.md`: what the product does.
 - `docs/ux-design.md`: how the page looks and behaves.
+- `docs/working-on-the-sound.md`: start here to change how it sounds. What it should sound like, where to change what, how to compare versions, and what the tests protect.
 - `docs/design/2026-12-23-sound-engine.md`: the engine, with smaller choices in its `.decisions.md` file. Code that has to depart from the design changes the design first, with the owner's agreement.
 
 ## Rules that are easy to break
@@ -32,4 +33,4 @@ actionlint
 
 ## Commits and pull requests
 
-Nothing is committed to `main` directly: every change goes through a pull request, which becomes one commit with the title as its subject and the description as its body. Its title has a conventional prefix (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`). Every merge that passes CI publishes the page. The command-line program is released once a day if it has changed, in a version that the prefixes decide, with the titles as release notes: see `docs/releasing.md`. No AI attribution in commits, pull requests, code or docs.
+Nothing is committed to `main` directly: every change goes through a pull request, which becomes one commit with the title as its subject and the description as its body. Its title has a conventional prefix (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `ci:`). Every merge that passes CI publishes the page. The command-line program is released once a day if it has changed, in a version that the prefixes decide, with the titles as release notes: see `docs/releasing.md`.

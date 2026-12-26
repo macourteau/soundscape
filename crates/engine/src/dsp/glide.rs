@@ -1,3 +1,5 @@
+use std::f32::consts::E;
+
 use serde::{Deserialize, Serialize};
 
 use crate::audio::{SAMPLE_RATE, flush};
@@ -25,6 +27,13 @@ impl Glide {
 
     pub(crate) const fn value(self) -> f32 {
         self.value
+    }
+
+    /// Pushes a value that then moves [`towards`](Self::towards) its target in the same `seconds`.
+    /// From rest, it gets this far from there, and has made most of the way back after half of them.
+    pub(crate) fn push(&mut self, distance: f32, seconds: f32) {
+        let rate = TO_99 / (seconds * SAMPLE_RATE as f32);
+        self.speed += E * distance * rate;
     }
 
     /// Changes the present speed, all but a share of it, to that of an even fall. With
@@ -61,6 +70,17 @@ mod tests {
         assert!(path[4] < 0.05, "a gentle start: {}", path[4]);
         assert!((path[99] - 0.99).abs() < 1e-3, "{}", path[99]);
         assert!(path.is_sorted() && path[199] <= 1.0);
+    }
+
+    #[test]
+    fn pushed_from_rest_it_goes_as_far_as_it_should_and_comes_back() {
+        let mut glide = Glide::default();
+        glide.push(0.8, 0.5);
+        let step = SAMPLE_RATE as usize / 1000;
+        let path: Vec<_> = (0..500).map(|_| glide.towards(0.0, 0.5, step)).collect();
+        let highest = path.iter().copied().fold(0.0, f32::max);
+        assert!((highest - 0.8).abs() < 1e-3, "{highest}");
+        assert!(path[250] < 0.3 && path[499] < 0.02, "{}", path[499]);
     }
 
     #[test]

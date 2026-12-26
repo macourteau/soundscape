@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    audio::{BLOCK, Rate, SAMPLE_RATE},
+    audio::{BLOCK, Gain, Rate, SAMPLE_RATE},
     chance::Chance,
     element::Element,
     engine::Engine,
@@ -18,7 +18,7 @@ use crate::{
     mixer::{BusId, Mixer},
     scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
     test_sound::Recording,
-    time::{SampleTime, seconds},
+    time::{SampleTime, Tempo, seconds},
     transport::Transport,
 };
 
@@ -162,6 +162,19 @@ impl Passage {
                 event,
             }));
         }
+        self
+    }
+
+    /// The same at another tempo, in thousandths of a beat per minute.
+    pub(super) fn at_tempo(mut self, tempo: u32) -> Self {
+        self.controls.tempo = Tempo::try_from(tempo).expect("a valid tempo");
+        self
+    }
+
+    /// The same with something else that happens after some seconds.
+    pub(super) fn and(mut self, at: f64, event: Event) -> Self {
+        let time = SampleTime((at * f64::from(SAMPLE_RATE)) as u64);
+        self.events.push(TimedEvent { time, event });
         self
     }
 
@@ -322,7 +335,7 @@ impl Score {
         let half = || Mixer::without_shared_effects(self.chance, &self.controls, self.joined);
         let holds = matches!(element, Element::Bass | Element::Drone | Element::Pads);
         let mut halves = holds.then(|| vec![half(), half()]);
-        let mut recordings = [const { Recording::EMPTY }; 4];
+        let mut recordings = [const { Recording::EMPTY }; 5];
         let mut onsets = 0;
         let mut latest = self.joined;
         for bar in &self.bars {
@@ -334,6 +347,9 @@ impl Score {
             mixer.render(bar.now, &events, &bar.controls);
             recordings[0].push(mixer.stem(BusId::Element(element)));
             recordings[1].push(mixer.mix());
+            let mut echoed = mixer.mix().clone();
+            echoed.add(mixer.stem(BusId::Reverb), Gain::constant(-1.0));
+            recordings[2].push(&echoed);
             let Some(halves) = &mut halves else { continue };
             let mut split = [const { Vec::new() }; 2];
             for timed in events {
@@ -350,18 +366,19 @@ impl Score {
                     }
                 }
             }
-            let halves = halves.iter_mut().zip(&split).zip(&mut recordings[2..]);
+            let halves = halves.iter_mut().zip(&split).zip(&mut recordings[3..]);
             for ((half, events), recording) in halves {
                 half.render(bar.now, events, &bar.controls);
                 recording.push(half.stem(BusId::Element(element)));
             }
         }
-        let [dry, wet, one, other] = recordings;
+        let [dry, wet, echoed, one, other] = recordings;
         let cut = |recording: Recording| recording.samples(self.heard[0].clone());
         Part {
             element,
             dry: cut(dry),
             heard: cut(wet),
+            echoed: cut(echoed),
             halves: holds.then(|| [one, other].map(cut)),
         }
     }
@@ -403,6 +420,8 @@ pub(super) struct Part {
     pub(super) dry: Recording,
     /// With them.
     pub(super) heard: Recording,
+    /// With its echoes and without its reverb.
+    pub(super) echoed: Recording,
     /// Without them, and with only every second chord or note in each, for an element that holds
     /// its notes.
     pub(super) halves: Option<[Recording; 2]>,
@@ -435,10 +454,24 @@ impl Stretch {
             let is_change = match timed.event {
                 Event::NoteOn(note) => note.element == element,
                 Event::NoteOff { element: of, .. } => of == element,
+                Event::Harmony(plan) => self.lifts_pedal(element, timed.time, plan.chord),
                 _ => false,
             };
             is_change && (-0.4..0.2).contains(&(self.seconds_to(timed.time) - seconds))
         })
+    }
+
+    /// Whether an element is a piano with a note from before some time that is not in a chord. Its
+    /// dampers end such a note when the chord begins.
+    fn lifts_pedal(&self, element: Element, time: SampleTime, chord: Chord) -> bool {
+        let leaves = |timed: &TimedEvent| {
+            matches!(timed.event, Event::NoteOn(note) if note.element == element
+                && !chord.tones.contains(note.pitch.class()))
+        };
+        let instrument = self.instrument(element, self.seconds_to(time));
+        let pianos = [InstrumentId::FeltUpright, InstrumentId::GrandPiano];
+        let mut before = self.events.iter().filter(|timed| timed.time < time);
+        instrument.is_some_and(|id| pianos.contains(&id)) && before.any(leaves)
     }
 
     /// The seconds at which an element starts notes, and the lowest of those that start together.

@@ -28,14 +28,9 @@ impl DecayingSines {
     /// How many sines there are.
     pub(crate) const COUNT: usize = LANES;
 
-    /// Starts one tone at the beginning of its cycle. `damping` is how fast it fades, in nepers
-    /// (8.7 dB) per second.
-    pub(crate) fn start(&mut self, lane: usize, hertz: f64, level: f32, damping: f32, rate: Rate) {
-        self.start_at(0.0, lane, hertz, level, damping, rate);
-    }
-
-    /// The same at a place in its cycle, from 0 to 1.
-    pub(crate) fn start_at(
+    /// Starts one tone at a place in its cycle, from 0 to 1. `damping` is how fast it fades, in
+    /// nepers (8.7 dB) per second.
+    pub(crate) fn start(
         &mut self,
         phase: f64,
         lane: usize,
@@ -112,8 +107,8 @@ mod tests {
     #[test]
     fn tone_keeps_its_frequency_and_fades_at_its_rate() {
         let mut tones = DecayingSines::default();
-        tones.start(0, 440.0, 0.5, 0.0, Rate::CLOCK);
-        tones.start(2, 100.0, 1.0, 2.0, Rate::CLOCK);
+        tones.start(0.0, 0, 440.0, 0.5, 0.0, Rate::CLOCK);
+        tones.start(0.0, 2, 100.0, 1.0, 2.0, Rate::CLOCK);
         for sample in 1..=10 * SAMPLE_RATE {
             tones.advance();
             if sample % (SAMPLE_RATE / 4) == 0 {
@@ -135,7 +130,7 @@ mod tests {
     #[test]
     fn faded_tones_end_in_silence_and_not_in_denormal_numbers() {
         let mut tones = DecayingSines::default();
-        tones.start(1, 3000.0, 1.0, 50.0, Rate::CLOCK);
+        tones.start(0.0, 1, 3000.0, 1.0, 50.0, Rate::CLOCK);
         for _ in 0..3 * SAMPLE_RATE / 128 {
             for _ in 0..128 {
                 tones.advance();

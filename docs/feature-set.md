@@ -54,12 +54,12 @@ An instrument profile holds the envelope (ADSR), harmonics or waveforms, filteri
 | Drone | Slow organ, Soft reed, Breathing organ, Breathing reed, Hollow pipe, Rubbed bowl, Blown bottle, Humming string |
 | Pads | Warm analogue, Bowed metal, Soft strings, Breath flutes, Hollow wood, Drifting pulse, Distant horns |
 | Bass, long notes | Round, Sub, Slow analogue, Warm sub, Hollow, Velvet, Reedy |
-| Bass, plucked patterns | Rubber, Upright, Palmed, Low tines, Velvet, Reedy |
+| Bass, plucked patterns | Rubber, Upright, Soft upright, Palmed, Low tines, Velvet, Reedy |
 | Bells | Small glass, Bronze, Soft vibes, Singing bowl, Rubbed glass, Rosewood |
 | Leads | Soft pluck, Long pluck, Sine pluck, Felt piano, Felt upright, Grand piano, Electric piano, Soft tines, Thumb piano, Hollow harp, Gliding sine, Gliding string, Hollow glide |
 | Muted percussion | Felt drums, Hand drums, Paper drums, Wood drums, Skin drums, Soft machine |
 
-Each scene allows the ones that suit it. The listener can allow others. Two are chosen about a third as often as the rest: Upright and Singing bowl.
+Each scene allows the ones that suit it. The listener can allow others. Singing bowl is chosen about a third as often as the rest.
 
 - Profile settings drift slowly within limits.
 - Similar instruments **morph** from one to the other over a few minutes.

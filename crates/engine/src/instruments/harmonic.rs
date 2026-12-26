@@ -12,6 +12,12 @@
 //!
 //! Partials settle on the pitches of notes, as in an organ whose stops share their pipes. A true fifth
 //! harmonic lies 14 cents below the major third that other notes play, and would tremble with it.
+//!
+//! Some partials are too far from any note to settle, such as the seventh harmonic, and some lie on a
+//! note a semitone from another. Where two of different notes would tremble, the weaker one gives way
+//! for as long as the other sounds. Beside a stronger tone so close to it, little else is heard of it.
+//! A drone lies below what other elements play and cannot hear them. It knows the chord, so its
+//! harmonics give way to the notes of that.
 
 use std::{array, f32::consts::PI};
 
@@ -30,8 +36,11 @@ use crate::{
         BANDS, Curve, LANES, Levels, LowPasses, Resonators, SineStacks, SlowHighPass, Swells,
         Tuning, WhiteNoise, centre_and_side, side, width_at,
     },
+    element::Element,
     event::{Note, NoteId},
+    harmony::Pitch,
     music::Music,
+    time::SampleTime,
 };
 
 /// Enough for a chord of five and the tails of the one before it.
@@ -64,6 +73,16 @@ const SWAYS: f64 = 1.0;
 /// away, stay where they are: a move that far would be heard.
 const FARTHEST: f64 = 20.0;
 
+/// The fastest that two partials tremble. Tones farther apart are only rough together.
+const FASTEST: f32 = 25.0;
+
+/// The level, as a share of that at the top of the envelope, above which others give way to a note
+/// that has been released.
+const PRESENT: f32 = 0.05;
+
+/// Seconds in which a partial gives way to another, all but a third of it, or comes back.
+const YIELDS: f32 = 1.0;
+
 /// The instrument.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Harmonic {
@@ -82,6 +101,9 @@ struct Voice {
     sweep: f32,
     /// Where the companions of unison are in their coming and going, from 0 to 1.
     swell: f32,
+    /// Whether it was silent until the note that has just started.
+    is_new: bool,
+    is_drone: bool,
     groups: [Group; PARTIALS / LANES],
     breath: Breath,
 }
@@ -94,7 +116,21 @@ struct Group {
     /// Strength before the envelope, the filter and the motion.
     level: [f32; LANES],
     damping: [f32; LANES],
+    /// Frequencies in hertz, after they have settled.
+    hertz: [f32; LANES],
+    /// Whether there is a stronger tone that they would tremble with.
+    gives_way: [bool; LANES],
+    /// How far they have given way to it, from 0 to 1.
+    yielded: [f32; LANES],
     sines: SineStacks,
+}
+
+/// A partial as those of other notes meet it.
+#[derive(Debug, Default, Clone, Copy)]
+struct Tone {
+    hertz: f32,
+    /// Its level with the note at the top of its envelope, or 0 if others need not give way to it.
+    strength: f32,
 }
 
 /// The short noise of a finger that leaves the string. One is enough for all voices, because it is
@@ -134,6 +170,7 @@ impl Instrument for Harmonic {
                 group.sines.join(before);
             }
         }
+        self.find_clashes(profile, music);
     }
 
     fn note_off(&mut self, id: NoteId) {
@@ -142,9 +179,9 @@ impl Instrument for Harmonic {
         }
     }
 
-    fn give_way(&mut self, attack: f32) {
+    fn give_way(&mut self, seconds: f32) {
         for voice in &mut self.voices {
-            voice.note.give_way(attack);
+            voice.note.give_way(seconds);
         }
     }
 
@@ -156,9 +193,18 @@ impl Instrument for Harmonic {
         let curve = (profile.drive > 0.0)
             .then(|| Curve::new(profile.drive / profile.level, profile.offset));
         let mut tones = [[0.0; MOST]; 2];
+        // Notes fade, the chord changes, and the profile may turn into another one while a note is held.
+        // Once a second is often enough.
+        let SampleTime(now) = music.transport.time();
+        if now.is_multiple_of(u64::from(SAMPLE_RATE)) {
+            self.find_clashes(profile, music);
+        }
         for (index, voice) in self.voices.iter_mut().enumerate() {
             if voice.note.is_silent() {
                 continue;
+            }
+            for group in &mut voice.groups {
+                group.give_way(ticks);
             }
             let pulse = pulse(self.swells.gain(VOICES * PARTIALS + index, 1.0), profile);
             let motion = |partial, ratio| {
@@ -193,6 +239,59 @@ impl Instrument for Harmonic {
     fn is_silent(&self) -> bool {
         self.voices.iter().all(|voice| voice.note.is_silent())
     }
+}
+
+impl Harmonic {
+    /// Finds out which partials give way to a tone that they would tremble with.
+    fn find_clashes(&mut self, profile: &Profile, music: &Music) {
+        let voices = self.voices.each_ref().map(|voice| voice.tones(profile));
+        for (index, voice) in self.voices.iter_mut().enumerate() {
+            for (partial, own) in voices[index].iter().enumerate() {
+                // The first partial carries the note and never gives way.
+                let gives_way = partial > 0
+                    && own.strength > 0.0
+                    && (has_stronger(&voices, index, *own)
+                        || voice.is_drone && meets_chord(own.hertz, music));
+                let group = &mut voice.groups[partial / LANES];
+                let lane = partial % LANES;
+                group.gives_way[lane] = gives_way;
+                // A partial that has not been heard yet has nothing to fade.
+                if voice.is_new {
+                    group.yielded[lane] = if gives_way { 1.0 } else { 0.0 };
+                }
+            }
+            voice.is_new = false;
+        }
+    }
+}
+
+/// Whether another voice than this one has a stronger tone that its own would tremble with.
+fn has_stronger(voices: &[[Tone; PARTIALS]; VOICES], voice: usize, own: Tone) -> bool {
+    voices.iter().enumerate().any(|(other, tones)| {
+        // Of two that are equally strong, one has to be chosen.
+        let is_stronger = |tone: &Tone| {
+            let order = tone.strength.total_cmp(&own.strength);
+            order.then(voice.cmp(&other)).is_gt()
+        };
+        let clashes = |tone: &Tone| is_stronger(tone) && tremble(own.hertz, tone.hertz);
+        other != voice && tones.iter().any(clashes)
+    })
+}
+
+/// Whether a tone would tremble with a note of the chord.
+fn meets_chord(hertz: f32, music: &Music) -> bool {
+    let nearest = Pitch::nearest(hertz.into()).0;
+    let near = (nearest - 1..=nearest + 1).map(Pitch);
+    let mut chord = near.filter(|pitch| music.harmony.chord.tones.contains(pitch.class()));
+    chord.any(|pitch| tremble(hertz, music.frequency(pitch) as f32))
+}
+
+/// Whether two tones are heard as one that trembles. Those farther apart than a third of the band that
+/// an ear hears as one place are two tones.
+fn tremble(a: f32, b: f32) -> bool {
+    let band = 24.7 * (4.37e-3 * a.max(b) + 1.0);
+    let apart = (a - b).abs();
+    apart > SWAYS as f32 && apart < FASTEST.min(band / 3.0)
 }
 
 /// What turns the partials of a sawtooth, given by their ratios, into those of a pulse wave as far
@@ -255,6 +354,7 @@ impl Voice {
             let lane = index % LANES;
             group.set(lane, partial, self.hertz, highest);
             let hertz = settled(fundamental * f64::from(partial.ratio), music);
+            group.hertz[lane] = hertz as f32;
 
             // Every partial sways at its own rates, from its own place between the sides. The
             // companions are on either side of it in pitch too.
@@ -271,6 +371,33 @@ impl Voice {
         if fresh {
             self.swell = 0.0;
         }
+        self.is_new = fresh;
+        self.is_drone = note.element == Element::Drone;
+    }
+
+    /// Whether others have to give way to its partials, for as long as something is heard of it. A note
+    /// that makes room for the next one does not count, or that one would begin without some of its
+    /// own.
+    fn is_met(&self) -> bool {
+        !self.note.gives_way() && self.note.weight() > PRESENT
+    }
+
+    fn tones(&self, profile: &Profile) -> [Tone; PARTIALS] {
+        let filter = profile.filter(0.0);
+        let makeup = filter.gain(self.groups[0].ratio[0] * self.hertz).recip();
+        let note = if self.is_met() {
+            self.note.strength() * makeup
+        } else {
+            0.0
+        };
+        array::from_fn(|partial| {
+            let (group, lane) = (&self.groups[partial / LANES], partial % LANES);
+            let hertz = group.hertz[lane];
+            Tone {
+                hertz,
+                strength: group.level[lane] * filter.gain(hertz) * note,
+            }
+        })
     }
 
     /// Adds the part of the block that lasts for some ticks.
@@ -303,7 +430,8 @@ impl Voice {
             for lane in 0..LANES {
                 let hertz = group.ratio[lane] * self.hertz;
                 let swell = motion(index * LANES + lane, group.ratio[lane]);
-                gains[lane] = group.level[lane] * filter.gain(hertz) * swell * envelope;
+                let level = group.level[lane] * (1.0 - group.yielded[lane]);
+                gains[lane] = level * filter.gain(hertz) * swell * envelope;
                 if gains[lane] <= 0.0 {
                     continue;
                 }
@@ -402,7 +530,7 @@ impl Breath {
 /// Where a partial at this frequency sounds: on the pitch of the nearest note, if it would tremble
 /// with that and does not have to move far.
 fn settled(hertz: f64, music: &Music) -> f64 {
-    let nearest = music.nearest(hertz);
+    let nearest = music.frequency(Pitch::nearest(hertz));
     let cents = 1200.0 * (nearest / hertz).log2();
     if (nearest - hertz).abs() > SWAYS && cents.abs() < FARTHEST {
         nearest
@@ -431,6 +559,15 @@ impl Group {
         }
     }
 
+    /// Weakens the partials that give way, and brings others back.
+    fn give_way(&mut self, ticks: usize) {
+        let kept = (-(ticks as f32) / (YIELDS * SAMPLE_RATE as f32)).exp();
+        for (yielded, gives_way) in self.yielded.iter_mut().zip(self.gives_way) {
+            let target = if gives_way { 1.0 } else { 0.0 };
+            *yielded = target + flush((*yielded - target) * kept);
+        }
+    }
+
     /// Weakens the partials that fade by themselves.
     fn fade(&mut self, seconds: f32) {
         for (level, damping) in self.level.iter_mut().zip(self.damping) {
@@ -447,13 +584,15 @@ mod tests {
 
     use super::*;
     use crate::{
+        harmony::{Chord, PitchClass},
         instruments::{InstrumentId, harmonics, profile::sawtooth, testing::Player},
         test_sound::{Recording, level_at},
     };
 
     /// A plain player of this method, with only the changes given.
     fn player(profile: &Profile) -> Player {
-        let mut player = Player::new(InstrumentId::SlowOrgan);
+        // Not a drone, whose harmonics give way to the chord.
+        let mut player = Player::new(InstrumentId::Hollow);
         player.profile = *profile;
         player
     }
@@ -482,6 +621,102 @@ mod tests {
             let amplitude = heard.amplitude(hertz);
             assert!((amplitude - level).abs() < 0.03, "{hertz}: {amplitude}");
         }
+    }
+
+    #[test]
+    fn the_weaker_of_two_partials_gives_way_while_the_other_note_sounds() {
+        const STRENGTH: f32 = 100.0 / 127.0;
+        let mut player = player(&Profile {
+            partials: harmonics(&[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5]),
+            release: 1.0,
+            ..Profile::PLAIN
+        });
+        // The seventh harmonic of an E, and a D that is 21 Hz above it.
+        let [seventh, d] = [1153.7, 1174.7];
+        let mut hear = |change: fn(&mut Player)| {
+            change(&mut player);
+            player.play(6.0);
+            let heard = player.play(1.0);
+            [164.8, seventh, d].map(|hertz| heard.amplitude(hertz) / STRENGTH)
+        };
+        let alone = hear(|player| player.press(52));
+        let together = hear(|player| player.press(86));
+        let again = hear(|player| player.release(86));
+        println!("{alone:.3?} {together:.3?} {again:.3?}");
+        assert!(alone[1] > 0.45 && again[1] > 0.45);
+        assert!(together[1] < 0.01, "it would tremble");
+        assert!(together[2] > 0.95, "the stronger one stays");
+        assert!([alone, together, again].iter().all(|[e, ..]| *e > 0.95));
+    }
+
+    #[test]
+    fn a_partial_stays_away_while_one_of_two_stronger_notes_sounds() {
+        let mut player = player(&Profile {
+            partials: harmonics(&[1.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.2]),
+            release: 1.0,
+            ..Profile::PLAIN
+        });
+        // The seventh harmonic of an E, a D and the fourth harmonic of another.
+        for pitch in [52, 62, 86] {
+            player.press(pitch);
+        }
+        player.play(3.0);
+        player.release(86);
+        player.play(6.0);
+        assert!(player.play(1.0).amplitude(1153.7) < 0.005);
+    }
+
+    #[test]
+    fn harmonics_of_a_drone_give_way_to_the_chord() {
+        // The octave of a D, with and without a C sharp in the chord.
+        let octaves = |id| {
+            [&[4, 7][..], &[4, 7, 11]].map(|chord| {
+                let mut player = Player::new(id);
+                player.music.harmony.chord = Chord::new(PitchClass::D, chord);
+                player.press(50);
+                player.play(12.0);
+                player.play(2.0).amplitude(293.7)
+            })
+        };
+        let [without, with] = octaves(InstrumentId::SlowOrgan);
+        assert!(with < without * 0.01, "{with} {without}");
+        // Pads play the chord themselves and know which notes are there.
+        let [without, with] = octaves(InstrumentId::WarmAnalogue);
+        assert!(with > without * 0.99, "{with} {without}");
+    }
+
+    #[test]
+    fn partials_that_carry_a_note_never_give_way() {
+        let mut player = player(&Profile::PLAIN);
+        for pitch in [60, 61] {
+            player.press(pitch);
+        }
+        player.play(6.0);
+        let heard = player.play(1.0);
+        for hertz in [261.6, 277.2] {
+            assert!(heard.amplitude(hertz) > 0.7, "{hertz}");
+        }
+    }
+
+    #[test]
+    fn a_bass_note_does_not_lose_partials_to_the_one_before() {
+        // The octave of the second note is 17 Hz above the fourth harmonic of the first.
+        let play = |first: Option<u8>| {
+            let mut player = player(&Profile {
+                partials: harmonics(&[0.3, 0.3, 0.3, 1.0]),
+                ..Profile::PLAIN
+            });
+            if let Some(first) = first {
+                player.press(first);
+                player.play(2.0);
+                player.instrument.get_mut().give_way(0.02);
+            }
+            player.press(50);
+            player.play(0.2);
+            player.play(0.5).amplitude(293.7)
+        };
+        let [after, alone] = [play(Some(37)), play(None)];
+        assert!((after / alone - 1.0).abs() < 0.05, "{after} {alone}");
     }
 
     #[test]

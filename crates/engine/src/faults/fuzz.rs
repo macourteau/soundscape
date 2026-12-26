@@ -45,34 +45,75 @@ const LENGTH: u32 = 20;
 /// Simpler scenarios that are tried to find the smallest one with the same fault.
 const ATTEMPTS: usize = 25;
 
+/// What has a known fault.
+#[derive(Debug, Clone, Copy)]
+enum Has {
+    TheMix,
+    Any(Element),
+    Only(InstrumentId),
+    /// The tones of an element below 250 Hz, which are not tuned to the echoes.
+    Low(Element),
+}
+
+impl Has {
+    fn covers(self, fault: &Finding) -> bool {
+        match self {
+            Self::TheMix => fault.element.is_none(),
+            Self::Any(element) => fault.element == Some(element),
+            Self::Only(instrument) => fault.instrument == Some(instrument),
+            Self::Low(element) => {
+                fault.element == Some(element) && fault.hertz.is_some_and(|hertz| hertz < 250.0)
+            }
+        }
+    }
+}
+
 /// Faults that are there and how strong they may be. The random pieces let them pass up to here.
 /// Whoever repairs one takes it out.
-const KNOWN: [(Kind, Option<Element>, f64); 9] = [
+const KNOWN: [(Kind, Has, f64); 17] = [
     // Two notes a semitone apart around middle C, as a major seventh chord has them.
-    (Kind::Trill, Some(Element::Pads), 0.45),
+    (Kind::Trill, Has::Any(Element::Pads), 0.45),
+    // Their octave is stronger than the first partial of the other note, so neither gives way. If it did,
+    // they would be over a decibel quieter in usual chords too.
+    (Kind::Trill, Has::Only(InstrumentId::DistantHorns), 0.8),
     // A note against the end of the one before.
-    (Kind::Trill, Some(Element::Drone), 0.5),
-    (Kind::Trill, Some(Element::Leads), 0.4),
-    // The same semitones, also between two elements.
-    (Kind::MixTrill, None, 0.6),
-    // The two sides of noise have nothing to do with each other and do the same.
-    (Kind::ToneLostInMono, Some(Element::TunedNoise), 12.5),
-    // The repeats of the echo are in step with a tone, but the reverb is not: as in a room, it comes
-    // back at any phase and a different one on each side. Nor is a note in step with what still
-    // sounds of an earlier one at the same pitch. The harmonics of a plucked bass are not tuned to
-    // the echo, of which it gets little. The deepest of these come late, when the note itself has
-    // lost 30 dB.
-    (Kind::Cancelled, Some(Element::Bells), 18.0),
-    (Kind::Cancelled, Some(Element::Leads), 11.0),
-    (Kind::Cancelled, Some(Element::Bass), 11.5),
-    // Notes that begin while the one before still sounds, as they should.
-    (Kind::Overlap, Some(Element::Drone), 4.0),
+    (Kind::Trill, Has::Any(Element::Drone), 0.5),
+    (Kind::Trill, Has::Any(Element::Leads), 0.4),
+    // The same while the chord changes, 13 dB below the rest of its band.
+    (Kind::Trill, Has::Any(Element::TunedNoise), 0.2),
+    // Repeats of a muted note one after another, 30 dB below the rest of their band.
+    (Kind::Trill, Has::Only(InstrumentId::Palmed), 0.3),
+    // The same semitones, also between two elements. B and C beat 15 times a second, often as the third
+    // harmonic of a bass on E and a note of the pads. Repairs were heard and declined (decision 430).
+    (Kind::MixTrill, Has::TheMix, 0.85),
+    // The two sides of noise have nothing to do with each other and do the same by chance.
+    (Kind::ToneLostInMono, Has::Any(Element::TunedNoise), 13.5),
+    (Kind::OctaveLostInMono, Has::Any(Element::TunedNoise), 9.5),
+    // Two held notes share a partial, and what is in the middle of it happens to be opposite in them
+    // for 20 seconds. Over some minutes it is 1 dB.
+    (Kind::OctaveLostInMono, Has::Any(Element::Drone), 9.5),
+    // While one short echo takes over from the other, no tuning suits both. Bars are not whole dotted
+    // eighths, which leaves a repeat of the long echo a third of a cycle off, and the high-passes ahead
+    // of the echoes turn tones near 250 Hz. A tone that has glided is at any place in its cycle. The
+    // harmonics of a plucked bass are not tuned to the echo, of which it gets little.
+    (Kind::Cancelled, Has::Any(Element::Bells), 15.0),
+    (Kind::Cancelled, Has::Any(Element::Leads), 12.0),
+    (Kind::Cancelled, Has::Any(Element::Bass), 9.5),
+    // A repeat of a muted note fades as fast as the note, which has faded long before. This is 40 dB
+    // below the whole mix.
+    (Kind::Cancelled, Has::Only(InstrumentId::Palmed), 11.0),
+    // The hum of a Bronze bell, about 15 dB or more below the whole mix.
+    (Kind::Cancelled, Has::Low(Element::Bells), 23.0),
+    // The filter closes past a harmonic after the start of a note, also of one alone.
+    (Kind::Dropped, Has::Only(InstrumentId::Velvet), 14.0),
+    // The knock of the hammer, 6 to 8 dB below its note.
+    (Kind::Click, Has::Only(InstrumentId::GrandPiano), 6.5),
 ];
 
 fn is_known(fault: &Finding) -> bool {
-    KNOWN.iter().any(|&(kind, element, worst)| {
-        (kind, element) == (fault.kind, fault.element) && fault.amount <= worst
-    })
+    KNOWN
+        .iter()
+        .any(|&(kind, has, worst)| kind == fault.kind && has.covers(fault) && fault.amount <= worst)
 }
 
 fn any_amount() -> impl Strategy<Value = Amount> {

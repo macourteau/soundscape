@@ -521,3 +521,53 @@ fn restored_composer_and_preview_agree_on_when_a_stretch_ends_and_the_next_one_b
     preview.advance(desk.transport.time(), &mut shown);
     assert!(shown == desk.events, "the preview shows something else");
 }
+
+#[test]
+fn the_tap_plays_halfway_through_every_bar_or_not_at_all() {
+    // In every second bar, it was heard as a drum that is off the beat.
+    let scene = Scene::Pulse.controls();
+    let mut with_tap = 0;
+    let mut count = 0;
+    let plucked = [300, 600, 1000].map(|pulse| (BassStyle::Plucked, pulse));
+    for (style, pulse) in plucked.into_iter().chain([(BassStyle::Long, 850)]) {
+        let mut controls = scene;
+        controls.bass_style = style;
+        controls.pulse = amount(pulse);
+        for desk in &[5, 6, 7].map(|seed| play(seed, controls, 60)) {
+            (with_tap, count) = check_taps(desk, (with_tap, count));
+        }
+    }
+    let (mut in_pulse, mut patterns) = (0, 0);
+    for desk in PULSE.iter() {
+        (in_pulse, patterns) = check_taps(desk, (in_pulse, patterns));
+    }
+    println!("{with_tap} of {count} patterns have a tap, and {in_pulse} of {patterns} in Pulse");
+    assert!(with_tap * 5 > count && in_pulse * 4 > patterns);
+}
+
+/// Adds the patterns with a tap, and all patterns.
+fn check_taps(desk: &Desk, (mut with_tap, mut count): (usize, usize)) -> (usize, usize) {
+    let bars = by_bar(&strokes(desk), &desk.controls);
+    let taps = |bar: u64| -> Vec<f64> {
+        let strokes = bars.get(&bar).into_iter().flatten();
+        let taps = strokes.filter(|&&(key, _)| key == TAP);
+        taps.map(|&(_, beat)| beat).collect()
+    };
+    let patterns: HashSet<_> = bars.keys().map(|bar| bar / 2).collect();
+    for pattern in patterns {
+        // The last one may still be going on.
+        if desk.transport.time().0 < (pattern + 1) * self::pattern(&desk.controls) {
+            continue;
+        }
+        count += 1;
+        let [first, second] = [0, 1].map(|bar| taps(2 * pattern + bar));
+        with_tap += usize::from(!first.is_empty());
+        let place = format!("{first:?} and {second:?} in bar {}", 2 * pattern);
+        assert_eq!(first.len(), second.len(), "{place}");
+        assert!(first.len() <= 1, "{place}");
+        for beat in first.into_iter().chain(second) {
+            assert!((beat - 2.0).abs() < 0.01, "{place}");
+        }
+    }
+    (with_tap, count)
+}

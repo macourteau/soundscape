@@ -72,9 +72,9 @@ pub trait Instrument {
     /// instrument, releases reach both the outgoing and the incoming one.
     fn note_off(&mut self, id: NoteId);
 
-    /// Lets every note give way to one that starts now with this attack, in seconds. The new one may
-    /// be on another instrument. Most instruments let their notes overlap and ignore it.
-    fn give_way(&mut self, _attack: f32) {}
+    /// Lets every note give way within this many seconds to one that starts now. The new one may be on
+    /// another instrument. Most instruments let their notes overlap and ignore it.
+    fn give_way(&mut self, _seconds: f32) {}
 
     /// Adds the next `out.left.len()` samples to `out`.
     ///
@@ -173,6 +173,8 @@ pub enum InstrumentId {
     FeltPiano,
     /// A plucked double bass.
     Upright,
+    /// A double bass plucked with the soft side of the finger, which keeps in the background.
+    SoftUpright,
     /// Pads like those of an old string machine.
     SoftStrings,
     /// Pads of flutes with a little breath.
@@ -243,7 +245,7 @@ pub(crate) fn piano_partials(id: InstrumentId, key: u8, music: &Music) -> Vec<f6
 
 impl InstrumentId {
     /// Every instrument.
-    pub const ALL: [Self; 58] = [
+    pub const ALL: [Self; 59] = [
         Self::Brown,
         Self::Airy,
         Self::Glassy,
@@ -272,6 +274,7 @@ impl InstrumentId {
         Self::SlowAnalogue,
         Self::FeltPiano,
         Self::Upright,
+        Self::SoftUpright,
         Self::SoftStrings,
         Self::BreathFlutes,
         Self::RubbedBowl,
@@ -336,6 +339,7 @@ impl InstrumentId {
             Self::SlowAnalogue => &bass::SLOW_ANALOGUE,
             Self::FeltPiano => &leads::FELT_PIANO,
             Self::Upright => &bass::UPRIGHT,
+            Self::SoftUpright => &bass::SOFT_UPRIGHT,
             Self::SoftStrings => &pads::SOFT_STRINGS,
             Self::BreathFlutes => &pads::BREATH_FLUTES,
             Self::RubbedBowl => &drone::RUBBED_BOWL,
@@ -434,6 +438,7 @@ impl InstrumentId {
             | Self::BreathingReed
             | Self::SlowAnalogue
             | Self::Upright
+            | Self::SoftUpright
             | Self::SoftStrings
             | Self::BreathFlutes
             | Self::RubbedBowl
@@ -727,7 +732,12 @@ mod tests {
             // A plain companion tone starts in step with its partial and adds to the strike. Those of
             // unison do not, which takes 0.4 dB from the loudest moment and nothing from the whole.
             let limit = 1.0 + 0.4 * definition.profile.unison.amount;
-            assert!(as_it_is.abs() < limit, "{id:?}: {as_it_is} dB");
+            // The owner finds these too loud when they are just as loud as others.
+            let meant = match id {
+                InstrumentId::SingingBowl | InstrumentId::HollowGlide => -1.0,
+                _ => 0.0,
+            };
+            assert!((as_it_is - meant).abs() < limit, "{id:?}: {as_it_is} dB");
             // The attack of a note that fades by itself also decides how loud it gets.
             for drifted in [low, high] {
                 let louder = drifted - as_it_is;

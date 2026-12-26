@@ -205,6 +205,10 @@ impl Voice {
         let unison = profile.unison;
         voice.unison = (unison.amount > 0.0).then(|| Doubling::new(unison, main));
 
+        // In front of a pickup, the second harmonic of a tone is half a cycle away from the tone of the
+        // note an octave above. Half a cycle later, both start alike.
+        let later = if profile.drive > 0.0 { 0.5 } else { 0.0 };
+
         let ratios = settled_ratios(&profile.partials, haste, note.pitch, music);
         for (index, (partial, ratio)) in profile.partials.iter().zip(ratios).enumerate() {
             let damping = partial.damping * haste;
@@ -215,7 +219,9 @@ impl Voice {
             // Measured against the note itself, so that neither high nor dark notes are quieter.
             let excited = (mallet.gain(frequency as f32) / mallet.gain(main)).min(1.0);
             let level = level * partial.level * excited;
+            let cycle = (music.cycle(frequency) + later).fract();
             voice.partials[index / DecayingSines::COUNT].start(
+                cycle,
                 index % DecayingSines::COUNT,
                 frequency,
                 level,
@@ -227,7 +233,7 @@ impl Voice {
                 let alone = level * COMPANION * (1.0 - unison.amount);
                 voice
                     .companions
-                    .start(index, frequency + apart, alone, damping, music.rate);
+                    .start(cycle, index, frequency + apart, alone, damping, music.rate);
                 if let Some(doubling) = &mut voice.unison {
                     let tones = &mut doubling.companions;
                     let chance = Chance::new(note.id.0);
@@ -239,9 +245,9 @@ impl Voice {
                         // others.
                         let draw = chance.draw(note.element, index as u64, purpose);
                         let anywhere = draw as f64 / u64::MAX as f64 * 2.0;
-                        let phase = 0.125 + anywhere.fract() / 4.0 + anywhere.floor() / 2.0;
-                        tones.start_at(
-                            phase.fract(),
+                        let ahead = 0.125 + anywhere.fract() / 4.0 + anywhere.floor() / 2.0;
+                        tones.start(
+                            (cycle + ahead).fract(),
                             index,
                             frequency + apart,
                             level * strength_at(frequency as f32),
@@ -958,8 +964,9 @@ mod tests {
             assert!(after.amplitude(hertz(pitch)) < 1e-4, "{pitch}");
         }
         for pitch in [71, 73, 75, 77, 79, 81] {
+            // Within 0.3 seconds, a little of the tones that come and go is heard at these as well.
             let kept = after.amplitude(hertz(pitch)) / expected.amplitude(hertz(pitch));
-            assert!((0.98..1.02).contains(&kept), "{pitch}: {kept}");
+            assert!((0.97..1.03).contains(&kept), "{pitch}: {kept}");
         }
     }
 
