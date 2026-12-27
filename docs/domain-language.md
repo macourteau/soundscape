@@ -1,7 +1,5 @@
 # Domain language
 
-The audio core has [its own](../tonemill/docs/domain-language.md).
-
 ## Branch
 One line of played time. Changing a control after a seek starts a branch that shares the past with its parent.
 
@@ -32,7 +30,7 @@ A complete copy of the engine's state at one moment, from which it continues exa
 An audio file holding one element, or one shared effect, on its own.
 
 ## Tick
-A 48,000th of a second, the unit in which Soundscape counts all times.
+A 48,000th of a second, the unit in which all times are counted.
 **Not:** a sample, of which there are as many in a second as the sample rate says.
 
 ## Track

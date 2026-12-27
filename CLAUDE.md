@@ -3,7 +3,6 @@
 A web page that generates endless ambient music. A Rust engine runs as WASM in the browser and natively in a command-line renderer.
 
 @docs/domain-language.md
-@tonemill/docs/domain-language.md
 
 ## Where things are decided
 
