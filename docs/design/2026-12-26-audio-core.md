@@ -1,6 +1,6 @@
 # Audio core
 
-- **Status:** Superseded by the [audio core as a graph](../../core/docs/design/overview.md). Steps 1 to 3 of its build order are built and stay.
+- **Status:** Superseded by the [audio core as a graph](../../tonemill/docs/design/overview.md). Steps 1 to 3 of its build order are built and stay.
 - **Date:** 2026-12-26
 
 ## Problem

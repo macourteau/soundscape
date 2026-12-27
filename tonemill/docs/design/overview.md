@@ -1,18 +1,18 @@
-# Audio core: overview
+# Tonemill, an audio core: overview
 
 - **Status:** Draft
 - **Date:** 2026-12-27
 
 ## Problem
 
-`crates/engine` mixes sound with music. Its mixer has a fixed set of tracks and buses in stereo, effects read chords and elements, bars have four beats, and reverb and echoes run at fixed inner rates. No other application can use it.
+Soundscape generates endless ambient music in a web page and in a command-line renderer. Both play through `crates/engine`, which mixes sound with music. Its mixer has a fixed set of tracks and buses in stereo, effects read chords and elements, bars have four beats, and reverb and echoes run at fixed inner rates. No other application can use it.
 
-**Goals.** An audio core in which everything is a node in a graph, complete enough to build a digital audio workstation on, and Soundscape as its first application.
+**Goals.** An audio core in which everything is a node in a graph, complete enough to build a digital audio workstation on, and Soundscape as its first application. Where the two do not fit, Soundscape changes.
 
 **Done when**
 
-- The core builds and passes its tests in a folder of its own, without the rest of the repository.
-- Soundscape plays through it, with the same notes as commit 231e4e9. The owner has listened to its sound, and the page stays above the 32 times real time that it needs.
+- The core builds and passes its tests without the rest of the repository.
+- Soundscape plays through it, with the same notes as commit 231e4e9 and fast enough for the page. The owner has listened to it. It can also play in 3/4, chosen by a control.
 - Processor and memory alone limit the number of nodes, edges, sinks and channels.
 - Every built-in node passes the conformance tests at every rate, layout and block size, in `f32` and in `f64`.
 - The graph can be edited during playback without a click or a gap.
@@ -22,13 +22,13 @@
 ![Components](diagrams/overview-components.svg)
 (source: diagrams/overview-components.mmd)
 
-**Graph.** Nodes have inputs and outputs for audio, CV or notes. Edges lead from an output to an input of the same kind, and each has a gain, which scales sound, a control value or the velocity of notes. An output can feed any number of edges, so a destination and a send are the same thing. An input takes one edge, and a mix node joins several.
+**Graph.** Nodes have inputs and outputs for audio, CV or notes. Edges lead from an output to an input of the same kind, and each has a gain, which scales sound, a control value or the velocity of notes. An output can feed any number of edges, so a destination and a send are the same thing. An input takes one edge. A node type may have an input that repeats as often as needed, as a mix has.
 
 **Audio and CV.** Audio has a value for every sample, CV one for every control step. Between the steps, CV moves in a straight line from the last value to the present one, so a live change is late by one step at most. Fast modulation uses audio inputs. Changing one kind into the other takes a node.
 
 **Notes.** Instruments turn notes into sound. Other nodes take notes and give notes: they transpose, or repeat them as an echo does.
 
-**Two sides.** The control side checks, allocates, logs and frees. The audio side only computes.
+**Two sides.** The control side checks, allocates, logs and frees. The audio side only computes. The application calls each of them, on the threads it likes: the core starts none.
 
 Part of Soundscape's mixer:
 
@@ -37,18 +37,19 @@ Part of Soundscape's mixer:
 
 ## Structure
 
-The core is a Cargo workspace of its own in the folder `core`, with its own documents, so that the folder can become a repository and its crates can be published.
+The core is a Cargo workspace of its own in the folder `tonemill`, with its own documents, so that the folder can become a repository and its crates can be published.
 
 | Location | Responsibility |
 |---|---|
-| `core/sound` | Time, signals, graph, parameters, state. No effects, no instruments |
-| `core/sound-nodes` | Built-in effects and instruments, and the tools they are made of, such as filters and the oversampler |
-| `core/sound-conformance` | The tests for built-in nodes and those of others |
-| `core/docs` | Designs and glossary of the core |
+| `tonemill-core` | Time, signals, graph, parameters, state. No effects, no instruments, no file formats |
+| `tonemill-nodes` | Built-in effects and instruments, and the tools they are made of, such as filters and the oversampler |
+| `tonemill-files` | Audio and MIDI files, written from what is bounced. It begins with the writers of `crates/export` |
+| `tonemill-conformance` | The tests for built-in nodes and those of others |
+| `tonemill/docs` | Designs and glossary of the core |
 | `.claude/agents` | Reviewers with one narrow subject each |
 | `crates/engine` | Soundscape: composer, scenes, and the graph that they play |
 
-Nothing in `core` refers to anything outside it. `sound-nodes` depends on `sound`, and `sound` on none of the others.
+Nothing in `tonemill` refers to anything outside it. `tonemill-core` depends on none of the other crates, and they only on it. Crates with nodes use `tonemill-conformance` in their tests.
 
 Each of these gets a design of its own, in this order.
 
@@ -58,24 +59,24 @@ Each of these gets a design of its own, in this order.
 | 2 | Time and signals | Clock, tempo, meter; sample types, rates, layouts, blocks, control steps | Not started |
 | 3 | Graph | Node contract, edges, groups, schedule, latency, loops, edits, conditions | Not started |
 | 4 | Parameters and CV | Units, descriptions, curves, how CV acts on a parameter | Not started |
-| 5 | State and bouncing | Snapshots, bounced outputs, audio and MIDI files | Not started |
+| 5 | State and files | Snapshots, bouncing, audio and MIDI files | Not started |
 | 6 | Effects | Delay, reverb, equalizer, dynamics, saturation, mix; the oversampler | Not started |
 | 7 | Instruments | Notes, chords, voices, harmonics up to Nyquist | Not started |
-| 8 | Soundscape | Its graph, the move onto the core, history of snapshots, listening | Not started |
+| 8 | Soundscape | Its graph, the move onto the core, how much of its past it keeps, listening | Not started |
 
 ## Principles
 
-The README of each folder in `core` says what they mean there and names the check behind each one.
+The README of each folder in `tonemill` says what they mean there and names the check behind each one.
 
 | Principle | Meaning | Enforced by |
 |---|---|---|
 | One result | The same build, graph, settings and input give the same samples, whatever the block size and the number of threads | Nodes get no clock, thread or random source; conformance tests |
-| Real time | The audio side never allocates, waits, logs or panics | Lints; allocation tests; agent |
+| Real time | The audio side never allocates, frees, waits or logs, and nothing it is sent can make it panic | Allocation tests; random input; agent |
 | Every rate | A node computes for the rate of the session. None has a fixed inner rate | Conformance tests from 8 to 192 kHz |
 | Nyquist | Nodes that can produce sound up to Nyquist do, except for a narrow margin. Nothing folds back. Whatever creates new frequencies, effects included, does so in the shared oversampler | Conformance test for aliasing; agent |
 | Typed | Parameters and CV have a unit, such as hertz, decibels or seconds | Compiler; refused edges |
-| Open | A built-in node can do nothing that another author's cannot | `sound-nodes` is a crate of its own |
-| Idiomatic Rust | In designs as well as in code | Clippy; agent |
+| Open | A built-in node can do nothing that another author's cannot | `tonemill-nodes` is a crate of its own |
+| Idiomatic Rust | In designs as well as in code. The core has no `unsafe` code of its own | Compiler; Clippy; agent |
 | Fast | Data is laid out for vectors, and nodes share nothing, so that they can run side by side. Speed is measured | Speed comparison; agent |
 | Tests with intent | High coverage, by tests of what is meant and not of how it is done. A branch without a testable intent is removed | Coverage; agent |
 | Inspectable | What the control side decides and what the audio side reports is logged. Messages that do not help are removed | Agent |
@@ -84,13 +85,13 @@ The README of each folder in `core` says what they mean there and names the chec
 
 ### Application and core
 
-**Start.** The application gives the sample rate, the project's layout, the control step, the block size, a quality profile and whether nodes must be exact. Changing one means starting again. The sample type is chosen when the program is compiled. The control step is a power of two in samples, and a block a whole number of control steps.
+**Start.** The application gives the node types that graphs may name, the sample rate, the channel layout of the project, such as stereo or 5.1, the control step, the block size, a quality profile and whether nodes must be exact. Changing one means starting again. The sample type, `f32` or `f64`, is a type parameter. The control step is a power of two in samples, and a block a whole number of control steps.
 
-**Graph and edits** are plain data. Nodes, edges and groups have unique ids, which are never sequential and never used again, and can carry a text in Markdown, which the core keeps and does not interpret. Edits that belong together are accepted or refused together. A refusal gives its reasons and leaves playback alone. Refused are unknown types, edges between different kinds or units, second edges into an input, loops without a loop delay and, on request, nodes that are not exact. An input without an edge hears nothing.
+**Graph and edits** are plain data. Nodes, edges and groups have ids, which are never sequential and unique among what is in the graph, and can carry a text in Markdown, which the core keeps and does not interpret. Edits that belong together are accepted or refused together. A refusal gives its reasons and leaves playback alone. Refused are unknown types, edges between different kinds or units, second edges into an input, loops without a loop delay, CV in a loop shorter than a control step, whatever breaks an accepted edit that still waits and, on request, nodes that are not exact. An input without an edge hears nothing.
 
-**Time.** Everything the application sends has a time. Notes and edits are exact to the sample. Things with the same time apply in the order in which they were sent.
+**Time.** Notes, values, curves and edits have a time and go through one queue. At the same time, they apply in the order in which they were sent. Notes and edits are exact to the sample. What comes too late applies at the next block, and the application learns the actual time.
 
-**Curves.** A parameter changes at once or along a curve: hold, linear, exponential, S-shaped or Bézier segments, sent once. Curves follow the control steps.
+**Curves.** A parameter or the gain of an edge changes at once or along a curve: hold, linear, exponential, S-shaped or Bézier segments, sent once. Curves follow the control steps.
 
 **Meter.** The numerator and the denominator are free, and a new meter begins on a bar line. A tempo counts quarter notes in every meter, and has no upper limit.
 
@@ -108,7 +109,7 @@ The README of each folder in `core` says what they mean there and names the chec
 
 **CV on a parameter** either replaces its value, in the same unit, or moves around it. A signal without a unit, such as that of a slow oscillator, moves it by a depth set at the input.
 
-**Layouts.** An audio input or output is mono, stereo or the project's. Between different layouts, an edge converts by one fixed rule.
+**Layouts.** An audio input or output is mono, stereo or in the project's layout. Between different layouts, an edge converts by one fixed rule.
 
 **Notes** carry an id, a pitch finer than semitones, a velocity and an end. The same edge carries the present chord and the next one.
 
@@ -118,7 +119,7 @@ The README of each folder in `core` says what they mean there and names the chec
 
 ### Exact state
 
-A snapshot holds the whole state of the core. The same build continues from it with the same samples. A node of the type *settings only* starts from silence, and a condition says so. Soundscape requires exact nodes, because seeking depends on it.
+A snapshot holds the whole state of the core, with everything that was sent and still waits. The same build continues from it with the same samples. It can be taken during playback: the audio side copies its state between two blocks into memory that the control side prepared. Taking and restoring snapshots is a Cargo feature, which applications can leave out. Node types are written the same way with and without it. A node of the type *settings only* starts from silence, and a condition says so. Soundscape requires exact nodes, because seeking depends on it.
 
 ## Critical procedures
 
@@ -127,7 +128,7 @@ A snapshot holds the whole state of the core. The same build continues from it w
 ![Edit](diagrams/overview-edit.svg)
 (source: diagrams/overview-edit.mmd)
 
-If the time has passed when the edit is ready, it applies at the next block and the application learns the actual time, so that a replay can use it. A bounce waits instead.
+Preparing an edit and sending it are two calls, so that preparation can run on another thread and holds up no notes. Sending checks again whether the edit still fits.
 
 **Order within a block** (protects latency and one result). A loop delay counts as two parts: it gives what it stored earlier, and takes in what comes back. So the graph can be sorted. Where paths meet, the earlier one is delayed to match the later one. Sums add in the order of the inputs. A loop runs in stretches no longer than its shortest delay, so its sound depends neither on the block nor on the control step. No latency is compensated inside a loop.
 
@@ -136,13 +137,15 @@ If the time has passed when the edit is ready, it applies at the next block and 
 | Decision | Alternatives rejected | Reason |
 |---|---|---|
 | A general graph | Fixed channels, sends and master, as designed on 2026-12-26 | Other applications need other shapes, and routing, sends and sidechains become one concept |
-| One edge per input, and mix nodes | Inputs that add up all their edges | What is summed, and how loud, stays visible |
+| One edge per input, and inputs that repeat | Inputs that add up all their edges; mixes of a fixed size | What is summed stays visible, and a channel can be added to a running mix |
+| The gain of an edge takes values and curves, and no CV | Only edits, or CV as well | A send is an edge. For CV there are gain nodes |
+| One queue for everything that is sent | Notes past the edits | A note cannot overtake the edit that it needs |
 | CV in control steps | CV for every sample | Slow control stays cheap, and fast modulation has audio inputs |
 | Control steps and loop delays in samples | A control rate that follows the block, loops that are late by a block | The block size would change the sound |
 | Instruments as single nodes | A graph for each note | Attacks are exact to the sample, and voices are computed together. A group copied for each note can be added |
 | Nodes may be *settings only* | Only exact ones | Some nodes can never save what still sounds. Applications can insist |
 | Floating point only | Whole-number samples for small processors | Every node would need a second algorithm. The graph only stores, adds and scales samples, so such nodes can be added |
-| `tracing` | A logger of our own | Applications and tools already know it |
+| `tracing` for logs, `rtrb` for the queue between the sides | Our own | Applications know the first. The second saves `unsafe` code |
 | A Rust API with plain data | Protocol buffers as the API or beside it | The compiler finds mistakes, and there are no project files yet |
 | The whole core first, Soundscape afterwards | Moving Soundscape step by step | Faster, without adapters. An early slice shows whether the graph is fast enough |
 | Own core | Firewheel, FunDSP, Tracktion | None continues exactly from a snapshot |
@@ -157,12 +160,12 @@ Unit tests belong to the sub-designs. Nothing is faked in these scenarios.
 |---|---|
 | Random valid graphs at several block sizes, with loops and all layouts | One result, order within a block |
 | A sound cancels its delayed copy on every kind of path | Latency |
-| Random edits during playback, also refused ones and late ones | No click, no gap, no allocation, state kept |
+| Random edits during playback with notes that need them, also refused ones and late ones | No click, no gap, no allocation, state and order kept |
 | A snapshot at a random moment, also during a fade, then the same samples | Exact state |
 | Every registered node goes through the conformance tests, and its outputs are bounced | Node contract, principles, bouncing |
 | A test node that breaks each rule in turn is caught, and each agent finds planted faults | The checks themselves |
 | Code taken from `crates/engine` gives the same output as there, where its method stays | The move |
-| 1,000 resting channel strips beside Soundscape slow it by less than 10% | Rest, no limit |
+| 1,000 resting channel strips slow a playing graph by less than 10% | Rest, no limit |
 | Soundscape against commit 231e4e9 | Same notes, enough speed |
 
 **Manual.** The owner listens after steps 7 and 8.
@@ -172,13 +175,13 @@ Unit tests belong to the sub-designs. Nothing is faked in these scenarios.
 `crates/engine` and the page stay as they are until step 7.
 
 0. The agents, the lints and the empty workspace.
-1. `sound` with time, signals, graph, state and a few simple nodes, and `sound-conformance`.
+1. `tonemill-core` with time, signals, graph, state and a few simple nodes, and `tonemill-conformance`.
 2. Parameters, CV and curves.
-3. An early slice: two instruments, a reverb and a glue, in the browser. It may take at most 10% longer than the same sound in today's engine. Otherwise the graph is changed first.
+3. An early slice: two instruments, a reverb and a glue, in the browser. The graph may take at most 10% longer than the same nodes called one after the other. Otherwise it is changed first.
 4. The oversampler and the effects.
 5. The instruments.
-6. Bouncing and files.
-7. Soundscape plays through the core. What it replaces in `crates/engine` is deleted.
+6. Bouncing and `tonemill-files`.
+7. Soundscape plays through the core. What it replaces in `crates` is deleted.
 8. Music in 3/4, with a control on the page.
 
 ## Out of scope
@@ -186,4 +189,4 @@ Unit tests belong to the sub-designs. Nothing is faked in these scenarios.
 - Clips, recording, project files and undo, which belong to applications.
 - Hosting plugins. The node contract leaves room for it.
 - Several threads, and a graph for each note. Both can be added.
-- The mixer view, which is built again afterwards.
+- A mixer view for Soundscape. The page has none, and its prototype is built again afterwards.

@@ -1,0 +1,23 @@
+flowchart LR
+  subgraph App["Application, such as crates/engine"]
+    Decide["Decides what is played"]
+  end
+  subgraph Sound["tonemill-core"]
+    Control["Control side: checks graphs and edits, prepares memory and schedule"]
+    Audio["Audio side: runs the schedule"]
+    Queue["One queue, in the order of sending"]
+    Queue --> Audio
+    Audio -- "log records, what is no longer used" --> Control
+  end
+  Nodes["tonemill-nodes: effects, instruments, tools for sound"]
+  Conformance["tonemill-conformance: tests that every node has to pass"]
+  Files["tonemill-files: audio and MIDI files"]
+  Decide -- "prepare a graph or an edit" --> Control
+  Decide -- "send a prepared edit" --> Queue
+  Decide -- "notes, values and curves" --> Queue
+  Audio -- sinks --> Out["Speakers"]
+  Audio -- "bounced outputs" --> Files
+  Audio -- "readings and conditions" --> App
+  Control -- "tracing" --> Log["Logger of the application"]
+  Nodes -- "node contract" --> Sound
+  Nodes -- "their tests use" --> Conformance

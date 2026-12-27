@@ -1,6 +1,6 @@
 # Domain language
 
-The audio core has [its own](../core/docs/domain-language.md).
+The audio core has [its own](../tonemill/docs/domain-language.md).
 
 ## Branch
 One line of played time. Changing a control after a seek starts a branch that shares the past with its parent.

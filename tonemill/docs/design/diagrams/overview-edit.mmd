@@ -1,0 +1,18 @@
+sequenceDiagram
+  participant A as Application
+  participant C as Control side
+  participant P as Audio side
+  A->>C: prepare edits that belong together, for a time (any thread)
+  C->>C: check the graph as it will be, create nodes, memory and schedule
+  alt not valid
+    C-->>A: refused as a whole, with reasons
+  else valid
+    C-->>A: prepared edit
+    A->>C: send it
+    C->>C: check that it still fits what was sent meanwhile
+    C->>P: through the queue, in order with notes, values and curves
+    P->>P: at that sample: running nodes keep their state, gains and delays fade over
+    P-->>C: old schedule and removed nodes, once faded, and the actual time
+    C->>C: free the memory
+    C-->>A: the time at which it took effect
+  end
