@@ -76,10 +76,19 @@ test('the keyboard alone does everything', ONE_BROWSER, async ({ page }) => {
   await keyboard.press('i');
   await keyboard.press('y');
   const onThird = page.getByRole('group', { name: 'Verdict on 3' });
-  await expect(onThird.getByRole('button', { name: 'yes' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(onThird.getByRole('button', { name: 'no' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(onThird.getByRole('button', { name: 'yes' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(onThird.getByRole('button', { name: 'no' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
   await keyboard.press('Backspace');
-  await expect(onThird.getByRole('button', { name: 'yes' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(onThird.getByRole('button', { name: 'yes' })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
   await keyboard.press('u');
   await keyboard.press('p');
   await expectPressed(page, 'Prefer 3', true);

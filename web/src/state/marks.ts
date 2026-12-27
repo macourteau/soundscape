@@ -28,9 +28,7 @@ export function changeMarks(changes: TimedChange[], pressed: Press[]): ChangeMar
     const name = controlName(change);
     const mark = marks.findLast((mark) => {
       const hasControl = mark.changes.some((earlier) => controlName(earlier) === name);
-      return (
-        Math.abs(start - mark.start) < TOGETHER || (hasControl && start - mark.end < MOVEMENT)
-      );
+      return Math.abs(start - mark.start) < TOGETHER || (hasControl && start - mark.end < MOVEMENT);
     });
     if (mark) {
       mark.changes = [...mark.changes.filter((earlier) => controlName(earlier) !== name), change];

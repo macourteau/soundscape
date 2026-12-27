@@ -18,7 +18,8 @@ export const SCRIPTED_PAGE = `http://localhost:${devPort}/scripted/`;
 export const LISTENING_PAGE = `http://127.0.0.1:${listeningPort}/`;
 
 /** Tests that need playback to keep up with real time. */
-export const REAL_TIME = /(autoplay|failure|files|links|listening|page|playback|seeking|whole)\.spec\.ts/;
+export const REAL_TIME =
+  /(autoplay|failure|files|links|listening|page|playback|seeking|whole)\.spec\.ts/;
 
 const session = join(import.meta.dirname, 'e2e/listening.json');
 

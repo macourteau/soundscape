@@ -20,9 +20,11 @@ fail() {
   exit 1
 }
 
-[ $# -gt 0 ] || { echo "usage: $0 PROGRAM..." >&2; exit 2; }
+[ $# -gt 0 ] || {
+  echo "usage: $0 PROGRAM..." >&2; exit 2
+}
 for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_P12_PASSWORD APPLE_API_KEY_P8_BASE64 \
-            APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_TEAM_ID; do
+  APPLE_API_KEY_ID APPLE_API_ISSUER_ID APPLE_TEAM_ID; do
   [ -n "${!name:-}" ] || fail "$name is not set"
 done
 certificate=$MACOS_CERTIFICATE_P12_BASE64
@@ -84,7 +86,7 @@ apple_certificate https://www.apple.com/appleca/AppleIncRootCertificate.cer \
 # the user, so a machine that is not thrown away afterwards keeps its own.
 if [ "${GITHUB_ACTIONS:-}" = true ]; then
   searched=(/Library/Keychains/System.keychain
-            /System/Library/Keychains/SystemRootCertificates.keychain)
+    /System/Library/Keychains/SystemRootCertificates.keychain)
   while IFS= read -r line; do
     line="${line#"${line%%[![:space:]]*}"}"
     searched+=("$(tr -d '"' <<<"$line")")
@@ -106,7 +108,7 @@ step "signing"
 for program in "$@"; do
   # `--force` replaces the linker's own signature, without which Apple silicon runs nothing.
   if ! codesign --force --timestamp --options runtime \
-       --keychain "$keychain" --sign "$identity" "$program"; then
+    --keychain "$keychain" --sign "$identity" "$program"; then
     echo "signing $program failed. Apple's timestamp service answers: $(curl --silent \
       --output /dev/null --write-out '%{http_code}' --max-time 20 http://timestamp.apple.com/ts01 \
       || echo nothing)" >&2

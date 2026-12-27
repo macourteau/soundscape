@@ -13,8 +13,7 @@ body:
     attributes:
       label: How can it be heard or seen again?
       description: >-
-        For the music, attach the replay file that the page saves, or give the scene, the seed and
-        the time. For the command-line program, paste the command and what it printed.
+        For the music, attach the replay file that the page saves, or give the scene, the seed and the time. For the command-line program, paste the command and what it printed.
     validations:
       required: true
   - type: input

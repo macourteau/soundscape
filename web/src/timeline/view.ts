@@ -436,10 +436,7 @@ export class TimelineView {
     const [text, canvas] = [invitation.getBoundingClientRect(), guess.getBoundingClientRect()];
     context.save();
     context.globalCompositeOperation = 'destination-out';
-    context.translate(
-      text.x - canvas.x + text.width * 0.46,
-      text.y - canvas.y + text.height / 2,
-    );
+    context.translate(text.x - canvas.x + text.width * 0.46, text.y - canvas.y + text.height / 2);
     context.scale(text.width * 0.78, text.height * 1.05);
     const clearing = context.createRadialGradient(0, 0, 0, 0, 0, 1);
     clearing.addColorStop(0.55, '#000');

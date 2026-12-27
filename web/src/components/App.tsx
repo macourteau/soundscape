@@ -62,13 +62,7 @@ function Soundscape({ page }: { page: Page }) {
             {room === 'wide' && <Extras isUsable={isOpen} style={extrasPlace} />}
           </div>
         </Timeline>
-        <Controls
-          room={room}
-          isOpen={isOpen}
-          isInert={isAsking}
-          onOpen={setOpen}
-          onDown={goDown}
-        />
+        <Controls room={room} isOpen={isOpen} isInert={isAsking} onOpen={setOpen} onDown={goDown} />
         {room !== 'wide' && <Extras isUsable={!isAsking} ref={extras} />}
         {room === 'narrow' && <footer>{themeButton}</footer>}
       </main>

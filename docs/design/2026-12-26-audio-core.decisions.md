@@ -3,7 +3,7 @@
 Numbers of decisions in the sound engine's own file are given as "engine 124".
 
 | # | Decision | By | Why |
-|---|----------|----|-----|
+| --- | --- | --- | --- |
 | 1 | The crate is `crates/sound`, package `soundscape-sound` | design | It says what is in it. `daw` would promise recording and plugins, `core` says nothing, `mixer` is one of its modules, and `web/audio` is already the player |
 | 2 | One crate, and none for `dsp` or for instruments | design | Neither would have a second user |
 | 3 | `engine` keeps its name and passes on the types of `sound` | design | `session`, `export`, `cli`, `wasm` and the page keep their imports |

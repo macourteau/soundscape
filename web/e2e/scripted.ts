@@ -25,7 +25,7 @@ export async function waitForStillness(page: Page): Promise<void> {
   await page.locator('.stage').evaluate(async (stage) => {
     // Counted in frames, because one of them can take long on a slow machine.
     let before = '';
-    for (let still = 0; still < 10; ) {
+    for (let still = 0; still < 10;) {
       await new Promise(requestAnimationFrame);
       const present = getComputedStyle(stage).getPropertyValue('--present');
       still = present === before ? still + 1 : 0;
@@ -66,7 +66,7 @@ export function pressControls(page: Page, presses: 1 | 2): Promise<Frame[]> {
     let hasMoved = false;
     press();
     // Counted in frames, because on a slow machine the movement takes longer.
-    for (let still = 0; still < 20 || mustTurn || !hasMoved; ) {
+    for (let still = 0; still < 20 || mustTurn || !hasMoved;) {
       await new Promise(requestAnimationFrame);
       const last = frames.at(-1)?.names[0]?.left;
       const frame = look();

@@ -14,11 +14,17 @@ team=56WMU6GKFB
 
 notarized=true run=true
 case "${1:-}" in
-  --not-notarized-yet) notarized=false; shift ;;
-  --without-running) run=false; shift ;;
+  --not-notarized-yet)
+    notarized=false; shift
+    ;;
+  --without-running)
+    run=false; shift
+    ;;
 esac
 [ $# -gt 0 ] \
-  || { echo "usage: $0 [--not-notarized-yet | --without-running] PROGRAM..." >&2; exit 2; }
+  || {
+    echo "usage: $0 [--not-notarized-yet | --without-running] PROGRAM..." >&2; exit 2
+  }
 
 fail() {
   echo "verify-macos: FAIL $1" >&2
@@ -49,13 +55,15 @@ for program in "$@"; do
   # ends with the certificate.
   grep -q '^Timestamp=' <<<"$info" || fail "$program: it has no secure timestamp"
 
-  "$notarized" || { echo "verify-macos: $program is signed"; continue; }
+  "$notarized" || {
+    echo "verify-macos: $program is signed"; continue
+  }
 
   # `--type open` with this context is the assessment that answers for a bare file: `--type execute`
   # rejects everything that is not an application, Apple's own programs included. The ticket cannot
   # be stapled to a bare program, so this asks Apple for it, as a user's machine does.
   assessment="$(spctl --assess --type open --context context:primary-signature \
-                  --ignore-cache --no-cache --verbose=2 "$program" 2>&1)" \
+    --ignore-cache --no-cache --verbose=2 "$program" 2>&1)" \
     || fail "$program: Gatekeeper rejects it: $assessment"
   grep -q 'source=Notarized Developer ID' <<<"$assessment" \
     || fail "$program: it is not notarized: $assessment"

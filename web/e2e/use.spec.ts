@@ -87,39 +87,41 @@ test('a click on the timeline goes there, keys do too, and a drag selects a stre
   await expect(page.getByRole('group', { name: /^Save \d+ min/ })).toBeVisible();
 });
 
-test('a stretch is saved as heard, unless a finished piece is asked for', ONE_BROWSER, async ({
-  page,
-}) => {
-  await page.clock.install();
-  await openScripted(page, 'playing');
-  const button = page.getByRole('button', { name: 'Save a stretch' });
-  const place = await button.boundingBox();
-  await button.click();
-  await expect(page.getByRole('radio', { name: 'As heard' })).toBeChecked();
-  await page.getByRole('radio', { name: 'As a finished piece' }).check();
-  await page.getByRole('slider', { name: 'Stretch to save, lowest' }).focus();
-  await page.keyboard.press('ArrowRight');
-  await page.getByRole('button', { name: 'MIDI' }).click();
-  await expect(status(page)).toHaveText(/^Exporting 4 min 59 s as MIDI\.$/);
-  await page.clock.runFor(EXPORT);
-  await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.mid, 4 min 59 s\.$/);
+test(
+  'a stretch is saved as heard, unless a finished piece is asked for',
+  ONE_BROWSER,
+  async ({ page }) => {
+    await page.clock.install();
+    await openScripted(page, 'playing');
+    const button = page.getByRole('button', { name: 'Save a stretch' });
+    const place = await button.boundingBox();
+    await button.click();
+    await expect(page.getByRole('radio', { name: 'As heard' })).toBeChecked();
+    await page.getByRole('radio', { name: 'As a finished piece' }).check();
+    await page.getByRole('slider', { name: 'Stretch to save, lowest' }).focus();
+    await page.keyboard.press('ArrowRight');
+    await page.getByRole('button', { name: 'MIDI' }).click();
+    await expect(status(page)).toHaveText(/^Exporting 4 min 59 s as MIDI\.$/);
+    await page.clock.runFor(EXPORT);
+    await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.mid, 4 min 59 s\.$/);
 
-  // It can be cancelled in the same place.
-  await button.click();
-  await page.getByRole('button', { name: 'Audio' }).click();
-  const cancel = page.getByRole('button', { name: /^Cancel, \d+%$/ });
-  await expect(cancel).toBeVisible();
-  expect(await cancel.boundingBox()).toEqual(place);
-  await cancel.click();
-  await page.clock.runFor(EXPORT);
-  await expect(status(page)).toHaveText('Nothing was saved.');
-  await expect(button).toBeEnabled();
+    // It can be cancelled in the same place.
+    await button.click();
+    await page.getByRole('button', { name: 'Audio' }).click();
+    const cancel = page.getByRole('button', { name: /^Cancel, \d+%$/ });
+    await expect(cancel).toBeVisible();
+    expect(await cancel.boundingBox()).toEqual(place);
+    await cancel.click();
+    await page.clock.runFor(EXPORT);
+    await expect(status(page)).toHaveText('Nothing was saved.');
+    await expect(button).toBeEnabled();
 
-  // A replay file is offered beside it, for the whole timeline.
-  await button.click();
-  await page.getByRole('button', { name: 'Replay file The whole timeline' }).click();
-  await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.json, for the whole timeline\.$/);
-});
+    // A replay file is offered beside it, for the whole timeline.
+    await button.click();
+    await page.getByRole('button', { name: 'Replay file The whole timeline' }).click();
+    await expect(status(page)).toHaveText(/^Saved soundscape-\S+\.json, for the whole timeline\.$/);
+  },
+);
 
 test('a page that has only just begun has too little to save', ONE_BROWSER, async ({ page }) => {
   await openScripted(page, 'first');
@@ -245,31 +247,35 @@ test('a scene of the listener survives a reload', ONE_BROWSER, async ({ page }) 
   await expect(page.getByRole('button', { name: 'Rain', exact: true })).toBeVisible();
 });
 
-test('a scene is copied as a link and imported from it', ONE_BROWSER, async ({ page, browserName }) => {
-  await allowClipboard(page, browserName);
-  await openScripted(page, 'playing');
-  const tempo = page.getByRole('slider', { name: 'Tempo' });
-  await tempo.fill('90');
-  await page.getByRole('button', { name: 'Your scenes' }).click();
-  const sheet = page.getByRole('group', { name: 'Your scenes' });
-  const note = sheet.getByRole('status');
-  await sheet.getByRole('button', { name: 'Copy as a link' }).press('Enter');
-  await expect(note).toHaveText('Link copied.');
-  const link = await readClipboard(page);
-  expect(link).toMatch(/^https:\/\/macourteau\.github\.io\/soundscape\/#[\w-]{50,56}$/);
+test(
+  'a scene is copied as a link and imported from it',
+  ONE_BROWSER,
+  async ({ page, browserName }) => {
+    await allowClipboard(page, browserName);
+    await openScripted(page, 'playing');
+    const tempo = page.getByRole('slider', { name: 'Tempo' });
+    await tempo.fill('90');
+    await page.getByRole('button', { name: 'Your scenes' }).click();
+    const sheet = page.getByRole('group', { name: 'Your scenes' });
+    const note = sheet.getByRole('status');
+    await sheet.getByRole('button', { name: 'Copy as a link' }).press('Enter');
+    await expect(note).toHaveText('Link copied.');
+    const link = await readClipboard(page);
+    expect(link).toMatch(/^https:\/\/macourteau\.github\.io\/soundscape\/#[\w-]{50,56}$/);
 
-  await page.keyboard.press('Escape');
-  await tempo.fill('50');
-  await writeClipboard(page, ` ${link}\n`);
-  await page.getByRole('button', { name: 'Your scenes' }).click();
-  await sheet.getByRole('button', { name: 'Import from clipboard' }).press('Enter');
-  await expect(note).toHaveText('Scene imported.');
-  await expect(tempo).toHaveValue('90');
-  await expect(status(page)).toHaveText('Crossfading to the shared scene.');
-  await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(tempo).toHaveValue('50');
-});
+    await page.keyboard.press('Escape');
+    await tempo.fill('50');
+    await writeClipboard(page, ` ${link}\n`);
+    await page.getByRole('button', { name: 'Your scenes' }).click();
+    await sheet.getByRole('button', { name: 'Import from clipboard' }).press('Enter');
+    await expect(note).toHaveText('Scene imported.');
+    await expect(tempo).toHaveValue('90');
+    await expect(status(page)).toHaveText('Crossfading to the shared scene.');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await expect(tempo).toHaveValue('50');
+  },
+);
 
 test('says so when the clipboard is of no use', ONE_BROWSER, async ({ page, browserName }) => {
   await allowClipboard(page, browserName);
@@ -399,11 +405,15 @@ function paleTexts(page: Page): Promise<string[]> {
       if (!isShown || element.closest('[inert], :disabled, .hidden, option')) continue;
       seen++;
       const around: Element[] = [];
-      for (let next: Element | null = element; next; next = next.parentElement) around.unshift(next);
+      for (let next: Element | null = element; next; next = next.parentElement)
+        around.unshift(next);
       for (const each of around) paint(getComputedStyle(each).backgroundColor);
       const ground = luminance();
       const { color, fontSize, fontWeight } = getComputedStyle(element);
-      paint(color, around.reduce((all, each) => all * Number(getComputedStyle(each).opacity), 1));
+      paint(
+        color,
+        around.reduce((all, each) => all * Number(getComputedStyle(each).opacity), 1),
+      );
       const [dark = 0, light = 0] = [ground, luminance()].sort((a, b) => a - b);
       const size = Number.parseFloat(fontSize);
       const isLarge = size >= 24 || (size >= 18.66 && Number(fontWeight) >= 700);

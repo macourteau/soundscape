@@ -38,10 +38,20 @@ export function momentAt(
   const instruments = Object.fromEntries(
     ELEMENTS.map((element) => [element, lastAt(score.instruments[element], seconds)?.instrument]),
   ) as Moment['instruments'];
-  return { hue, key, mode, instruments, keyIsComing: isComing('key'), modeIsComing: isComing('mode') };
+  return {
+    hue,
+    key,
+    mode,
+    instruments,
+    keyIsComing: isComing('key'),
+    modeIsComing: isComing('mode'),
+  };
 }
 
-function valueOf(change: ControlChange, name: 'key' | 'mode'): Controls['key' | 'mode'] | undefined {
+function valueOf(
+  change: ControlChange,
+  name: 'key' | 'mode',
+): Controls['key' | 'mode'] | undefined {
   if (name === 'key') return 'key' in change ? change.key : undefined;
   return 'mode' in change ? change.mode : undefined;
 }

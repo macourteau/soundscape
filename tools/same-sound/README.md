@@ -19,8 +19,8 @@ With five jobs, a full render takes five to nine minutes and 21 GB of disk, and 
 
 The verdict is `same`, with exit code 0, if both builds play the same notes and every stem and every mix is one of these:
 
-| | |
-|---|---|
+|  |  |
+| --- | --- |
 | exact | The files hold the same samples, which are rounded to 24 bits |
 | follows | In every third octave of every 85 ms, the difference is at least 30 dB below the sound. No level is then off by more than 0.3 dB |
 | silent | Nothing is to be heard in either build, which proves nothing |

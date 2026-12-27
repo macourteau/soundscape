@@ -42,7 +42,7 @@ function playOneMinute(): Visit {
     while (session.time <= MINUTE) {
       session.render(chunk);
       while (session.work() !== 'done') continue;
-      for (let save; (save = session.takeSave()); ) {
+      for (let save; (save = session.takeSave());) {
         if (save.snapshot) stored.set(save.position, save.snapshot);
         history = save.history;
       }
@@ -63,7 +63,7 @@ function seekJustBefore({ history, stored }: Visit): number {
   session.execute({ seek: { to: MINUTE - 1, hidden: false } });
   const loaded: number[] = [];
   const seconds = secondsFor(() => {
-    for (let work; (work = session.work()) !== 'moved'; ) {
+    for (let work; (work = session.work()) !== 'moved';) {
       if (work === 'done') throw new Error('the seek led nowhere');
       if (typeof work !== 'object') continue;
       loaded.push(work.load);

@@ -6,12 +6,33 @@
     <title>Playback checks</title>
     <link rel="icon" href="data:," />
     <style>
-      body { font: 15px/1.5 system-ui; max-width: 46rem; margin: 2rem auto; padding: 0 1rem }
-      dl { display: grid; grid-template-columns: 16rem 1fr; margin: 1rem 0 }
-      dt { color: #555 }
-      dd { margin: 0; font-variant-numeric: tabular-nums }
-      label { display: block }
-      pre { height: 18rem; overflow: auto; background: #f3f3f3; padding: .5rem }
+      body {
+        font: 15px/1.5 system-ui;
+        max-width: 46rem;
+        margin: 2rem auto;
+        padding: 0 1rem;
+      }
+      dl {
+        display: grid;
+        grid-template-columns: 16rem 1fr;
+        margin: 1rem 0;
+      }
+      dt {
+        color: #555;
+      }
+      dd {
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+      }
+      label {
+        display: block;
+      }
+      pre {
+        height: 18rem;
+        overflow: auto;
+        background: #f3f3f3;
+        padding: 0.5rem;
+      }
     </style>
     <script type="module" src="./main.ts"></script>
   </head>
@@ -22,17 +43,31 @@
       <button id="reset">Reset the measurements</button>
     </p>
     <label><input id="drone" autocomplete="off" type="checkbox" checked /> Drone on</label>
-    <label><input id="tempo" autocomplete="off" type="range" min="30" max="120" value="60" /> Tempo</label>
-    <label><input id="volume" autocomplete="off" type="range" min="0" max="1" step="0.01" value="1" /> Volume</label>
-    <label><input id="load" autocomplete="off" type="checkbox" /> Fill the Worker's spare time by rendering a second session</label>
-    <label><input id="companion" autocomplete="off" type="checkbox" checked /> Nearly silent audio element alongside, for the media keys</label>
+    <label
+      ><input id="tempo" autocomplete="off" type="range" min="30" max="120" value="60" />
+      Tempo</label
+    >
+    <label
+      ><input id="volume" autocomplete="off" type="range" min="0" max="1" step="0.01" value="1" />
+      Volume</label
+    >
+    <label
+      ><input id="load" autocomplete="off" type="checkbox" /> Fill the Worker's spare time by
+      rendering a second session</label
+    >
+    <label
+      ><input id="companion" autocomplete="off" type="checkbox" checked /> Nearly silent audio
+      element alongside, for the media keys</label
+    >
 
     <h2>Seeking</h2>
     <p>
       <button data-back="30">Back 30 s</button>
       <button data-back="60">Back 1 min</button>
       <button data-back="300">Back 5 min</button>
-      <label>Go to second <input id="target" autocomplete="off" type="number" min="0" value="60" /></label>
+      <label
+        >Go to second <input id="target" autocomplete="off" type="number" min="0" value="60"
+      /></label>
       <button id="go">Go</button>
       <button id="cancel">Cancel</button>
     </p>
@@ -46,40 +81,77 @@
       <button id="prepare">Save a timeline of 3 minutes, before the first play</button>
     </p>
     <dl>
-      <dt>Position</dt><dd id="position"></dd>
-      <dt>Timeline</dt><dd id="opening"></dd>
-      <dt>Saving</dt><dd id="saving"></dd>
-      <dt>Seeking reaches back to</dt><dd id="reach"></dd>
-      <dt>Seek</dt><dd id="seek">none</dd>
-      <dt>Offer</dt><dd id="offer">none</dd>
-      <dt>Planned notes</dt><dd id="planned">0</dd>
-      <dt>Saved for later</dt><dd id="prepared"></dd>
+      <dt>Position</dt>
+      <dd id="position"></dd>
+      <dt>Timeline</dt>
+      <dd id="opening"></dd>
+      <dt>Saving</dt>
+      <dd id="saving"></dd>
+      <dt>Seeking reaches back to</dt>
+      <dd id="reach"></dd>
+      <dt>Seek</dt>
+      <dd id="seek">none</dd>
+      <dt>Offer</dt>
+      <dd id="offer">none</dd>
+      <dt>Planned notes</dt>
+      <dd id="planned">0</dd>
+      <dt>Saved for later</dt>
+      <dd id="prepared"></dd>
     </dl>
 
     <h2>Measurements</h2>
     <dl>
-      <dt>Audio context</dt><dd id="context">not started</dd>
-      <dt>Played</dt><dd id="played">0 s</dd>
-      <dt>Gaps</dt><dd id="gaps">0</dd>
-      <dt>Silence in gaps</dt><dd id="missing">0 ms</dd>
-      <dt>Reserve now</dt><dd id="reserve"></dd>
-      <dt>Lowest reserve</dt><dd id="lowest"></dd>
-      <dt>Output peak</dt><dd id="peak">0</dd>
-      <dt>Time hidden</dt><dd id="hidden">0 s</dd>
-      <dt>Gaps while hidden</dt><dd id="hidden-gaps">0</dd>
-      <dt>Rendered in the background</dt><dd id="background">0 s</dd>
-      <dt>Audio outputs the page can see</dt><dd id="outputs"></dd>
+      <dt>Audio context</dt>
+      <dd id="context">not started</dd>
+      <dt>Played</dt>
+      <dd id="played">0 s</dd>
+      <dt>Gaps</dt>
+      <dd id="gaps">0</dd>
+      <dt>Silence in gaps</dt>
+      <dd id="missing">0 ms</dd>
+      <dt>Reserve now</dt>
+      <dd id="reserve"></dd>
+      <dt>Lowest reserve</dt>
+      <dd id="lowest"></dd>
+      <dt>Output peak</dt>
+      <dd id="peak">0</dd>
+      <dt>Time hidden</dt>
+      <dd id="hidden">0 s</dd>
+      <dt>Gaps while hidden</dt>
+      <dd id="hidden-gaps">0</dd>
+      <dt>Rendered in the background</dt>
+      <dd id="background">0 s</dd>
+      <dt>Audio outputs the page can see</dt>
+      <dd id="outputs"></dd>
     </dl>
     <pre id="log" aria-label="Log"></pre>
 
     <h2>To check by hand</h2>
     <ul>
-      <li>Hidden tab: play, reset, switch to another tab for an hour, then come back. The gaps must still be 0.</li>
-      <li>Media keys: play, switch to another app, press play/pause, previous and next. Each one that arrives appears in the log. Repeat without the audio element.</li>
-      <li>Seeking: play for a minute, move the tempo, play on and go back past the change. Playback must go on until you choose, then fade. Try each choice, and "Return to where I was".</li>
-      <li>Hidden tab: do the same with the previous-track key while the tab is hidden, come back and choose differently.</li>
-      <li>Reload the page and play: it goes on from the last whole minute. In a second tab, the page says that it does not save.</li>
-      <li>Headphones: play, unplug or disconnect them. See whether the log shows it without the browser asking for permission.</li>
+      <li>
+        Hidden tab: play, reset, switch to another tab for an hour, then come back. The gaps must
+        still be 0.
+      </li>
+      <li>
+        Media keys: play, switch to another app, press play/pause, previous and next. Each one that
+        arrives appears in the log. Repeat without the audio element.
+      </li>
+      <li>
+        Seeking: play for a minute, move the tempo, play on and go back past the change. Playback
+        must go on until you choose, then fade. Try each choice, and "Return to where I was".
+      </li>
+      <li>
+        Hidden tab: do the same with the previous-track key while the tab is hidden, come back and
+        choose differently.
+      </li>
+      <li>
+        Reload the page and play: it goes on from the last whole minute. In a second tab, the page
+        says that it does not save.
+      </li>
+      <li>
+        Headphones: play, unplug or disconnect them. See whether the log shows it without the
+        browser asking for permission.
+      </li>
     </ul>
   </body>
 </html>

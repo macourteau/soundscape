@@ -28,7 +28,10 @@ class FakeDatabase {
       objectStore: (name: string) => {
         if (![scope].flat().includes(name)) throw new Error(`${name} is not in the transaction`);
         const request = (run: (store: Map<IDBValidKey, unknown>) => unknown) => {
-          const request = { result: undefined as unknown, onsuccess: undefined as (() => void) | undefined };
+          const request = {
+            result: undefined as unknown,
+            onsuccess: undefined as (() => void) | undefined,
+          };
           work.push((contents) => {
             request.result = run(contents[name] ?? new Map<IDBValidKey, unknown>());
             request.onsuccess?.();
@@ -39,7 +42,10 @@ class FakeDatabase {
           get: (key: IDBValidKey) => request((store) => store.get(key)),
           put: (value: unknown, key: IDBValidKey) => request((store) => store.set(key, value)),
           delete: (key: IDBValidKey) => request((store) => store.delete(key)),
-          clear: () => request((store) => { store.clear(); }),
+          clear: () =>
+            request((store) => {
+              store.clear();
+            }),
         };
       },
     };
@@ -62,7 +68,9 @@ let database: FakeDatabase;
 beforeEach(() => {
   database = new FakeDatabase();
   vi.stubGlobal('navigator', {
-    locks: { request: (_name: string, _options: object, run: () => unknown) => Promise.resolve(run()) },
+    locks: {
+      request: (_name: string, _options: object, run: () => unknown) => Promise.resolve(run()),
+    },
   });
   vi.stubGlobal('indexedDB', {
     open: () => {

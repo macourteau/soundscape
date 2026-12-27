@@ -15,7 +15,13 @@ import type {
 } from '../audio/messages';
 import { type Files, SAMPLE_RATE, type Sound, type SoundListener } from '../src/session/sound';
 import type { SceneChoice } from '../src/state/adjusting';
-import { allChanges, controlName, type Controls, ELEMENTS, withChange } from '../src/state/controls';
+import {
+  allChanges,
+  controlName,
+  type Controls,
+  ELEMENTS,
+  withChange,
+} from '../src/state/controls';
 import type { Press } from '../src/state/timeline';
 import { Branch } from './branch';
 import type { History } from './states';

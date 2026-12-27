@@ -17,12 +17,14 @@ set -euo pipefail
 signer="Marc-Antoine Courteau"
 root="$(cd "$(dirname "$0")" && pwd)/microsoft-identity-verification-root-2020.pem"
 
-[ $# -gt 0 ] || { echo "usage: $0 PROGRAM..." >&2; exit 2; }
+[ $# -gt 0 ] || {
+  echo "usage: $0 PROGRAM..." >&2; exit 2
+}
 
 for program in "$@"; do
   status=0
   report="$(osslsigncode verify -CAfile "$root" -TSA-CAfile "$root" -ignore-crl \
-              -in "$program" 2>&1)" || status=$?
+    -in "$program" 2>&1)" || status=$?
   fail() {
     printf '%s\n' "$report" >&2
     echo "verify-windows: FAIL $program: $1" >&2

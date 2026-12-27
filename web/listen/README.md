@@ -53,16 +53,16 @@ Answers belong to what a block sounds like. If a branch has moved on or you chan
 
 A session is one JSON file. [`example.json`](example.json) compares two builds, two instruments of one element, and three amounts of reverb with a hidden pair.
 
-| Field of the session | |
-| --- | --- |
-| `title` | Heads the page |
-| `intro` | Optional text below it |
-| `blocks` | The comparisons, in order |
+| Field of the session |                           |
+| -------------------- | ------------------------- |
+| `title`              | Heads the page            |
+| `intro`              | Optional text below it    |
+| `blocks`             | The comparisons, in order |
 
-| Field of a block | |
+| Field of a block |  |
 | --- | --- |
 | `id` | Names the block in the answers |
-| `title` | |
+| `title` |  |
 | `listen` | Optional: what to listen for |
 | `versions` | One to eight versions |
 | `element` | Optional: the element that the block is about. It can then be heard alone as well as in the mix |
@@ -70,19 +70,19 @@ A session is one JSON file. [`example.json`](example.json) compares two builds, 
 | `matchLoudness` | `false` for a block that compares levels. The default is `true` |
 | `hiddenPair` | `true` plays one version, chosen at random, under two numbers. This leaves room for seven versions. The default is `false` |
 
-| Field of a version | |
-| --- | --- |
-| `id` | Names the version in the answers |
-| `name` | What the key says. The default is the id |
-| `instrument` | The only instrument that the block's `element` may use |
+| Field of a version |                                                        |
+| ------------------ | ------------------------------------------------------ |
+| `id`               | Names the version in the answers                       |
+| `name`             | What the key says. The default is the id               |
+| `instrument`       | The only instrument that the block's `element` may use |
 
 These fields can be in a version, or in the block for all of its versions:
 
-| Field | Default | |
+| Field | Default |  |
 | --- | --- | --- |
 | `build` | none | A branch, a tag or a commit, or `working-tree` for the checkout as it is, with changes that are not committed |
 | `scene` | `everyday` | A scene as on the command line. Its values are those of the build |
-| `seed` | `1` | |
+| `seed` | `1` |  |
 | `start` | `0` | The moment of the timeline that the block starts with, as `1:02:03`, `2:03` or `3.5` |
 | `changes` | none | What a listener does, in the format of `soundscape render --changes`. Without `at`, a change happens at the start of the timeline |
 

@@ -118,19 +118,27 @@ test.each([
   ['feltUpright', 62, 56, 'leads'],
   ['grandPiano', 63, 56, 'leads'],
   ['electricPiano', 64, 56, 'leads'],
-] as const)('a link that names %s, with number %i, has %i characters', (name, number, length, element) => {
-  expect(INSTRUMENT_NUMBERS[name]).toBe(number);
-  const instruments = { ...CONTROLS.instruments, [element]: [name] };
-  const [, fragment = ''] = linkTo({ ...CONTROLS, instruments }).split('#');
+] as const)(
+  'a link that names %s, with number %i, has %i characters',
+  (name, number, length, element) => {
+    expect(INSTRUMENT_NUMBERS[name]).toBe(number);
+    const instruments = { ...CONTROLS.instruments, [element]: [name] };
+    const [, fragment = ''] = linkTo({ ...CONTROLS, instruments }).split('#');
 
-  expect(fragment).toHaveLength(length);
-  expect(controlsIn(fragment)?.instruments).toEqual(instruments);
-});
+    expect(fragment).toHaveLength(length);
+    expect(controlsIn(fragment)?.instruments).toEqual(instruments);
+  },
+);
 
 test('only the part after the # counts, with or without space around it', () => {
   const [, fragment = ''] = linkTo(CONTROLS).split('#');
 
-  for (const text of [fragment, `#${fragment}`, ` \n${fragment}\n`, `http://localhost:1/?a#${fragment} `]) {
+  for (const text of [
+    fragment,
+    `#${fragment}`,
+    ` \n${fragment}\n`,
+    `http://localhost:1/?a#${fragment} `,
+  ]) {
     expect(controlsIn(text), text).toEqual(CONTROLS);
   }
 });
@@ -179,7 +187,10 @@ describe('nothing is taken from', () => {
 
   test.each<[string, Partial<Controls>]>([
     ['an amount above its range', { echo: 1001 }],
-    ['a level that ends below its start', { level: { ...CONTROLS.level, bass: { low: 6, high: 5 } } }],
+    [
+      'a level that ends below its start',
+      { level: { ...CONTROLS.level, bass: { low: 6, high: 5 } } },
+    ],
     ['a level above its range', { level: { ...CONTROLS.level, bass: { low: 0, high: 1001 } } }],
     ['a tempo that is too slow', { tempo: 29_999 }],
     ['a tempo that is too fast', { tempo: 120_001 }],

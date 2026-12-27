@@ -190,7 +190,7 @@ class SessionHost {
 
   /** Passes on what the session has to say, and gives it time if it needs some. */
   #report(): void {
-    for (let save; (save = this.#session.takeSave()); ) {
+    for (let save; (save = this.#session.takeSave());) {
       const written = this.#storage?.write(this.#build, save, this.#replace);
       this.#replace = false;
       save.free();

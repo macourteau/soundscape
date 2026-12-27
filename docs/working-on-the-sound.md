@@ -27,7 +27,7 @@ Instruments, scenes, effects, ways to generate notes, drum patterns, and anythin
 Everything is in `crates/engine/src`.
 
 | To change | Look in |
-|---|---|
+| --- | --- |
 | Levels, reverb, echo and the instruments of a scene | `scenes/values.rs` |
 | An instrument: partials, envelope, filter, sends, width | the file of its element in `instruments/` (`pads.rs`, `bells.rs`, …), `instruments/piano/`, `instruments/electric_piano.rs` |
 | Low cuts, moving bands, room for the leads, reverb and echo settings, saturation, limiter | `mixer/wiring.rs`, one table |

@@ -31,7 +31,7 @@ async function prepare(): Promise<void> {
     }
     session.render(chunk);
     session.takeUpdates();
-    for (let save; (save = session.takeSave()); ) {
+    for (let save; (save = session.takeSave());) {
       await storage.write(build, save, replace);
       replace = false;
       report({ minutes: Math.floor(frame / FRAMES_PER_MINUTE), done: false });

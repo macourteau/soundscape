@@ -18,7 +18,10 @@ export async function allowClipboard(page: Page, browserName: string): Promise<v
         return Promise.resolve();
       },
     };
-    Object.defineProperty(Navigator.prototype, 'clipboard', { value: clipboard, configurable: true });
+    Object.defineProperty(Navigator.prototype, 'clipboard', {
+      value: clipboard,
+      configurable: true,
+    });
   });
 }
 

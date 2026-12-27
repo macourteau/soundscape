@@ -20,20 +20,19 @@
 
 ## Approach
 
-![Parts](diagrams/2026-12-26-audio-core-parts.svg)
-(source: diagrams/2026-12-26-audio-core-parts.mmd)
+![Parts](diagrams/2026-12-26-audio-core-parts.svg) (source: diagrams/2026-12-26-audio-core-parts.mmd)
 
 We cut where `Engine::render` has written the events and the mixer plays them, and leave the synthesis as it is.
 
-**Core.** `crates/sound` plays a *project*: channels, sends, sidechains and a master, given as data and built once. A *channel* has effects, a fader, sends and an output. A *track* is a channel with an instrument. A running instrument is a *layer*. A track has more than one while old notes ring out after a change of instrument.
+**Core.** `crates/sound` plays a _project_: channels, sends, sidechains and a master, given as data and built once. A _channel_ has effects, a fader, sends and an output. A _track_ is a channel with an instrument. A running instrument is a _layer_. A track has more than one while old notes ring out after a change of instrument.
 
-**Application.** `crates/engine` keeps its name, public interface and musical decisions. One module, the *console*, builds the project and, for every block, turns levels into lanes and events into commands.
+**Application.** `crates/engine` keeps its name, public interface and musical decisions. One module, the _console_, builds the project and, for every block, turns levels into lanes and events into commands.
 
 **Three things cross the border.**
 
 1. The project, once.
-2. *Lanes*: numbers that move, such as a fader or the brightness. The application gives each a value per block, and the core draws a line to it.
-3. *Commands* with exact ticks: notes, instruments, sends, and the *tones*, which are the chord track of the core.
+2. _Lanes_: numbers that move, such as a fader or the brightness. The application gives each a value per block, and the core draws a line to it.
+3. _Commands_ with exact ticks: notes, instruments, sends, and the _tones_, which are the chord track of the core.
 
 A frequency per note would not do instead of the tones: tuned noise, the piano and the drones follow the chord while a note sounds, and struck sounds look ahead to the next one.
 
@@ -42,7 +41,7 @@ A frequency per note would not do instead of the tones: tuned noise, the piano a
 ## Structure
 
 | Location | Responsibility |
-|---|---|
+| --- | --- |
 | `sound/time`, `transport`, `audio` | Ticks, tempo, positions, meter; rate, blocks, gains |
 | `sound/chance`, `pitch` | Seeded movement; pitches, chords, tuning, tones |
 | `sound/parameter` | What a parameter is, and how it is read |
@@ -58,7 +57,7 @@ The rest of `engine` stays. `sound` depends on no other crate of the workspace. 
 ## Boundaries
 
 | Boundary | Contract |
-|---|---|
+| --- | --- |
 | Composer to console | Today's events. The composer never sees levels. |
 | Console to mixer | Lanes and commands of one block, in order of time. |
 | Mixer to instrument | Notes, profile, the moment and the tones. No element, no scene. |
@@ -243,7 +242,7 @@ The digest in `crates/session/build.rs`, which names the engine's version, must 
 ## Decisions
 
 | Decision | Alternatives rejected | Reason |
-|---|---|---|
+| --- | --- | --- |
 | Own core, cut out of the present engine | Firewheel, FunDSP and others | None can continue exactly from a snapshot, and all would change an approved sound |
 | One kind of channel, with or without an instrument | Tracks that play into separate buses | A track then has effects and a fader of its own, as in every workstation, and one id serves all |
 | The core handles layers | The application does | It would have to ask what still sounds |
@@ -256,15 +255,15 @@ Smaller choices are in the [decisions file](2026-12-26-audio-core.decisions.md).
 **Perceptually identical** has three levels. Every step says which one it needs.
 
 | Level | Meaning | For |
-|---|---|---|
+| --- | --- | --- |
 | exact | same samples, all stems | moved code |
 | follows | in every third octave of every 85 ms the difference is at least 30 dB below the stem | faster arithmetic |
 | listened | the owner compares blind | anything else |
 
 The gate of a step compares it with the step before.
 
-1. *Digests.* A small example prints a hash per minute of events, output, mix and stems: six scenes, 15 minutes each, at 8,000, 44,100, 48,000 and 192,000 Hz, with a change of scene, a change of instrument and a restored snapshot. Events are equal in every step, sound in every exact one. Trials with shorter renders, or at 48 kHz only, missed faults.
-2. *Same sound.* A step that follows passes `same_sound.py` over the 57 pieces at 48 kHz and a third of them at 44.1 and 96. It is also compared with the last sound that the owner approved, so that small differences cannot add up. The tool judges phases and noise poorly, so no step may redraw them.
+1. _Digests._ A small example prints a hash per minute of events, output, mix and stems: six scenes, 15 minutes each, at 8,000, 44,100, 48,000 and 192,000 Hz, with a change of scene, a change of instrument and a restored snapshot. Events are equal in every step, sound in every exact one. Trials with shorter renders, or at 48 kHz only, missed faults.
+2. _Same sound._ A step that follows passes `same_sound.py` over the 57 pieces at 48 kHz and a third of them at 44.1 and 96. It is also compared with the last sound that the owner approved, so that small differences cannot add up. The tool judges phases and noise poorly, so no step may redraw them.
 3. All tests. The fault search also hears clicks, which the tool does not test.
 
 **Speed.** Old and new WASM run in turns, compared by processor time, once with Everyday and once with every element off.
@@ -272,7 +271,7 @@ The gate of a step compares it with the step before.
 **Where tests go.** About 300 of the 450 unit tests go to `sound`: all of `dsp` and `effects`, most of `instruments`, and those of the mixer that know no element. The fault search and all integration tests stay.
 
 | New test in `sound` | Proves |
-|---|---|
+| --- | --- |
 | 1, 8 and 100 tracks; stems add up | No limit, right order |
 | A sound cancels its delayed copy through every path | Latency |
 | Commands on their sample at 8,000, 11,111, 44,100 and 192,000 Hz. Every effect in a chain at the clock's rate, at 8,000 and 192,000 Hz | Rates |
@@ -291,7 +290,7 @@ The tests that guard the mixer do not change together with it: in steps 7 and 8 
 Every step is one pull request that leaves everything working. They follow each other, but 1 to 3 do not wait for 0, 3 can run beside 2, and 12, 13 and 15 beside each other. Step 0 waits until the owner has seen the view. The steps are merged in four groups, 1 to 3, 4 to 9, 10 and 11, and 12 to 15, each group within a short time, because every version of the engine starts returning listeners on a new timeline.
 
 | # | Step | Sound |
-|---|---|---|
+| --- | --- | --- |
 | 0 | Merge the mixer view, engine and page, behind its hidden corner | exact |
 | 1 | Guards: digests, the same-sound tool in `tools/`, the comparison of speed | none |
 | 2 | Cheap speed: sums, peaks, effects in place with an optional sidechain | exact |

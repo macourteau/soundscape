@@ -161,7 +161,9 @@ function toBits(controls: Controls, instruments: Set<number>, room: number): str
     field(BASS_STYLES[controls.bassStyle], BITS.bassStyle),
     field(Number(controls.keyMayChange), BITS.flag),
     field(Number(controls.modeMayChange), BITS.flag),
-    ...Array.from({ length: room }, (_, number) => field(Number(instruments.has(number)), BITS.flag)),
+    ...Array.from({ length: room }, (_, number) =>
+      field(Number(instruments.has(number)), BITS.flag),
+    ),
   ].join('');
 }
 

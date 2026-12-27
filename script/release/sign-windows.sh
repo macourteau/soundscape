@@ -17,10 +17,14 @@ jsign_sha256=61045bff112a523422fc0a8aa90b45c3606666608ad07b180809adc25dea4db1
 timestamps=http://timestamp.acs.microsoft.com
 
 tools="$(cd "$(dirname "$0")" && pwd)"
-[ $# -gt 0 ] || { echo "usage: $0 PROGRAM..." >&2; exit 2; }
+[ $# -gt 0 ] || {
+  echo "usage: $0 PROGRAM..." >&2; exit 2
+}
 : "${SIGN_ENDPOINT:?is not set}" "${SIGN_ALIAS:?is not set}"
 for program in "$@"; do
-  [ -f "$program" ] || { echo "sign-windows: FAIL $program is missing" >&2; exit 1; }
+  [ -f "$program" ] || {
+    echo "sign-windows: FAIL $program is missing" >&2; exit 1
+  }
 done
 
 scratch="$(mktemp -d)"
@@ -33,7 +37,9 @@ echo "$jsign_sha256  $scratch/jsign.jar" | shasum -a 256 --check --quiet
 # identity lacked the right to sign.
 AZ_TOKEN="$(az account get-access-token --resource https://codesigning.azure.net \
   --query accessToken --output tsv)"
-[ -n "$AZ_TOKEN" ] || { echo "sign-windows: FAIL az gave no token" >&2; exit 1; }
+[ -n "$AZ_TOKEN" ] || {
+  echo "sign-windows: FAIL az gave no token" >&2; exit 1
+}
 export AZ_TOKEN
 
 for program in "$@"; do

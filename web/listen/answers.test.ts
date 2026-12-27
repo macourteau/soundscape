@@ -150,7 +150,5 @@ test('answers that were changed after the key was shown say so', () => {
 test('a label leads to its version', () => {
   const block = firstOf(served());
   const answers = { ...newAnswers(block), key: ['velvet', 'round', 'velvet', 'sub'] };
-  expect(labelsOf(answers).map((label) => versionOf(block, answers, label))).toEqual([
-    2, 0, 2, 1,
-  ]);
+  expect(labelsOf(answers).map((label) => versionOf(block, answers, label))).toEqual([2, 0, 2, 1]);
 });
