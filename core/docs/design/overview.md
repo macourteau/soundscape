@@ -5,7 +5,7 @@
 
 ## Problem
 
-`crates/engine` mixes sound with music. Its mixer has a fixed set of tracks and buses in stereo, effects read chords and elements, bars have four beats, and reverb and echoes run at fixed inner rates. None of it can serve another application.
+`crates/engine` mixes sound with music. Its mixer has a fixed set of tracks and buses in stereo, effects read chords and elements, bars have four beats, and reverb and echoes run at fixed inner rates. No other application can use it.
 
 **Goals.** An audio core in which everything is a node in a graph, complete enough to build a digital audio workstation on, and Soundscape as its first application.
 
@@ -30,7 +30,7 @@
 
 **Two sides.** The control side checks, allocates, logs and frees. The audio side only computes.
 
-This is how a small part of Soundscape's mixer looks as a graph:
+Part of Soundscape's mixer:
 
 ![Example](diagrams/overview-example.svg)
 (source: diagrams/overview-example.mmd)
@@ -42,7 +42,7 @@ The core is a Cargo workspace of its own in the folder `core`, with its own docu
 | Location | Responsibility |
 |---|---|
 | `core/sound` | Time, signals, graph, parameters, state. No effects, no instruments |
-| `core/sound-nodes` | Built-in effects and instruments, and the tools they are made of, such as filters and the oversampler. |
+| `core/sound-nodes` | Built-in effects and instruments, and the tools they are made of, such as filters and the oversampler |
 | `core/sound-conformance` | The tests for built-in nodes and those of others |
 | `core/docs` | Designs and glossary of the core |
 | `.claude/agents` | Reviewers with one narrow subject each |
@@ -50,7 +50,7 @@ The core is a Cargo workspace of its own in the folder `core`, with its own docu
 
 Nothing in `core` refers to anything outside it. `sound-nodes` depends on `sound`, and `sound` on none of the others.
 
-Each row below gets a design of its own, in this order.
+Each of these gets a design of its own, in this order.
 
 | # | Sub-design | Charter | Status |
 |---|---|---|---|
@@ -65,7 +65,7 @@ Each row below gets a design of its own, in this order.
 
 ## Principles
 
-They hold in all of `core`. The README of each folder says what they mean there and names the check behind each one.
+The README of each folder in `core` says what they mean there and names the check behind each one.
 
 | Principle | Meaning | Enforced by |
 |---|---|---|
@@ -98,7 +98,7 @@ They hold in all of `core`. The README of each folder says what they mean there 
 
 **Quality profiles** group what trades fidelity for speed: oversampling, the shortest loop delay, the level below which a node may rest. *Render* is the reference and *draft* is faster. Applications can define others.
 
-**Conditions** are data: loops that cost speed or that a profile changed, high latency, blocks that took too long, nodes that started again from silence, values that are not numbers. They never stop playback. The core also logs through `tracing`, to whatever logger the application installs.
+**Conditions** are data: loops that cost speed or that a profile changed, high latency, blocks that took too long, nodes that started again from silence, values that are not numbers. They never stop playback. The core also logs through `tracing`.
 
 ### Core and node
 
@@ -147,11 +147,11 @@ If the time has passed when the edit is ready, it applies at the next block and 
 | The whole core first, Soundscape afterwards | Moving Soundscape step by step | Faster, without adapters. An early slice shows whether the graph is fast enough |
 | Own core | Firewheel, FunDSP, Tracktion | None continues exactly from a snapshot |
 
-Smaller choices are in the [decisions file](overview.decisions.md).
+Smaller choices: [decisions file](overview.decisions.md).
 
 ## Test plan
 
-Unit tests and their targets belong to the sub-designs. These scenarios cover the contracts between components. Nothing is faked in them.
+Unit tests belong to the sub-designs. Nothing is faked in these scenarios.
 
 | Scenario | Proves |
 |---|---|
@@ -165,7 +165,7 @@ Unit tests and their targets belong to the sub-designs. These scenarios cover th
 | 1,000 resting channel strips beside Soundscape slow it by less than 10% | Rest, no limit |
 | Soundscape against commit 231e4e9 | Same notes, enough speed |
 
-**Manual.** The owner listens to Soundscape on the core, and to 3/4.
+**Manual.** The owner listens after steps 7 and 8.
 
 ## Build order
 
@@ -186,4 +186,4 @@ Unit tests and their targets belong to the sub-designs. These scenarios cover th
 - Clips, recording, project files and undo, which belong to applications.
 - Hosting plugins. The node contract leaves room for it.
 - Several threads, and a graph for each note. Both can be added.
-- The mixer view, which is built again on the finished core.
+- The mixer view, which is built again afterwards.
