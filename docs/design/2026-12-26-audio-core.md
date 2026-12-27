@@ -1,6 +1,6 @@
 # Audio core
 
-- **Status:** Approved
+- **Status:** Superseded by [Soundscape on Tonemill](2026-12-27-soundscape-on-tonemill.md). Steps 1 to 3 of its build order are built and stay.
 - **Date:** 2026-12-26
 
 ## Problem
