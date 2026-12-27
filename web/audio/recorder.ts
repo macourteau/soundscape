@@ -21,10 +21,7 @@ export class Recorder {
   #recording: LiveRecording | undefined;
 
   /** `onBroken` receives what there is of a recording that is not complete. */
-  constructor(
-    files: Promise<Files>,
-    onBroken: (reason: unknown, files: FinishedFile[]) => void,
-  ) {
+  constructor(files: Promise<Files>, onBroken: (reason: unknown, files: FinishedFile[]) => void) {
     this.#files = files;
     this.#onBroken = onBroken;
   }

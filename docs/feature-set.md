@@ -19,7 +19,7 @@ The default sound is mostly texture, with a loose pulse, a slow steady bass, bel
 ## Sound elements
 
 | Element | Description | Default scene |
-|---|---|---|
+| --- | --- | --- |
 | Noise | Dark broadband bed with adjustable tone, from off to strong. Still, or moving slowly like wind far away | On, low |
 | Tuned noise | Noise filtered through the current chord, from dark and airy to high and glassy | On, low |
 | Drone | Root, fifth and octave, moving very slowly | On |
@@ -48,7 +48,7 @@ Effects: a dark reverb, echoes timed to the beat (one of them leans gently to th
 An instrument profile holds the envelope (ADSR), harmonics or waveforms, filtering, detune, breath, motion, width and effect sends of a sound, how hard its notes are driven into a soft curve, how far they differ from each other in pitch and filter, and how a damper stops them.
 
 | Element | Instruments |
-|---|---|
+| --- | --- |
 | Noise | Brown, Far wind |
 | Tuned noise | Airy, Night air, Glassy, Aeolian, Frost |
 | Drone | Slow organ, Soft reed, Breathing organ, Breathing reed, Hollow pipe, Rubbed bowl, Blown bottle, Humming string |
@@ -91,14 +91,14 @@ One step further: a slider per element, pulse, key and mode, instrument choices,
 
 A scene sets every control and the allowed instruments. Changing scene crossfades slowly. Starting set, with working names:
 
-| Scene | Character |
-|---|---|
-| Everyday | The default described above |
-| Still | Drone, pads and tuned noise; very few events |
-| Pulse | Clear pulse, plucked bass, percussion in stretches |
-| Glass | Bells and glassy leads, light bass |
-| Deep | Dark, low and slow, with long bass notes |
-| Cover | Stronger noise, few events, no leads |
+| Scene    | Character                                          |
+| -------- | -------------------------------------------------- |
+| Everyday | The default described above                        |
+| Still    | Drone, pads and tuned noise; very few events       |
+| Pulse    | Clear pulse, plucked bass, percussion in stretches |
+| Glass    | Bells and glassy leads, light bass                 |
+| Deep     | Dark, low and slow, with long bass notes           |
+| Cover    | Stronger noise, few events, no leads               |
 
 Listeners can save their own scenes. They can also copy the current settings as a link to the page, and import such a link from the clipboard. Opening the link goes to the same settings, without starting the sound. It holds the value of every control and the allowed instruments, but no name, seed, volume or timeline.
 
@@ -169,7 +169,7 @@ Build order:
 ## To prove early
 
 | Question | Why it matters |
-|---|---|
+| --- | --- |
 | Is the sound pleasant for a full work session? | No other feature makes up for it, and no study found covers hours of listening |
 | Is replay exact, including reverb tails, instrument changes and a second seek? | Seeking and export depend on it |
 | How long does a seek take, and how much memory does an hour need? | Desk estimates: up to 9 seconds for the oldest points on a slow machine, 60 MB of memory and 120 MB of browser storage |

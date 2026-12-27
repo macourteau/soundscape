@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
 import { Playhead } from './playhead';
 
-const move = (frame: number, time: number, dropped = false) => ({ moved: { frame, time, dropped } });
+const move = (frame: number, time: number, dropped = false) => ({
+  moved: { frame, time, dropped },
+});
 
 test('a move counts from the frame at which it is heard', () => {
   const head = new Playhead();

@@ -274,9 +274,24 @@ worker.addEventListener('message', ({ data }: MessageEvent<LoadProgress | { type
 
 navigator.mediaSession.metadata = new MediaMetadata({ title: 'Playback checks' });
 const mediaActions: [MediaSessionAction, () => void][] = [
-  ['play', () => { request(true); }],
-  ['pause', () => { request(false); }],
-  ['previoustrack', () => { expectDone(playback?.seekBack(30)); }],
+  [
+    'play',
+    () => {
+      request(true);
+    },
+  ],
+  [
+    'pause',
+    () => {
+      request(false);
+    },
+  ],
+  [
+    'previoustrack',
+    () => {
+      expectDone(playback?.seekBack(30));
+    },
+  ],
   ['nexttrack', () => undefined],
 ];
 for (const [action, act] of mediaActions) {

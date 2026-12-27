@@ -38,14 +38,14 @@ The threshold follows the usual level of the last 20 s and shifts at once with a
 
 **What the project does.** Every element has a low cut of 12 dB per octave (330). While a bass plays, most of the cuts rise (336):
 
-| Bus | Without a bass | With a bass |
-|---|---:|---:|
-| Drone | 32 Hz | 250 Hz |
-| Tuned noise | 55 Hz | 300 Hz |
-| Pads | 70 Hz | 300 Hz |
-| Bells | 95 Hz | 250 Hz |
-| Leads | 130 Hz | 200 Hz |
-| Reverb input (24 dB per octave) | 120 Hz | 250 Hz |
+| Bus                             | Without a bass | With a bass |
+| ------------------------------- | -------------: | ----------: |
+| Drone                           |          32 Hz |      250 Hz |
+| Tuned noise                     |          55 Hz |      300 Hz |
+| Pads                            |          70 Hz |      300 Hz |
+| Bells                           |          95 Hz |      250 Hz |
+| Leads                           |         130 Hz |      200 Hz |
+| Reverb input (24 dB per octave) |         120 Hz |      250 Hz |
 
 A gain of 0.2 to 2.6 dB makes up the loudness. The owner said yes to the high cuts both times they were hidden among four versions, and called them cleaner. The choice rests on that alone.
 
@@ -101,7 +101,7 @@ Four instruments go through a ladder with a curve at each stage (310). In a blin
 **Not built.**
 
 | Idea | Reason |
-|---|---|
+| --- | --- |
 | Summing emulation, crosstalk, console noise | Too small to hear, or breaks stems and silence |
 | Tape hysteresis | Twice the cost of the whole engine, before the 16-times oversampling of the [published model](http://web.archive.org/web/2020/http://dafx2019.bcu.ac.uk/papers/DAFx2019_paper_3.pdf) |
 | Wow and flutter | Bends held notes, or falls into 2 to 8 Hz |
@@ -125,7 +125,7 @@ Soft strings and Singing bowl play in true unison: a main voice and two weaker c
 **Piano** (280 to 287, 307).
 
 | What | Source | In the model |
-|---|---|---|
+| --- | --- | --- |
 | Stiff strings make partials sharp | [Fletcher, 1964](https://physics.byu.edu/docs/publication/1501) | Tested against recordings of a [Steinway B](https://theremin.music.uiowa.edu/MISpiano.html) and a [Knight upright](https://github.com/sgossner/VCSL) |
 | Strings sharing a bridge decay in two stages | [Weinreich](https://www.speech.kth.se/music/5_lectures/weinreic/weinreic.html) | Two sines per partial. In a recorded C4 the first partial falls 38 dB per second for a second, then 3 to 4 |
 | Felt stiffens with force, exponent 2.2 to 3.5 | [Russell](https://www.acs.psu.edu/drussell/piano/nonlinearhammer.html) | Contact computed for each stroke |

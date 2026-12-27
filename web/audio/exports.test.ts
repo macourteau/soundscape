@@ -50,7 +50,7 @@ function save(
   const folder = new MemoryFolder();
   const saving = session.exportStretch(from, to, format, manner, folder);
   const progress = [saving.percent];
-  for (let work; (work = saving.work(session)) !== 'done'; ) {
+  for (let work; (work = saving.work(session)) !== 'done';) {
     if (typeof work === 'object') saving.supply(work.load, stored?.get(work.load));
     if (saving.percent !== progress.at(-1)) progress.push(saving.percent);
   }
@@ -159,7 +159,7 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
   let session = new LiveSession(SEED, [], true, 'Everyday');
   const listen = (seconds: number, ...commands: Command[]) => {
     const heard = play(session, seconds);
-    for (let save; (save = session.takeSave()); ) {
+    for (let save; (save = session.takeSave());) {
       if (save.snapshot) stored.set(save.position, save.snapshot);
       saved = { history: save.history, position: save.position };
     }
@@ -273,7 +273,7 @@ test('an export reads the snapshot it needs, or an earlier one', { timeout: 60_0
   const stored = new Map<number, Uint8Array>();
   let history: Uint8Array = new Uint8Array();
   play(first, 121);
-  for (let save; (save = first.takeSave()); ) {
+  for (let save; (save = first.takeSave());) {
     if (save.snapshot) stored.set(save.position, save.snapshot);
     history = save.history;
   }
@@ -285,7 +285,7 @@ test('an export reads the snapshot it needs, or an earlier one', { timeout: 60_0
     const stretch = [62 * SECOND, 63 * SECOND] as const;
     const saving = session.exportStretch(...stretch, 'midi', 'asHeard', folder);
     const wanted: number[] = [];
-    for (let work; (work = saving.work(session)) !== 'done'; ) {
+    for (let work; (work = saving.work(session)) !== 'done';) {
       if (typeof work !== 'object') continue;
       wanted.push(work.load);
       saving.supply(work.load, read(work.load));

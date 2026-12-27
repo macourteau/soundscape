@@ -13,7 +13,9 @@ test('no two controls share a name', () => {
 });
 
 test('only changes of the sound keep the notes', () => {
-  const level = (high: number) => ({ level: { element: 'bells' as const, range: { low: 0, high } } });
+  const level = (high: number) => ({
+    level: { element: 'bells' as const, range: { low: 0, high } },
+  });
 
   expect(keepsNotes({ brightness: 1 })).toBe(true);
   expect(keepsNotes(level(1))).toBe(true);

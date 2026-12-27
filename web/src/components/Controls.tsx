@@ -106,7 +106,12 @@ export function Controls({ room, isOpen, isInert, onOpen, onDown }: Props) {
           Less of that
         </button>
         {room !== 'wide' && keptSlot}
-        <MessageSlot place={said} className="said" fallback={lessButton} isCovered={isSaidCovered} />
+        <MessageSlot
+          place={said}
+          className="said"
+          fallback={lessButton}
+          isCovered={isSaidCovered}
+        />
         <button
           className={`tint fades home ${canReturn ? '' : 'away'}`}
           onClick={() => {

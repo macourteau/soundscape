@@ -16,14 +16,14 @@ The command-line renderer needs only Rust.
 
 The [latest release](https://github.com/macourteau/soundscape/releases/latest) has the program for each system. Unpack the archive and run `soundscape`, or `soundscape.exe` on Windows. It needs nothing else.
 
-| System | File name ends with |
-| --- | --- |
-| macOS, Apple silicon | `aarch64-apple-darwin.tar.gz` |
-| macOS, Intel | `x86_64-apple-darwin.tar.gz` |
-| Windows, Intel or AMD | `x86_64-pc-windows-msvc.zip` |
-| Windows, ARM | `aarch64-pc-windows-msvc.zip` |
-| Linux, Intel or AMD | `x86_64-unknown-linux-musl.tar.gz` |
-| Linux, ARM | `aarch64-unknown-linux-musl.tar.gz` |
+| System                | File name ends with                 |
+| --------------------- | ----------------------------------- |
+| macOS, Apple silicon  | `aarch64-apple-darwin.tar.gz`       |
+| macOS, Intel          | `x86_64-apple-darwin.tar.gz`        |
+| Windows, Intel or AMD | `x86_64-pc-windows-msvc.zip`        |
+| Windows, ARM          | `aarch64-pc-windows-msvc.zip`       |
+| Linux, Intel or AMD   | `x86_64-unknown-linux-musl.tar.gz`  |
+| Linux, ARM            | `aarch64-unknown-linux-musl.tar.gz` |
 
 The programs for macOS and Windows are signed by Marc-Antoine Courteau. `SHA256SUMS` has the checksums, and `gh attestation verify FILE --repo macourteau/soundscape` tells whether a file was built from this repository.
 

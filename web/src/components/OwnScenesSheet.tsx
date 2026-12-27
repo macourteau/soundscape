@@ -20,7 +20,13 @@ const LONGEST_NAME = 14;
  * A scene that is removed keeps its line until the sheet closes, so nothing moves under the pointer
  * and it can come back.
  */
-export function OwnScenesSheet({ id, anchor }: { id: string; anchor: RefObject<HTMLElement | null> }) {
+export function OwnScenesSheet({
+  id,
+  anchor,
+}: {
+  id: string;
+  anchor: RefObject<HTMLElement | null>;
+}) {
   const { model, adjusting, ownScenes } = usePage();
   const scenes = useStore(ownScenes.list, (list) => list);
   const current = useStore(model.session, ({ scene }) => scene?.name);

@@ -24,12 +24,15 @@ A web page that generates endless ambient music. A Rust engine runs as WASM in t
 Run all of this first. CI runs the same, except that it takes a small part of the browser tests, in Chromium only (`npm run e2e:ci`):
 
 ```sh
-cargo fmt --all -- --check
+(cd web && npm ci)
+script/format --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-(cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build && npm run e2e)
+(cd web && npm run lint && npm run typecheck && npm test && npm run build && npm run e2e)
 actionlint
 ```
+
+`script/format` formats everything: Rust, TypeScript, CSS, HTML, JSON, YAML, Markdown, TOML, Python and shell scripts. Do not format by hand, or with another version of a formatter.
 
 ## Commits and pull requests
 

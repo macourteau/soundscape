@@ -79,7 +79,9 @@ async function main(): Promise<void> {
   }
   const slower = Array.from(times).filter(([, taken]) => isTooSlow(taken, most));
   console.log(
-    slower.length > 0 ? `Too slow: ${slower.map(([name]) => name).join(', ')}` : `Not slower by more than ${most}%`,
+    slower.length > 0
+      ? `Too slow: ${slower.map(([name]) => name).join(', ')}`
+      : `Not slower by more than ${most}%`,
   );
   if (slower.length > 0) process.exitCode = 1;
 }

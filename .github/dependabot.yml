@@ -10,7 +10,7 @@ updates:
       day: monday
     groups:
       wasm-bindgen:
-        patterns: ["wasm-bindgen*", "js-sys"]
+        patterns: ['wasm-bindgen*', 'js-sys']
     commit-message:
       prefix: chore
       include: scope
@@ -22,7 +22,7 @@ updates:
       day: monday
     groups:
       react:
-        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+        patterns: ['react', 'react-dom', '@types/react', '@types/react-dom']
     commit-message:
       prefix: chore
       include: scope
@@ -30,7 +30,17 @@ updates:
       # typescript-eslint supports a major version only some time after its release. Until then the
       # update cannot be installed, and one that fails marks the whole run as failed.
       - dependency-name: typescript
-        update-types: ["version-update:semver-major"]
+        update-types: ['version-update:semver-major']
+
+  # The formatters that `script/format` installs. Prettier is among the packages of `web`.
+  - package-ecosystem: pip
+    directory: /tools/format
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: chore
+      include: scope
 
   - package-ecosystem: github-actions
     directory: /
@@ -39,7 +49,7 @@ updates:
       day: monday
     groups:
       actions:
-        patterns: ["*"]
+        patterns: ['*']
     commit-message:
       prefix: ci
     ignore:

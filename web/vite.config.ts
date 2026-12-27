@@ -14,7 +14,10 @@ const crateLicenses: Plugin = {
   apply: 'build',
   writeBundle({ dir }) {
     if (dir === undefined) throw new Error('The build has no folder for the licenses.');
-    appendFileSync(join(dir, LICENSES), readFileSync(join(import.meta.dirname, 'audio/wasm', LICENSES)));
+    appendFileSync(
+      join(dir, LICENSES),
+      readFileSync(join(import.meta.dirname, 'audio/wasm', LICENSES)),
+    );
   },
 };
 
@@ -26,7 +29,11 @@ export default defineConfig(({ mode }) => ({
   worker: { format: 'es' },
   build:
     mode === 'dev-page'
-      ? { outDir: 'dist-dev', license: { fileName: LICENSES }, rolldownOptions: { input: ['dev/index.html', 'scripted/index.html', 'index.html'] } }
+      ? {
+          outDir: 'dist-dev',
+          license: { fileName: LICENSES },
+          rolldownOptions: { input: ['dev/index.html', 'scripted/index.html', 'index.html'] },
+        }
       : { license: { fileName: LICENSES } },
   test: { include: ['{audio,src,scripted,listen,speed}/**/*.test.ts'] },
 }));

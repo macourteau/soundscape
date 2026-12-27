@@ -45,13 +45,16 @@ case "$target" in
   *linux*)
     # A program that needs any library names the loader that finds it.
     segments="$(readelf --program-headers --wide "$program")"
-    [[ $segments == *LOAD* && $segments != *INTERP* ]] || fail "it is not static" ;;
+    [[ $segments == *LOAD* && $segments != *INTERP* ]] || fail "it is not static"
+    ;;
   *windows*)
-    ! grep -qaiE 'vcruntime|msvcp' "$program" || fail "it needs the Visual C++ libraries" ;;
+    ! grep -qaiE 'vcruntime|msvcp' "$program" || fail "it needs the Visual C++ libraries"
+    ;;
   *apple*)
     libraries="$(otool -L "$program" | tail -n +2)"
     others="$(grep -vE '^[[:space:]]+/(usr/lib|System/Library)/' <<<"$libraries" || true)"
-    [ -n "$libraries" ] && [ -z "$others" ] || fail "it needs $others" ;;
+    [ -n "$libraries" ] && [ -z "$others" ] || fail "it needs $others"
+    ;;
 esac
 
 says="$("$program" --version | tr -d '\r')"

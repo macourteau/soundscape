@@ -19,13 +19,11 @@ The [feature set](../feature-set.md) needs endless generated music that plays fo
 
 ## Approach
 
-![Components](diagrams/2026-12-23-sound-engine-components.svg)
-(source: diagrams/2026-12-23-sound-engine-components.mmd)
+![Components](diagrams/2026-12-23-sound-engine-components.svg) (source: diagrams/2026-12-23-sound-engine-components.mmd)
 
-**Engine.** Given a seed and timed control changes, it produces audio blocks and the events behind them. It has no clock, files or browser calls. Inside it, the *composer* emits timed notes and changes of chord, instrument and echo; the *mixer* turns them into sound.
+**Engine.** Given a seed and timed control changes, it produces audio blocks and the events behind them. It has no clock, files or browser calls. Inside it, the _composer_ emits timed notes and changes of chord, instrument and echo; the _mixer_ turns them into sound.
 
-![Signal path](diagrams/2026-12-23-sound-engine-signal.svg)
-(source: diagrams/2026-12-23-sound-engine-signal.mmd)
+![Signal path](diagrams/2026-12-23-sound-engine-signal.svg) (source: diagrams/2026-12-23-sound-engine-signal.mmd)
 
 Every track and bus has effect slots, one destination and any number of sends; the master has slots only. A table in the engine describes the connections, which must not form a loop. An effect that looks ahead declares its latency, and paths that meet are delayed to match. Reverb and echo sends belong to the track, scaled by the element's level, so a dry instrument stays dry while a wet one replaces it. The return of an echo rises faster than its control and flattens, so that repeats are heard and no first repeat is louder than its note. A bell or a lead often still rings when its repeat arrives, and half a cycle apart the repeat would take the tone away. Repeats therefore arrive exactly on time, and tones that echo are tuned to the nearest frequency that makes whole cycles from one repeat to the next, at most 0.5 Hz away at 60 beats a minute. A repeat then adds to its tone. Struck tones also start where a tone that has always sounded would be in its cycle, so that a note adds to what still rings of earlier ones. Plucked basses are the exception: they echo a little and are not tuned. Pads send nothing to the echoes: the held chord would cover its own repeats. A second, long echo of 1, 2 or 4 bars stays closed until the composer opens it for a phrase whose repeats fit the chords they meet. While an instrument is being replaced its element has two tracks; the outgoing one is released once its last note has faded, or faded quickly if a third is needed.
 
@@ -64,7 +62,7 @@ A scene lists the instruments that it allows for every element, also for one tha
 ### Structure
 
 | Location | Responsibility |
-|---|---|
+| --- | --- |
 | `crates/engine` | Modules `composer`, `instruments`, `effects`, `mixer`, `scenes` (with the controls and their ranges) and `dsp`: filters, oscillators, envelopes and other building blocks that instruments and effects share |
 | `crates/session` | Log, branches, snapshots, seek, playback state |
 | `crates/export` | WAV, stem and MIDI writers |
@@ -75,7 +73,7 @@ A scene lists the instruments that it allows for every element, also for one tha
 ### Boundaries
 
 | Boundary | Contract |
-|---|---|
+| --- | --- |
 | Composer to mixer | Events carry exact times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
 | Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
 | Effect | Stereo in, stereo out. Receives tempo and harmony, with the same state and memory rules. |
@@ -138,7 +136,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 ## Decisions
 
 | Decision | Alternatives rejected | Reason |
-|---|---|---|
+| --- | --- | --- |
 | Engine in a Worker, 200 ms ahead | Engine on the audio thread | Seeking, saving and planning can then never cause a dropout. Tested in Chromium without shared memory: no gaps at 50 to 200 ms. |
 | Buses with a destination and sends, set in a table | Routing the listener can change | Any bus can feed another, with a known order and state size. Feedback stays inside effects such as the echo |
 | Low cuts on the element's bus | In the profile of each instrument | The composer decides how low an element plays, whatever its instrument. A change of instrument leaves the filter alone, so it cannot click |
@@ -150,7 +148,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 ## Test plan
 
 | Unit | Tests cover | Coverage target |
-|---|---|---|
+| --- | --- | --- |
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone, at least 80% of the pairs of an element connected in up to three steps, as a mean over the elements, and at least 40% for each element that a scene turns on | 90% |
 | `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, equal loudness of the instruments of an element, even morphs, the difference between the two sides of a bridge, no allocation | 85% |
 | `engine/mixer`, `engine/scenes` | Track replacement, sends, the reduction of the glue at every level and what it does to other elements, listening effects aligned to the sample and without a loop, nothing below the low cut of an element, snapshot size, loudness of every scene, also at a low volume, the limiter at rest, and repeats that never weaken their note | 90% |
@@ -160,7 +158,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 `cli`, `wasm` and `web/audio` are thin and are covered below, with only the page faked.
 
 | Integration scenario | Proves |
-|---|---|
+| --- | --- |
 | Restore at random moments, during instrument changes and after a second seek; compare samples | Exact replay |
 | Render the same session natively and in WASM; notes match exactly, audio within an inaudible difference | One engine everywhere |
 | Move each level; no notes change. Switch the bass off; the drone takes the low range | Composer and mixer are separate |

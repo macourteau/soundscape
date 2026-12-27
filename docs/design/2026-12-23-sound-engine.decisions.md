@@ -1,7 +1,7 @@
 # Sound engine: decisions taken without discussion
 
 | # | Decision | By | Why |
-|---|----------|----|-----|
+| --- | --- | --- | --- |
 | 1 | Libraries: `hound` (WAV), `midly` (MIDI), `wasm-bindgen` | design | Established, and each covers one narrow job |
 | 2 | One Worker runs live playback and background work in short slices, instead of two Workers | design | No snapshots to pass between threads; live audio always goes first |
 | 3 | A single WASM build with SIMD, no scalar variant | design | Current browsers all support it, and one build is simpler to test |

@@ -23,11 +23,13 @@ export function SeekQuestion({ palette }: { palette: Palette }) {
   // The question stands still, although the sound carries on.
   const [previews] = useState(() => {
     const { drawn, position } = model;
-    return asked && {
-      replayChanges: previewOfChoice('replayChanges', drawn, asked.to, position),
-      keepCurrent: previewOfChoice('keepCurrent', drawn, asked.to, position),
-      restoreEarlier: previewOfChoice('restoreEarlier', drawn, asked.to, position),
-    };
+    return (
+      asked && {
+        replayChanges: previewOfChoice('replayChanges', drawn, asked.to, position),
+        keepCurrent: previewOfChoice('keepCurrent', drawn, asked.to, position),
+        restoreEarlier: previewOfChoice('restoreEarlier', drawn, asked.to, position),
+      }
+    );
   });
   const [text] = useState(() => (asked ? whatChanged(model.drawn.marks, asked) : ''));
   if (!asked) return undefined;
@@ -60,10 +62,7 @@ export function SeekQuestion({ palette }: { palette: Palette }) {
 }
 
 /** What the listener did since the moment that a seek goes to. */
-function whatChanged(
-  marks: ChangeMark[],
-  { from, to }: AskedSeek,
-): string {
+function whatChanged(marks: ChangeMark[], { from, to }: AskedSeek): string {
   const since = marksBetween(marks, to, Math.max(from, to));
   const things = since.flatMap(({ pressed, changes }) => {
     if (!pressed) return changes.map(changedThing);
@@ -76,7 +75,9 @@ function whatChanged(
     things.length > 0 && `changed ${listed([...new Set(things)])}`,
     presses.length > 0 && `pressed ${listed([...new Set(presses)])}`,
   ].filter(Boolean);
-  return parts.length > 0 ? `Since then you ${parts.join(' and ')}.` : 'The settings have changed since then.';
+  return parts.length > 0
+    ? `Since then you ${parts.join(' and ')}.`
+    : 'The settings have changed since then.';
 }
 
 /** After a seek in a hidden tab, offers what could not be asked then. */

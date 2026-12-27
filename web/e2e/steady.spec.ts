@@ -30,7 +30,10 @@ function keepLooking(): void {
       element !== null &&
       (getComputedStyle(element).position === 'fixed' || isFixed(element.parentElement));
     const add = (element: Element, kind: string) => {
-      const isVisible = element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const isVisible = element.checkVisibility({
+        opacityProperty: true,
+        visibilityProperty: true,
+      });
       const { left, top, width, height } = element.getBoundingClientRect();
       if (!isVisible || !width || !height) return;
       counts[kind] = (counts[kind] ?? 0) + 1;
@@ -60,7 +63,8 @@ function keepLooking(): void {
     const after = window.places();
     return Object.entries(before).flatMap(([name, place]) => {
       const now = after[name];
-      if (!now || place.every((value, index) => Math.abs(value - (now[index] ?? 0)) <= 1)) return [];
+      if (!now || place.every((value, index) => Math.abs(value - (now[index] ?? 0)) <= 1))
+        return [];
       return [`${name}: ${place.join()} -> ${now.join()}`];
     });
   };
@@ -105,7 +109,9 @@ for (const [room, viewport] of Object.entries(SIZES)) {
     test('no value of any slider moves anything', async ({ page }) => {
       await openScripted(page, 'more');
       const before = await places(page);
-      expect(Object.keys(before).filter((name) => name.startsWith('SPAN')).length).toBeGreaterThan(12);
+      expect(Object.keys(before).filter((name) => name.startsWith('SPAN')).length).toBeGreaterThan(
+        12,
+      );
       const [sliders, problems] = await page.evaluate(async (before) => {
         const problems = new Set<string>();
         const inputs = document.querySelectorAll<HTMLInputElement>('input[type=range]');
@@ -247,7 +253,8 @@ test('only the pointer moves a slider that it holds', async ({ page }) => {
   const box = await slider.boundingBox();
   if (!box) throw new Error('the slider is not visible');
   const y = box.y + box.height / 2;
-  const value = () => page.getByLabel('Tempo').evaluate((input: HTMLInputElement) => input.valueAsNumber);
+  const value = () =>
+    page.getByLabel('Tempo').evaluate((input: HTMLInputElement) => input.valueAsNumber);
 
   await page.mouse.move(box.x + 18, y);
   await page.mouse.down();

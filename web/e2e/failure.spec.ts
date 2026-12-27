@@ -102,7 +102,17 @@ test('a failure leaves the recording, a report, and a new piece', async ({ page 
   const report = JSON.parse(text.toString()) as Replay;
   expect(Object.keys(report).sort()).toEqual(
     // Nothing about the browser or the listener.
-    ['changes', 'engine', 'failure', 'format', 'length', 'samplesPerSecond', 'scenes', 'seed', 'settings'],
+    [
+      'changes',
+      'engine',
+      'failure',
+      'format',
+      'length',
+      'samplesPerSecond',
+      'scenes',
+      'seed',
+      'settings',
+    ],
   );
   expect(report.scenes).toEqual([]);
   expect(report.failure?.reason).toBe('provoked by the test');
@@ -117,24 +127,26 @@ test('a failure leaves the recording, a report, and a new piece', async ({ page 
   await expect(tempo(page)).toHaveValue('75');
 });
 
-test('a timeline that fails while it is opened makes room for a new piece', ONE_BROWSER, async ({
-  page,
-}) => {
-  await provokeFailure(page, 180);
-  await page.goto(REAL_PAGE);
-  await expect(choice(page, 'Reload')).toBeVisible();
-  // It was opened, but it does not go on.
-  await expect(page.getByText('The sound has stopped working.')).toBeVisible();
-  await choice(page, 'Reload').click();
-  await expect(choice(page, 'Reload')).toBeVisible();
-  const [, text] = await download(page, () => choice(page, 'Save a report').click());
-  const report = JSON.parse(text.toString()) as Replay;
-  expect(report.failure?.time).toBeGreaterThanOrEqual(180 * RATE);
+test(
+  'a timeline that fails while it is opened makes room for a new piece',
+  ONE_BROWSER,
+  async ({ page }) => {
+    await provokeFailure(page, 180);
+    await page.goto(REAL_PAGE);
+    await expect(choice(page, 'Reload')).toBeVisible();
+    // It was opened, but it does not go on.
+    await expect(page.getByText('The sound has stopped working.')).toBeVisible();
+    await choice(page, 'Reload').click();
+    await expect(choice(page, 'Reload')).toBeVisible();
+    const [, text] = await download(page, () => choice(page, 'Save a report').click());
+    const report = JSON.parse(text.toString()) as Replay;
+    expect(report.failure?.time).toBeGreaterThanOrEqual(180 * RATE);
 
-  // The failure lies in the timeline, so another one does not meet it.
-  await startNewPiece(page);
-  await expect(tempo(page)).toHaveValue('90');
-});
+    // The failure lies in the timeline, so another one does not meet it.
+    await startNewPiece(page);
+    await expect(tempo(page)).toHaveValue('90');
+  },
+);
 
 test('without an engine there is no report, but a new piece', ONE_BROWSER, async ({ page }) => {
   await page.route(/\.wasm$/, (route) => route.abort());
@@ -146,18 +158,19 @@ test('without an engine there is no report, but a new piece', ONE_BROWSER, async
   await expect(tempo(page)).toHaveValue('90');
 });
 
-test('beside another tab, a new piece does not promise the settings', ONE_BROWSER, async ({
-  page,
-  context,
-}) => {
-  // Only one tab can save. The other one has nowhere to keep its settings for a reload.
-  await page.goto(REAL_PAGE);
-  await expect(tempo(page)).toHaveValue('90');
-  const second = await context.newPage();
-  await provokeFailure(second, 1);
-  await second.goto(REAL_PAGE);
-  await expect(second.getByText('Soundscape is open in another tab')).toBeVisible();
-  await button(second, 'Play').click();
+test(
+  'beside another tab, a new piece does not promise the settings',
+  ONE_BROWSER,
+  async ({ page, context }) => {
+    // Only one tab can save. The other one has nowhere to keep its settings for a reload.
+    await page.goto(REAL_PAGE);
+    await expect(tempo(page)).toHaveValue('90');
+    const second = await context.newPage();
+    await provokeFailure(second, 1);
+    await second.goto(REAL_PAGE);
+    await expect(second.getByText('Soundscape is open in another tab')).toBeVisible();
+    await button(second, 'Play').click();
 
-  await expect(choice(second, 'Start a new piece')).toContainText('perhaps your settings too');
-});
+    await expect(choice(second, 'Start a new piece')).toContainText('perhaps your settings too');
+  },
+);

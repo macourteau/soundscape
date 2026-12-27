@@ -48,9 +48,13 @@ export function useHasBegun(): boolean {
 export function useBeat(): void {
   const { heartbeat } = usePage();
   const [, count] = useState(0);
-  useEffect(() => heartbeat.onBeat(() => {
-    count((beats) => beats + 1);
-  }), [heartbeat]);
+  useEffect(
+    () =>
+      heartbeat.onBeat(() => {
+        count((beats) => beats + 1);
+      }),
+    [heartbeat],
+  );
 }
 
 /** The value, or the last one while there is none, for what fades out with its text. */

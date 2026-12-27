@@ -70,7 +70,7 @@ export class StretchSaver {
     const { session, readSnapshot } = this.#host;
     const work = session.exportStretch(from, to, format, manner, folder);
     try {
-      for (let wanted; (wanted = await this.#run(work, signal)) !== undefined; ) {
+      for (let wanted; (wanted = await this.#run(work, signal)) !== undefined;) {
         const snapshot = await readSnapshot(wanted);
         signal.throwIfAborted();
         work.supply(wanted, snapshot);

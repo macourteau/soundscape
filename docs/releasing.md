@@ -23,11 +23,11 @@ A change to the page, the documents, the workflow or the Rust version releases n
 
 The first release has the version in the root `Cargo.toml`. After that, the commits since the last tag decide it. Each is a pull request, with its title as the subject and its description as the body:
 
-| Most important commit | Before 1.0.0 | From 1.0.0 |
-| --- | --- | --- |
+| Most important commit                                  | Before 1.0.0  | From 1.0.0    |
+| ------------------------------------------------------ | ------------- | ------------- |
 | Breaking (`feat!:`, or `BREAKING CHANGE:` in the body) | 0.1.4 → 0.2.0 | 1.1.4 → 2.0.0 |
-| `feat:` | 0.1.4 → 0.2.0 | 1.1.4 → 1.2.0 |
-| Any other | 0.1.4 → 0.1.5 | 1.1.4 → 1.1.5 |
+| `feat:`                                                | 0.1.4 → 0.2.0 | 1.1.4 → 1.2.0 |
+| Any other                                              | 0.1.4 → 0.1.5 | 1.1.4 → 1.1.5 |
 
 A release never has a lower version than `Cargo.toml`, so raising it there to 1.0.0 is how to get to 1.0.0. Otherwise that number stays as it is. The workflow passes the version to the build in `SOUNDSCAPE_VERSION`, and commits nothing.
 
@@ -62,9 +62,9 @@ They are secrets of two environments that only `main` can use. The jobs that nam
 
 | Environment | Secret | What it is |
 | --- | --- | --- |
-| `release-macos` | `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_P12_PASSWORD` | The *Developer ID Application* certificate with its key, and the password of that file. It expires in May 2031 |
-| | `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | The App Store Connect key that submits programs for notarization |
-| | `APPLE_TEAM_ID` | The team that the certificate has to be of |
+| `release-macos` | `MACOS_CERTIFICATE_P12_BASE64`, `MACOS_CERTIFICATE_P12_PASSWORD` | The _Developer ID Application_ certificate with its key, and the password of that file. It expires in May 2031 |
+|  | `APPLE_API_KEY_P8_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | The App Store Connect key that submits programs for notarization |
+|  | `APPLE_TEAM_ID` | The team that the certificate has to be of |
 | `release` | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` | The identity that can sign with one certificate profile of Azure Artifact Signing. They are not secret: the identity trusts the environment `release` of this repository, and there is no password |
 
 Replace one with `gh secret set NAME --env ENVIRONMENT`, which reads the value from standard input, and then run the trial.

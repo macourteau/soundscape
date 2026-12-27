@@ -66,7 +66,11 @@ export function SaveStretch({ palette }: { palette: Palette }) {
         </fieldset>
         <Pick
           title="Audio"
-          text={manner === 'asHeard' ? 'The sound as you heard it.' : 'The sound, with a beginning and an end.'}
+          text={
+            manner === 'asHeard'
+              ? 'The sound as you heard it.'
+              : 'The sound, with a beginning and an end.'
+          }
           preview={previews?.audio}
           palette={palette}
           onPick={() => {

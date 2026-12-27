@@ -108,7 +108,9 @@ export function describeSound(
 
   const events = (['bells', 'leads'] as const).filter(isOn);
   const figures =
-    events.length > 0 ? `${inWords.eventfulness(eventfulness / 1000)} ${listed([...events])}, ` : '';
+    events.length > 0
+      ? `${inWords.eventfulness(eventfulness / 1000)} ${listed([...events])}, `
+      : '';
   const noise = middle(level.noise);
   const amount = noise < HARDLY ? 'no added' : `${inWords.noise(noise)} of`;
   return [first, second, `${figures}and ${amount} noise.`];

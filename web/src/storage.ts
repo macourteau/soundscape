@@ -1,5 +1,8 @@
 /** Reads a value that this page has stored, unless the browser refuses or it is unusable. */
-export function readStored<T>(name: string, isValid: (value: unknown) => value is T): T | undefined {
+export function readStored<T>(
+  name: string,
+  isValid: (value: unknown) => value is T,
+): T | undefined {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key(name)) ?? 'null');
     if (isValid(value)) return value;

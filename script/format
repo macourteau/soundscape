@@ -1,0 +1,44 @@
+#!/bin/sh
+# Formats every file in the repository. With --check it changes nothing, and
+# fails if a file is not formatted. Needs `npm ci` in `web` first, and Python.
+set -eu
+
+cd "$(dirname "$0")/.."
+
+case "${1:-}" in
+  '') prettier=--write cargo='' shfmt=--write taplo='' ruff='' ;;
+  --check) prettier=--check cargo=--check shfmt=--diff taplo=--check ruff=--diff ;;
+  *)
+    echo "usage: $0 [--check]" >&2
+    exit 2
+    ;;
+esac
+
+if [ ! -e web/node_modules/.bin/prettier ]; then
+  echo "format: run \`npm ci\` in \`web\` first" >&2
+  exit 1
+fi
+
+# The same versions everywhere, because each version of a formatter may write
+# something else.
+tools=target/format
+if ! cmp -s tools/format/requirements.txt "$tools/requirements.txt"; then
+  rm -rf "$tools"
+  python3 -m pip install --quiet --disable-pip-version-check --require-hashes \
+    --target "$tools" --requirement tools/format/requirements.txt
+  cp tools/format/requirements.txt "$tools"
+fi
+
+# The files that git does not ignore, tracked or not.
+files() {
+  git grep --untracked --files-with-matches --null '' -- "$@"
+}
+
+# Every tool runs, so that one check names all the files.
+status=0
+web/node_modules/.bin/prettier --log-level warn "$prettier" . || status=1
+cargo fmt --all ${cargo:+"$cargo"} || status=1
+files . | xargs -0 "$tools/bin/shfmt" --find=0 | xargs -0 "$tools/bin/shfmt" "$shfmt" || status=1
+files '*.toml' | RUST_LOG=warn xargs -0 "$tools/bin/taplo" format ${taplo:+"$taplo"} || status=1
+"$tools/bin/ruff" format --quiet ${ruff:+"$ruff"} . || status=1
+exit "$status"

@@ -25,7 +25,11 @@ interface Props {
 export function ElementRows({ layout, isOpen }: Props) {
   return (
     <div role="group" aria-label="Sounds">
-      <span className="wanders-title slides" aria-hidden="true" style={{ left: layout.wanders - 6 }}>
+      <span
+        className="wanders-title slides"
+        aria-hidden="true"
+        style={{ left: layout.wanders - 6 }}
+      >
         Wanders
       </span>
       {ROWS.map(({ element }) => (

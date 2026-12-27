@@ -40,39 +40,41 @@ async function pressMediaKey(page: Page, action: MediaSessionAction): Promise<vo
   }, action);
 }
 
-test('asks about a change that was made since, stays, goes back and returns', ONE_BROWSER, async ({
-  page,
-}) => {
-  await page.goto(REAL_PAGE);
-  await button(page, 'Play').click();
-  await played(page, 2);
-  await tempo(page).fill('90');
-  await expect(page.locator('.tempo .value')).toHaveText('90 beats a minute');
-  await played(page, 4.5);
+test(
+  'asks about a change that was made since, stays, goes back and returns',
+  ONE_BROWSER,
+  async ({ page }) => {
+    await page.goto(REAL_PAGE);
+    await button(page, 'Play').click();
+    await played(page, 2);
+    await tempo(page).fill('90');
+    await expect(page.locator('.tempo .value')).toHaveText('90 beats a minute');
+    await played(page, 4.5);
 
-  await button(page, 'Back 30 seconds').click();
-  const question = page.getByRole('group', { name: /^Go back \d+ s with which settings/ });
-  await expect(question).toContainText('Since then you changed tempo.');
-  await question.getByRole('button', { name: 'Stay where I am' }).click();
-  // Everything goes on as if nothing was asked.
-  await expect(question).toBeHidden();
-  await played(page, 6);
-  expect(await position(page)).toBeGreaterThanOrEqual(5);
-  await expect(tempo(page)).toHaveValue('90');
-  await expect(button(page, 'Return to where I was')).toBeHidden();
+    await button(page, 'Back 30 seconds').click();
+    const question = page.getByRole('group', { name: /^Go back \d+ s with which settings/ });
+    await expect(question).toContainText('Since then you changed tempo.');
+    await question.getByRole('button', { name: 'Stay where I am' }).click();
+    // Everything goes on as if nothing was asked.
+    await expect(question).toBeHidden();
+    await played(page, 6);
+    expect(await position(page)).toBeGreaterThanOrEqual(5);
+    await expect(tempo(page)).toHaveValue('90');
+    await expect(button(page, 'Return to where I was')).toBeHidden();
 
-  // The next seek asks again.
-  await button(page, 'Back 30 seconds').click();
-  await question.getByRole('button', { name: 'Go back to the settings from then' }).click();
-  await expect(status(page)).toHaveText(/^Fading to \d+ s back, with the settings from then\.$/);
-  await expect(tempo(page)).toHaveValue('60');
-  expect(await position(page)).toBeLessThan(5);
+    // The next seek asks again.
+    await button(page, 'Back 30 seconds').click();
+    await question.getByRole('button', { name: 'Go back to the settings from then' }).click();
+    await expect(status(page)).toHaveText(/^Fading to \d+ s back, with the settings from then\.$/);
+    await expect(tempo(page)).toHaveValue('60');
+    expect(await position(page)).toBeLessThan(5);
 
-  await button(page, 'Return to where I was').click();
-  await expect(status(page)).toHaveText('Back where you were.', { timeout: 15_000 });
-  await expect(tempo(page)).toHaveValue('90');
-  await expectNoGaps(page);
-});
+    await button(page, 'Return to where I was').click();
+    await expect(status(page)).toHaveText('Back where you were.', { timeout: 15_000 });
+    await expect(tempo(page)).toHaveValue('90');
+    await expectNoGaps(page);
+  },
+);
 
 test('stays, moves on, and goes to a scene and back', ONE_BROWSER, async ({ page }) => {
   await page.goto(REAL_PAGE);
@@ -204,26 +206,27 @@ test('says so when only the settings could be kept', ONE_BROWSER, async ({ page 
   await expect(page.getByRole('heading', { name: 'Press play to begin' })).toBeVisible();
 });
 
-test('a second tab says that it does not save, and leaves the saved timeline alone', ONE_BROWSER, async ({
-  page,
-  context,
-}) => {
-  await page.goto(DEV_PAGE);
-  await saveTimeline(page);
-  await page.goto(REAL_PAGE);
-  await expect(status(page)).toHaveText('Going on from where your last visit ended.');
-  const second = await context.newPage();
-  await listenIn(second);
-  await second.goto(REAL_PAGE);
-  await expect(status(second)).toHaveText(
-    'This timeline is not saved, so you can go back 5 minutes: Soundscape is open in another tab.',
-  );
-  await expect(tempo(second)).toHaveValue('60');
-  await button(second, 'Play').click();
-  await played(second, 1);
+test(
+  'a second tab says that it does not save, and leaves the saved timeline alone',
+  ONE_BROWSER,
+  async ({ page, context }) => {
+    await page.goto(DEV_PAGE);
+    await saveTimeline(page);
+    await page.goto(REAL_PAGE);
+    await expect(status(page)).toHaveText('Going on from where your last visit ended.');
+    const second = await context.newPage();
+    await listenIn(second);
+    await second.goto(REAL_PAGE);
+    await expect(status(second)).toHaveText(
+      'This timeline is not saved, so you can go back 5 minutes: Soundscape is open in another tab.',
+    );
+    await expect(tempo(second)).toHaveValue('60');
+    await button(second, 'Play').click();
+    await played(second, 1);
 
-  await page.close();
-  await second.reload();
-  await expect(status(second)).toHaveText('Going on from where your last visit ended.');
-  expect(await position(second)).toBe(180);
-});
+    await page.close();
+    await second.reload();
+    await expect(status(second)).toHaveText('Going on from where your last visit ended.');
+    expect(await position(second)).toBe(180);
+  },
+);

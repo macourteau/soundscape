@@ -1,10 +1,4 @@
-import type {
-  Command,
-  Opening,
-  SampleTime,
-  StretchRequest,
-  Update,
-} from '../../audio/messages';
+import type { Command, Opening, SampleTime, StretchRequest, Update } from '../../audio/messages';
 import type { Settings } from '../../audio/storage';
 
 export const SAMPLE_RATE = 48_000;
