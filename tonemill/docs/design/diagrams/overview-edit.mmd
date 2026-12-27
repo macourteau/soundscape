@@ -10,9 +10,18 @@ sequenceDiagram
     C-->>A: prepared edit
     A->>C: send it
     C->>C: check that it still fits what was sent meanwhile
-    C->>P: through the queue, in order with notes, values and curves
-    P->>P: at that sample: running nodes keep their state, gains and delays fade over
-    P-->>C: old schedule and removed nodes, once faded, and the actual time
-    C->>C: free the memory
-    C-->>A: the time at which it took effect
+    alt does not fit any more
+      C-->>A: refused, with reasons
+    else accepted
+      C->>P: through the queue, in order with notes, values and curves
+      opt withdrawn while it waits
+        A->>C: withdraw this edit and those after it
+        C->>P: withdraw
+        P-->>A: which had already applied
+      end
+      P->>P: at that sample: running nodes keep their state, gains and delays fade over
+      P-->>C: old schedule and removed nodes, once faded, and the actual time
+      C->>C: free the memory
+      C-->>A: the time at which it took effect
+    end
   end

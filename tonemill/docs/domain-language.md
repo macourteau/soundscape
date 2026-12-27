@@ -11,7 +11,7 @@ Something the core reports about its graph or its speed, such as a loop that cos
 The time between two values of a CV signal: 32 samples at 48 kHz unless the application chooses otherwise.
 
 ## Curve
-A change of a parameter over time, made of segments with a shape, such as linear or exponential.
+A change of a parameter, or of the gain of an edge, over time, made of segments with a shape, such as linear or exponential.
 
 ## CV
 A signal that steers a parameter, with a unit, one value for every control step and a straight line between them.

@@ -49,7 +49,7 @@ The core is a Cargo workspace of its own in the folder `tonemill`, with its own 
 | `.claude/agents` | Reviewers with one narrow subject each |
 | `crates/engine` | Soundscape: composer, scenes, and the graph that they play |
 
-Nothing in `tonemill` refers to anything outside it. `tonemill-core` depends on none of the other crates, and they only on it. Crates with nodes use `tonemill-conformance` in their tests.
+Nothing in `tonemill` refers to anything outside it. `tonemill-core` depends on none of the other crates.
 
 Each of these gets a design of its own, in this order.
 
@@ -87,9 +87,11 @@ The README of each folder in `tonemill` says what they mean there and names the 
 
 **Start.** The application gives the node types that graphs may name, the sample rate, the channel layout of the project, such as stereo or 5.1, the control step, the block size, a quality profile and whether nodes must be exact. Changing one means starting again. The sample type, `f32` or `f64`, is a type parameter. The control step is a power of two in samples, and a block a whole number of control steps.
 
-**Graph and edits** are plain data. Nodes, edges and groups have ids, which are never sequential and unique among what is in the graph, and can carry a text in Markdown, which the core keeps and does not interpret. Edits that belong together are accepted or refused together. A refusal gives its reasons and leaves playback alone. Refused are unknown types, edges between different kinds or units, second edges into an input, loops without a loop delay, CV in a loop shorter than a control step, whatever breaks an accepted edit that still waits and, on request, nodes that are not exact. An input without an edge hears nothing.
+**Graph and edits** are plain data. Nodes, edges and groups have ids, which are never sequential and unique among what is in the graph, and can carry a text in Markdown, which the core keeps and does not interpret. Edits that belong together are accepted or refused together, and count as accepted once they are sent. A refusal gives its reasons and leaves playback alone. Refused are unknown types, edges between different kinds or units, second edges into an input, loops without a loop delay, CV in a loop shorter than a control step, edits timed before one that was already sent and, on request, nodes that are not exact. An input without an edge hears nothing.
 
-**Time.** Notes, values, curves and edits have a time and go through one queue. At the same time, they apply in the order in which they were sent. Notes and edits are exact to the sample. What comes too late applies at the next block, and the application learns the actual time.
+**Time.** Notes, values, curves and edits have a time and go through one queue. At the same time, they apply in the order in which they were sent. Notes and edits are exact to the sample. What comes too late applies at the next block, and the application learns the actual time. What is addressed to a node that is not there is dropped and reported.
+
+**Withdrawing.** The application can take back an edit that still waits, together with all edits sent after it, which build on it. The core answers which of them had already applied. After that, an edit with an earlier time can be sent.
 
 **Curves.** A parameter or the gain of an edge changes at once or along a curve: hold, linear, exponential, S-shaped or Bézier segments, sent once. Curves follow the control steps.
 
@@ -99,7 +101,7 @@ The README of each folder in `tonemill` says what they mean there and names the 
 
 **Quality profiles** group what trades fidelity for speed: oversampling, the shortest loop delay, the level below which a node may rest. *Render* is the reference and *draft* is faster. Applications can define others.
 
-**Conditions** are data: loops that cost speed or that a profile changed, high latency, blocks that took too long, nodes that started again from silence, values that are not numbers. They never stop playback. The core also logs through `tracing`.
+**Conditions** are data: loops that cost speed or that a profile changed, high latency, blocks that took too long, notes and values that found no node, nodes that started again from silence, values that are not numbers. They never stop playback. The core also logs through `tracing`.
 
 ### Core and node
 
@@ -128,7 +130,7 @@ A snapshot holds the whole state of the core, with everything that was sent and 
 ![Edit](diagrams/overview-edit.svg)
 (source: diagrams/overview-edit.mmd)
 
-Preparing an edit and sending it are two calls, so that preparation can run on another thread and holds up no notes. Sending checks again whether the edit still fits.
+Preparing an edit and sending it are two calls, so that preparation can run on another thread and holds up no notes. Sending checks again whether the edit still fits, and refuses it if not. As edits apply in the order of sending, one that was sent always finds the graph it was made for.
 
 **Order within a block** (protects latency and one result). A loop delay counts as two parts: it gives what it stored earlier, and takes in what comes back. So the graph can be sorted. Where paths meet, the earlier one is delayed to match the later one. Sums add in the order of the inputs. A loop runs in stretches no longer than its shortest delay, so its sound depends neither on the block nor on the control step. No latency is compensated inside a loop.
 
@@ -140,6 +142,7 @@ Preparing an edit and sending it are two calls, so that preparation can run on a
 | One edge per input, and inputs that repeat | Inputs that add up all their edges; mixes of a fixed size | What is summed stays visible, and a channel can be added to a running mix |
 | The gain of an edge takes values and curves, and no CV | Only edits, or CV as well | A send is an edge. For CV there are gain nodes |
 | One queue for everything that is sent | Notes past the edits | A note cannot overtake the edit that it needs |
+| Edits in the order of their times, and withdrawing | Edits in any order | Waiting edits would have to be prepared again, and an accepted one could turn out not to fit |
 | CV in control steps | CV for every sample | Slow control stays cheap, and fast modulation has audio inputs |
 | Control steps and loop delays in samples | A control rate that follows the block, loops that are late by a block | The block size would change the sound |
 | Instruments as single nodes | A graph for each note | Attacks are exact to the sample, and voices are computed together. A group copied for each note can be added |
@@ -160,7 +163,7 @@ Unit tests belong to the sub-designs. Nothing is faked in these scenarios.
 |---|---|
 | Random valid graphs at several block sizes, with loops and all layouts | One result, order within a block |
 | A sound cancels its delayed copy on every kind of path | Latency |
-| Random edits during playback with notes that need them, also refused ones and late ones | No click, no gap, no allocation, state and order kept |
+| Random edits during playback with notes that need them, also refused, late and withdrawn ones | No click, no gap, no allocation, state and order kept |
 | A snapshot at a random moment, also during a fade, then the same samples | Exact state |
 | Every registered node goes through the conformance tests, and its outputs are bounced | Node contract, principles, bouncing |
 | A test node that breaks each rule in turn is caught, and each agent finds planted faults | The checks themselves |
