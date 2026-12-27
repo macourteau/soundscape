@@ -4,7 +4,7 @@ Reports of bugs and of music that sounds wrong are welcome, and so are pull requ
 
 ## Build and test
 
-[`README.md`](README.md) says what to install, how to run the page and the command-line program, and what each folder holds. [`CLAUDE.md`](CLAUDE.md) lists the checks, under "Checks before a pull request". Run them before you open a pull request.
+[`README.md`](README.md) says what to install, how to run the page and the command-line program, and what each folder holds. [`CLAUDE.md`](CLAUDE.md) lists the checks, under "Checks before a pull request". Run them before you open a pull request. `script/format` formats every file, and `script/format --check` says which ones are not formatted. It needs Python 3 with pip, and `npm ci` in `web` first.
 
 A fix comes with a test that fails without it, a feature with a test of what it does.
 
