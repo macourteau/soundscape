@@ -55,7 +55,8 @@ pub(super) struct Track {
     fade: Option<u16>,
     /// Whether nothing was heard after the effects in the last block.
     was_silent: bool,
-    /// The settings at this moment of their drift. Computed again after a snapshot.
+    /// The settings at this moment of their drift. Computed again if they are
+    /// missing.
     #[serde(skip)]
     tuned: Tuned,
     /// The sound of the current block, before the element's level.

@@ -165,7 +165,7 @@ export class SoundModel {
 
   #receive(updates: Update[]): void {
     for (const update of updates) {
-      if (update === 'seekFailed' || 'seek' in update) {
+      if ('seek' in update) {
         // About what the listener asked for, not about what is heard.
         this.session.update((state) => follow(state, update));
         for (const listener of this.#listeners) listener(update);

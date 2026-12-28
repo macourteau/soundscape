@@ -33,8 +33,8 @@ fn assert_allocates_nothing(rate: Rate, length: usize) -> Seen {
     let mut engine = Engine::at_rate(4, Scene::Pulse.controls(), rate);
     let mut seen = Seen::default();
     for part in 0..2 {
-        // An engine that continues from a snapshot has to find its room again.
-        engine = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
+        // An engine that goes on from the music alone has to find its room again.
+        engine = engine.from_silence();
         engine.render();
         let allocations = allocation_counter::measure(|| {
             for second in part * length..(part + 1) * length {

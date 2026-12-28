@@ -7,12 +7,11 @@ use std::{
 
 use js_sys::Float32Array;
 use soundscape_engine::{
-    Snapshot,
     audio::{BLOCK, StereoBlock},
     time::SampleTime,
 };
 use soundscape_export::{Contents, Export, Manner, Recording, Storage};
-use soundscape_session::{Approach, SnapshotId, Step, Work};
+use soundscape_session::Approach;
 use wasm_bindgen::prelude::*;
 
 use crate::{LiveSession, to_js};
@@ -214,55 +213,35 @@ impl LiveSession {
 
 #[wasm_bindgen]
 impl StretchExport {
-    /// Does a small part of the work. `load` asks for a snapshot, to be handed to `supply` before
-    /// the next call. After `done`, the file is complete.
+    /// Does a small part of the work. Returns whether there is more; if not, the file is complete.
     ///
     /// # Errors
     ///
-    /// When the start of the stretch is out of reach or the file cannot be written.
-    #[wasm_bindgen(unchecked_return_type = "Work")]
-    pub fn work(&mut self, session: &LiveSession) -> Result<JsValue, JsError> {
-        to_js(&self.step(session)?)
-    }
-
-    fn step(&mut self, session: &LiveSession) -> Result<Work, JsError> {
+    /// When the file cannot be written.
+    pub fn work(&mut self) -> Result<bool, JsError> {
         // After a failure, there is nothing left to do.
-        match mem::replace(&mut self.stage, Stage::Over) {
-            Stage::Approaching(mut approach, folder) => {
-                let work = match session.session.step_towards(&mut approach) {
-                    Step::More | Step::Waiting => Work::More,
-                    Step::Load(id) => Work::Load(id),
-                    Step::Lost => return Err(JsError::new("this moment is out of reach")),
-                    Step::Arrived => {
-                        let (engine, changes) = approach.finish().expect("it has arrived");
-                        let (end, manner, contents) = (self.end, self.manner, self.contents);
-                        let export = Export::new(engine, changes, end, manner, contents, folder)?;
-                        self.stage = Stage::Rendering(Box::new(export));
-                        return Ok(Work::More);
-                    }
-                };
-                self.stage = Stage::Approaching(approach, folder);
-                Ok(work)
+        self.stage = match mem::replace(&mut self.stage, Stage::Over) {
+            Stage::Approaching(mut approach, folder) if !approach.has_arrived() => {
+                approach.step();
+                Stage::Approaching(approach, folder)
+            }
+            Stage::Approaching(approach, folder) => {
+                let (engine, changes) = approach.finish();
+                let (end, manner, contents) = (self.end, self.manner, self.contents);
+                let export = Export::new(engine, changes, end, manner, contents, folder)?;
+                Stage::Rendering(Box::new(export))
             }
             Stage::Rendering(mut export) if !export.is_done() => {
                 export.render()?;
-                self.stage = Stage::Rendering(export);
-                Ok(Work::More)
+                Stage::Rendering(export)
             }
             Stage::Rendering(export) => {
                 export.finish()?;
-                Ok(Work::Done)
+                Stage::Over
             }
-            Stage::Over => Ok(Work::Done),
-        }
-    }
-
-    /// Hands over a snapshot that `work` asked for, or nothing if it cannot be read.
-    pub fn supply(&mut self, id: u32, snapshot: Option<Vec<u8>>) {
-        if let Stage::Approaching(approach, _) = &mut self.stage {
-            let snapshot = snapshot.map(Snapshot::from_bytes);
-            approach.supply(SnapshotId(id), snapshot.as_ref());
-        }
+            Stage::Over => Stage::Over,
+        };
+        Ok(!matches!(self.stage, Stage::Over))
     }
 
     /// How much of the stretch is written, in percent. It stays at 100 while the end rings out.

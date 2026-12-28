@@ -142,8 +142,8 @@ test('playback has no gap while a stretch is saved, a recording runs and a seek 
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
   await button(page, 'Record').click();
-  // The last snapshot in storage is at 3 minutes. Just before it, nearly all of the minute since the
-  // one before has to be played, which is the most that any seek needs.
+  // A seek begins at a snapshot at least 10 seconds before its target, and there is one every 10
+  // seconds. Just before 3 minutes, that makes nearly 20 seconds to be played.
   await played(page, 3);
   const done = download(page, async () => {
     await saveStretch(page, 'As a finished piece', 'Audio');

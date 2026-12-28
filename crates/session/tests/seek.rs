@@ -12,7 +12,7 @@ use soundscape_engine::{
     scenes::{Change, ControlChange},
     time::SampleTime,
 };
-use soundscape_session::{Command, CommandError, Offer, SeekChoice, Step, Update, Work};
+use soundscape_session::{Command, CommandError, Offer, SeekChoice, Update, Work};
 
 const DRONE_OFF: u16 = 0;
 
@@ -122,9 +122,7 @@ fn control_that_changed_twice_is_replayed_twice() {
     host.choose(SeekChoice::ReplayChanges);
     host.play(FADED);
     host.assert_sounds_like(sparse(), &changes, 2);
-    let mut approach = host.session.approach(seconds(0));
-    while host.session.step_towards(&mut approach) != Step::Arrived {}
-    let (_, logged) = approach.finish().expect("it has arrived");
+    let (_, logged) = host.session.approach(seconds(0)).finish();
     let logged: Vec<_> = logged.iter().map(|c| (c.time, c.change)).collect();
     let once_each = changes.map(|(time, change)| (time, Change::Set(change)));
     assert_eq!(
@@ -242,7 +240,7 @@ fn return_goes_back_to_where_the_seek_started() {
         host.play_blocks(1);
         assert_eq!(host.session.time().0, origin.0 + 128);
         host.play(FADED);
-        host.assert_sounds_like(sparse(), &original, 3);
+        host.assert_plays_like(sparse(), &original, 3);
         assert_eq!(offer(&host), None);
         assert_eq!(
             host.session.execute(Command::Return),
@@ -438,7 +436,7 @@ fn seek_forward_asks_about_changes_on_the_way() {
         (seconds(12), level(Element::Drone, DRONE_OFF)),
         (seconds(20), tempo(90)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 3);
+    host.assert_plays_like(sparse(), &changes, 3);
 
     let mut host = host_with_changes();
     host.seek(21);
@@ -488,12 +486,12 @@ fn return_works_even_if_playback_passes_its_target_before_it_is_ready() {
         (seconds(12), level(Element::Drone, DRONE_OFF)),
         (seconds(20), tempo(90)),
     ];
-    host.assert_sounds_like(sparse(), &changes, 3);
+    host.assert_plays_like(sparse(), &changes, 3);
     // The whole branch is back, not only its sound.
     host.seek(26);
     host.play(FADED);
     assert_eq!(host.session.time(), seconds(30), "nothing changed since");
-    host.assert_sounds_like(sparse(), &changes, 3);
+    host.assert_plays_like(sparse(), &changes, 3);
 }
 
 #[test]
@@ -539,11 +537,10 @@ fn seek_while_paused_leaves_nothing_of_a_fade() {
     host.seek(25);
     host.work();
     host.tell(Command::SetPaused(false));
-    let changes = [
-        (seconds(12), level(Element::Drone, DRONE_OFF)),
-        (seconds(20), tempo(90)),
-    ];
-    host.assert_sounds_like(sparse(), &changes, 2);
+    let (mut engine, _) = host.session.approach(seconds(25)).finish();
+    for heard in host.play_blocks(2 * SECOND) {
+        assert_eq!(heard, *engine.render());
+    }
 }
 
 #[test]

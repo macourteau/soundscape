@@ -158,7 +158,7 @@ const REVERB: &[SlotSettings] = &[
     })),
 ];
 
-/// The short echoes. Another one takes up to 192 KB of every snapshot.
+/// The short echoes.
 const ECHO: &[SlotSettings] = &[
     equalizer(&[LOW_CUT, LOW_CUT]),
     SlotSettings::only(EffectSettings::Echo(EchoSettings {

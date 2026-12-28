@@ -90,6 +90,10 @@ struct RenderArgs {
     /// A replay file that the page has saved. It holds the seed, the scene and the changes
     #[arg(long, value_name = "FILE", conflicts_with_all = ["seed", "scene", "changes"])]
     replay: Option<PathBuf>,
+    /// Play up to this time as the page does, and go back from there to the start of the stretch.
+    /// This is for comparing what is heard after a seek with the first time
+    #[arg(long, value_name = "TIME", hide = true, conflicts_with_all = ["changes", "replay"])]
+    seek_from: Option<Time>,
     /// The folder to write to. Earlier files in it are replaced [default: SCENE-SEED, or the name
     /// of the replay file]
     #[arg(long, value_name = "FOLDER")]
@@ -152,6 +156,14 @@ impl RenderArgs {
             "the length must be more than 0"
         );
         let start = self.start;
+        ensure!(
+            self.seek_from.is_none_or(|from| start < from),
+            "a seek goes back"
+        );
+        ensure!(
+            self.seek_from.is_none() || self.rate.is_clock(),
+            "a seek works at 48000 Hz only"
+        );
         let (seed, controls, changes, end, name) = if let Some(path) = &self.replay {
             let recipe = replay::read(path)?;
             let last = Time(recipe.length.0);
@@ -189,6 +201,7 @@ impl RenderArgs {
             },
             rate: self.rate,
             changes,
+            seek_from: self.seek_from,
             folder: self.out.unwrap_or(name),
         })
     }

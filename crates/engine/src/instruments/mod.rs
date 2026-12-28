@@ -62,8 +62,8 @@ pub(crate) const MORPH: u64 = seconds(3 * 60);
 
 /// A synthesis method that is playing.
 ///
-/// All of its state must be serialized, because a snapshot copies it, except caches that can be
-/// computed again. It must not allocate memory after it is created.
+/// All of its state can be serialized, except caches that can be computed again, so that a copy goes
+/// on exactly. It must not allocate memory after it is created.
 pub trait Instrument {
     /// Starts a note on the next sample rendered. [`Profile`] says what the note keeps of it.
     fn note_on(&mut self, note: Note, profile: &Profile, music: &Music);
@@ -481,7 +481,7 @@ impl InstrumentId {
     }
 }
 
-/// Any synthesis method, in a form a snapshot can hold.
+/// Any synthesis method, in a form that can be serialized.
 ///
 /// Its state is in place, so that a track can start without allocating memory.
 #[allow(
@@ -680,7 +680,7 @@ mod tests {
 
     #[test]
     fn list_of_all_instruments_is_complete() {
-        // A snapshot stores an instrument as its position in the enum.
+        // An instrument is stored as its position in the enum.
         let read = |position| postcard::from_bytes(&[position]).ok();
         let every: Vec<InstrumentId> = (0..).map_while(read).collect();
         assert_eq!(every, InstrumentId::ALL);

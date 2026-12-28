@@ -107,8 +107,6 @@ pub enum Update {
     Offer(Option<Offer>),
     /// How far back a seek can go.
     Reach(Reach),
-    /// A seek could not be carried out. Playback goes on as before.
-    SeekFailed,
 }
 
 /// The recorded part of a branch.
@@ -197,7 +195,7 @@ pub struct Offer {
 pub struct Reach {
     /// The earliest moment.
     pub earliest: SampleTime,
-    /// Whether the timeline is being saved. Without that, a seek reaches back 5 minutes.
+    /// Whether the timeline is being saved. Without that, it is gone once the page is closed.
     pub saved: bool,
 }
 

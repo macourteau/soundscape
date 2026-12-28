@@ -1,6 +1,12 @@
 import { DEV_PAGE, REAL_PAGE } from '../playwright.config';
 import { expectNoGaps, listenIn, played } from './reports';
-import { pretendEngineUpdate, saveTimeline, setHidden } from './saved';
+import {
+  pretendEngineUpdate,
+  saveAsFirstVersion,
+  saveTimeline,
+  setHidden,
+  storesOf,
+} from './saved';
 import { expect, GATE, ONE_BROWSER, type Page, test } from './test';
 
 /** The page with the real session and player, from the first play to a visit another day. */
@@ -206,6 +212,30 @@ test('says so when only the settings could be kept', ONE_BROWSER, async ({ page 
   await expect(page.getByRole('heading', { name: 'Press play to begin' })).toBeVisible();
 });
 
+test('replaces the database of the first version', ONE_BROWSER, async ({ page }) => {
+  // Any file of the page will do. This one opens no database.
+  await page.goto(`${REAL_PAGE}licenses.txt`);
+  await saveAsFirstVersion(page);
+  await page.goto(REAL_PAGE);
+  await expect(status(page)).toHaveText(/could not go on, so a new one begins with your settings/);
+  await expect(tempo(page)).toHaveValue('90');
+  await expect.poll(() => storesOf(page)).toEqual(['timeline']);
+  await page.goto(REAL_PAGE);
+  await expect(status(page)).toHaveText('Going on from where your last visit ended.');
+});
+
+test('goes on from the last visit if play is pressed at once', async ({ page }) => {
+  await page.goto(DEV_PAGE);
+  await saveTimeline(page);
+  await page.goto(REAL_PAGE);
+  await button(page, 'Play').click();
+  await played(page, 1);
+  const heard = (await page.evaluate(() => window.reports?.at(-1)?.playedFrames ?? 0)) / 48_000;
+  // It waited for the sound and left nothing out.
+  expect(Math.abs((await position(page)) - 180 - heard)).toBeLessThan(1.5);
+  await expectNoGaps(page);
+});
+
 test(
   'a second tab says that it does not save, and leaves the saved timeline alone',
   ONE_BROWSER,
@@ -218,7 +248,7 @@ test(
     await listenIn(second);
     await second.goto(REAL_PAGE);
     await expect(status(second)).toHaveText(
-      'This timeline is not saved, so you can go back 5 minutes: Soundscape is open in another tab.',
+      'This timeline is not saved, so it lasts until you close the page: Soundscape is open in another tab.',
     );
     await expect(tempo(second)).toHaveValue('60');
     await button(second, 'Play').click();

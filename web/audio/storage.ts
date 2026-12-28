@@ -2,29 +2,23 @@ import type { ControlChange, SaveRecord } from './wasm/soundscape_wasm';
 
 const NAME = 'soundscape';
 
-/** Holds one record, under the key 0: the saved timeline without its snapshots. */
+/** Holds one record, under the key 0: the saved timeline. */
 const TIMELINE = 'timeline';
 
-/** Holds snapshots by their number. */
+/** The first version of the database had copies of the whole engine here, up to 180 MB. */
 const SNAPSHOTS = 'snapshots';
 
 /** How long to wait for a tab that is just closing, or for this page before a reload. */
 const LOCK_WAIT_MS = 1000;
 
-interface TimelineRecord {
-  /** The engine that wrote it. Only that one can read the history and the snapshots. */
+/** A timeline as it was saved last. */
+export interface SavedTimeline {
+  /** The engine that wrote it. Only that one can read the history. */
   build: string;
   settings: ControlChange[];
   /** The name of the scene they belong to, if it is known. */
   scene?: string | undefined;
   history: Uint8Array;
-  position: number;
-}
-
-/** A timeline as it was saved last. */
-export interface SavedTimeline extends TimelineRecord {
-  /** The snapshot at its position, unless it is missing. */
-  snapshot: Uint8Array | undefined;
 }
 
 /** The settings that a new timeline begins with. */
@@ -49,41 +43,22 @@ export class TimelineStorage {
   /** Rejects with the reason if this tab cannot use the storage. */
   static async open(): Promise<TimelineStorage> {
     await holdLock();
-    const request = indexedDB.open(NAME, 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(TIMELINE);
-      request.result.createObjectStore(SNAPSHOTS);
+    const request = indexedDB.open(NAME, 2);
+    request.onupgradeneeded = ({ oldVersion }) => {
+      if (oldVersion === 1) request.result.deleteObjectStore(SNAPSHOTS);
+      else request.result.createObjectStore(TIMELINE);
     };
     return new TimelineStorage(await resultOf(request));
   }
 
   async read(): Promise<SavedTimeline | undefined> {
-    const transaction = this.#database.transaction([TIMELINE, SNAPSHOTS]);
-    const timeline = await get<TimelineRecord>(transaction.objectStore(TIMELINE), 0);
-    if (!timeline) return undefined;
-    const snapshots = transaction.objectStore(SNAPSHOTS);
-    const snapshot = await get<Uint8Array>(snapshots, timeline.position);
-    return { ...timeline, snapshot };
+    const store = this.#database.transaction(TIMELINE).objectStore(TIMELINE);
+    return resultOf(store.get(0) as IDBRequest<SavedTimeline | undefined>);
   }
 
-  async readSnapshot(id: number): Promise<Uint8Array | undefined> {
-    return get(this.#database.transaction(SNAPSHOTS).objectStore(SNAPSHOTS), id);
-  }
-
-  /**
-   * Writes everything or nothing. With `replace`, what another timeline saved goes away in the
-   * same step.
-   */
-  async write(build: string, save: SaveRecord, replace: boolean): Promise<void> {
-    const [transaction, done] = this.#begin();
-    const { history, position, settings, scene, snapshot } = save;
-    const snapshots = transaction.objectStore(SNAPSHOTS);
-    if (replace) snapshots.clear();
-    if (snapshot) snapshots.put(snapshot, position);
-    for (const id of save.removed) snapshots.delete(id);
-    const timeline: TimelineRecord = { build, settings, scene, history, position };
-    transaction.objectStore(TIMELINE).put(timeline, 0);
-    await done;
+  /** Writes a timeline in place of the one before. */
+  async write(build: string, { history, settings, scene }: SaveRecord): Promise<void> {
+    await this.#put({ build, settings, scene, history });
   }
 
   /**
@@ -91,24 +66,18 @@ export class TimelineStorage {
    * those that were saved.
    */
   async forget(settings?: Settings): Promise<void> {
-    const [transaction, done] = this.#begin();
-    const timelines = transaction.objectStore(TIMELINE);
-    const saved = await get<TimelineRecord>(timelines, 0);
-    transaction.objectStore(SNAPSHOTS).clear();
+    const saved = await this.read();
     const kept = settings ?? { controls: saved?.settings ?? [], scene: saved?.scene };
+    const history = new Uint8Array();
     // No engine wrote it, so none goes on from it.
-    const timeline: TimelineRecord = {
-      ...{ build: '', settings: kept.controls, scene: kept.scene },
-      ...{ history: new Uint8Array(), position: 0 },
-    };
-    timelines.put(timeline, 0);
-    await done;
+    await this.#put({ build: '', settings: kept.controls, scene: kept.scene, history });
   }
 
-  /** Begins to write. The promise settles once everything is written, or nothing. */
-  #begin(): [IDBTransaction, Promise<void>] {
-    const transaction = this.#database.transaction([TIMELINE, SNAPSHOTS], 'readwrite');
-    const done = new Promise<void>((resolve, reject) => {
+  /** Resolves once everything is written. If that fails, what was there before stays. */
+  #put(timeline: SavedTimeline): Promise<void> {
+    const transaction = this.#database.transaction(TIMELINE, 'readwrite');
+    transaction.objectStore(TIMELINE).put(timeline, 0);
+    return new Promise((resolve, reject) => {
       transaction.oncomplete = () => {
         resolve();
       };
@@ -116,7 +85,6 @@ export class TimelineStorage {
         reject(transaction.error ?? new Error('the browser gave up saving'));
       };
     });
-    return [transaction, done];
   }
 }
 
@@ -133,10 +101,6 @@ function holdLock(): Promise<void> {
         reject(signal.aborted ? new Error('Soundscape is open in another tab') : toError(error));
       });
   });
-}
-
-function get<T>(store: IDBObjectStore, key: number): Promise<T | undefined> {
-  return resultOf(store.get(key) as IDBRequest<T | undefined>);
 }
 
 function resultOf<T>(request: IDBRequest<T>): Promise<T> {

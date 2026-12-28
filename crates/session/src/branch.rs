@@ -2,28 +2,23 @@ use std::mem::discriminant;
 
 use serde::{Deserialize, Serialize};
 use soundscape_engine::{
-    Engine,
+    Composition, Engine, Snapshot, SnapshotError,
     event::{Event, TimedEvent},
     scenes::Change,
     time::SampleTime,
 };
 
 use crate::{
+    approach::LONGEST_LEAD,
     message::{Levels, LoggedChange, SceneMark, Timeline},
     settings::same_target,
 };
 
-/// Names a snapshot. Never used twice in one session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "typescript", derive(tsify::Tsify))]
-#[serde(transparent)]
-pub struct SnapshotId(pub u32);
-
-/// Where to find the state at one moment, before the control changes logged for that moment.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+/// The music at one moment, before the control changes logged for that moment.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Kept {
     pub(crate) time: SampleTime,
-    pub(crate) id: SnapshotId,
+    pub(crate) snapshot: Snapshot,
 }
 
 /// One line of played time, with everything needed to show it and to play it again.
@@ -88,13 +83,31 @@ impl Branch {
         self.end = time;
     }
 
-    /// The earliest moment that can be reached.
+    /// The earliest moment that can be reached. Unless it is the beginning, the sound has to be
+    /// prepared before it.
     pub(crate) fn start(&self) -> SampleTime {
-        self.snapshots.first().map_or(self.end, |kept| kept.time)
+        match self.snapshots.first() {
+            Some(kept) if kept.time > SampleTime(0) => kept.time + LONGEST_LEAD,
+            Some(kept) => kept.time,
+            None => self.end,
+        }
     }
 
-    /// Forgets what came before the first snapshot, except events that were still in force, and
-    /// changes, from which the timeline can be computed again.
+    /// The music at the last snapshot up to a moment that is not before the first one.
+    pub(crate) fn music_before(&self, time: SampleTime) -> Composition {
+        let next = self.snapshots.partition_point(|kept| kept.time <= time);
+        let last = &self.snapshots[next - 1];
+        Composition::restore(&last.snapshot).expect("a history that was read has been checked")
+    }
+
+    /// Finds out whether every snapshot can be read.
+    pub(crate) fn check(&self) -> Result<(), SnapshotError> {
+        let restore = |kept: &Kept| Composition::restore(&kept.snapshot).map(drop);
+        self.snapshots.iter().try_for_each(restore)
+    }
+
+    /// Forgets what came before the earliest moment that can be reached, except events that were
+    /// still in force, and changes, from which the timeline can be computed again.
     pub(crate) fn forget_unreachable(&mut self) {
         let start = self.start();
         self.levels.retain(|levels| levels.time >= start);

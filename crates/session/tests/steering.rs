@@ -456,10 +456,9 @@ fn opened_timeline_goes_on_with_its_scene_and_with_staying() {
     host.play(3);
     host.tell(Command::StayLikeThis);
     host.play(10);
-    let save = host.storage.last.clone().expect("a save");
+    let save = host.saved.clone().expect("a save");
     assert_eq!(save.scene.as_deref(), Some("Mine"));
-    let mut opened = Host::of(host.storage.open());
-    opened.storage = host.storage.clone();
+    let mut opened = host.reopen();
     assert_eq!(opened.session.time(), seconds(60));
     assert_eq!(scene(&opened), ("Mine".to_owned(), true));
     assert_eq!(
@@ -479,7 +478,7 @@ fn opened_timeline_goes_on_with_its_scene_and_with_staying() {
     .concat();
     let again = course(53, Course::Stay(moment(&before, 53)));
     opened.play(FADED);
-    opened.assert_sounds_like(sparse(), &[before, again].concat(), 3);
+    opened.assert_plays_like(sparse(), &[before, again].concat(), 3);
 }
 
 #[test]

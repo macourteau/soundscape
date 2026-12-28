@@ -54,6 +54,5 @@ test('a seek and an offer end when the session says so', () => {
   expect(asked).toMatchObject({ seek, offer });
 
   expect(follow(asked, { seek: null }).seek).toBeUndefined();
-  expect(follow(asked, 'seekFailed').seek).toBeUndefined();
   expect(follow(asked, { offer: null }).offer).toBeUndefined();
 });

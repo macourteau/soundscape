@@ -2,19 +2,17 @@
 
 #![allow(dead_code, reason = "each test file uses a part of it")]
 
-use std::{collections::HashMap, sync::Mutex};
+use std::sync::Mutex;
 
 use soundscape_engine::{
-    Engine, Snapshot,
+    Composition, Engine,
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     element::Element,
     event::{Event, TimedEvent},
     scenes::{Amount, Change, ControlChange, Controls, LevelRange, Scene},
     time::{SampleTime, Tempo},
 };
-use soundscape_session::{
-    Command, LoggedChange, Save, SeekChoice, Session, SnapshotId, Update, Work,
-};
+use soundscape_session::{Command, LoggedChange, Save, SeekChoice, Session, Update, Work};
 
 /// Blocks in a second.
 pub(crate) const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
@@ -59,35 +57,11 @@ pub(crate) fn sparse() -> Controls {
     controls
 }
 
-/// Browser storage that never fails, unless told to.
-#[derive(Default, Clone)]
-pub(crate) struct Storage {
-    pub snapshots: HashMap<SnapshotId, Snapshot>,
-    pub last: Option<Save>,
-}
-
-impl Storage {
-    fn write(&mut self, save: Save) {
-        let snapshot = save.snapshot.clone();
-        self.snapshots
-            .extend(snapshot.map(|snapshot| (save.position, snapshot)));
-        for id in &save.removed {
-            self.snapshots.remove(id);
-        }
-        self.last = Some(save);
-    }
-
-    pub(crate) fn open(&self) -> Session {
-        let save = self.last.as_ref().expect("a save");
-        let position = &self.snapshots[&save.position];
-        Session::open(&save.history, position).expect("a readable save")
-    }
-}
-
 /// Plays a session as a host does.
 pub(crate) struct Host {
     pub session: Session,
-    pub storage: Storage,
+    /// What was saved last.
+    pub saved: Option<Save>,
     pub updates: Vec<Update>,
 }
 
@@ -105,11 +79,17 @@ impl Host {
     pub(crate) fn of(session: Session) -> Self {
         let mut host = Self {
             session,
-            storage: Storage::default(),
+            saved: None,
             updates: Vec::new(),
         };
         host.tell(Command::SetPaused(false));
         host
+    }
+
+    /// Opens what was saved last, as after the page was closed.
+    pub(crate) fn reopen(&self) -> Self {
+        let save = self.saved.as_ref().expect("a save");
+        Self::of(Session::open(&save.history).expect("a readable save"))
     }
 
     pub(crate) fn tell(&mut self, command: Command) {
@@ -164,16 +144,13 @@ impl Host {
     /// Does one step of background work.
     pub(crate) fn step(&mut self) -> Work {
         let work = self.session.work();
-        if let Work::Load(id) = work {
-            self.session.supply(id, self.storage.snapshots.get(&id));
-        }
         self.collect();
         work
     }
 
     fn collect(&mut self) {
-        for save in self.session.take_saves() {
-            self.storage.write(save);
+        if let Some(save) = self.session.take_saves().pop() {
+            self.saved = Some(save);
         }
         self.updates.extend(self.session.take_updates());
     }
@@ -216,8 +193,9 @@ impl Host {
         assert_eq!(played.collect::<Vec<_>>(), plan);
     }
 
-    /// Checks that playback is somewhere and goes on exactly like an engine that was given these
-    /// changes at these moments.
+    /// Checks that playback goes on exactly like an engine that was given these changes at these
+    /// moments. After a seek it does so if the sound was prepared from the beginning of the
+    /// timeline, which it is up to 20 seconds.
     ///
     /// No other change may be logged either, neither one that is still to come nor one that takes
     /// longer to be heard.
@@ -233,6 +211,35 @@ impl Host {
             let expected = play_block(&mut engine, changes);
             assert_eq!(*heard, expected.0, "block {index} after {now:?}");
         }
+        self.assert_logged(changes);
+    }
+
+    /// The same for a sound that was prepared from a later moment: the music is exactly the same,
+    /// and every part of it is about as loud.
+    pub(crate) fn assert_plays_like(
+        &mut self,
+        controls: Controls,
+        changes: &[(SampleTime, impl Into<Change> + Copy)],
+        for_seconds: usize,
+    ) {
+        let now = self.session.time();
+        let mut engine = engine_at(controls, changes, now);
+        let mut powers = [0.0; 2];
+        for second in 0..for_seconds {
+            let music = [self.session.composition(), engine.composition()];
+            let [played, expected] = music.map(Composition::snapshot);
+            assert!(played == expected, "music {second} s after {now:?}");
+            let expected = (0..SECOND).map(|_| play_block(&mut engine, changes).0);
+            powers[0] += power(&self.play(1));
+            powers[1] += power(&expected.collect::<Vec<_>>());
+        }
+        let difference = 10.0 * (powers[0] / powers[1]).log10();
+        println!("{difference:+.2} dB in {for_seconds} s after {now:?}");
+        assert!(difference.abs() < 1.0, "{difference} dB");
+        self.assert_logged(changes);
+    }
+
+    fn assert_logged(&self, changes: &[(SampleTime, impl Into<Change> + Copy)]) {
         let logged = self.session.replay_ahead().changes;
         let is_logged = |&(time, change): &(SampleTime, _)| {
             let change = Into::into(change);
@@ -243,6 +250,11 @@ impl Host {
             "{logged:?}"
         );
     }
+}
+
+pub(crate) fn power(blocks: &[StereoBlock]) -> f64 {
+    let samples = blocks.iter().flat_map(|b| b.left.iter().chain(&b.right));
+    samples.map(|&sample| f64::from(sample).powi(2)).sum()
 }
 
 /// Plays one block with the changes for its moment.

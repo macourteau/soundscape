@@ -1,16 +1,16 @@
-use std::{collections::BTreeSet, iter};
+use std::iter;
 
 use serde::{Deserialize, Serialize};
 use soundscape_engine::{
-    Snapshot,
+    Snapshot, SnapshotError,
     audio::SAMPLE_RATE,
     scenes::{ControlChange, Controls},
     time::SampleTime,
 };
 
 use crate::{
-    approach::Memory,
-    branch::{Branch, Kept, SnapshotId},
+    approach::LONGEST_LEAD,
+    branch::{Branch, Kept},
     message::SceneMark,
     settings::{Action, Settings},
 };
@@ -20,28 +20,22 @@ const MINUTE: u64 = 60 * SAMPLE_RATE as u64;
 /// Time between two snapshots.
 pub(crate) const SNAPSHOT_EVERY: u64 = 10 * SAMPLE_RATE as u64;
 
-/// Time between two saves. A whole number of snapshots.
+/// Time between two saves. A whole number of snapshots, so that there is one of the moment that is
+/// saved.
 pub(crate) const SAVE_EVERY: u64 = MINUTE;
 
-/// How long before the end of a branch its snapshots are kept in memory. One interval more than
-/// what the page promises, because the snapshot has to come before the moment that is asked for.
-const IN_MEMORY: u64 = 5 * MINUTE + SNAPSHOT_EVERY;
+/// How long before the end of a branch its snapshots are kept: for the hour that the page promises,
+/// and for what is played silently before the first moment of it. That begins at a snapshot, so
+/// there is one interval more.
+const KEPT_FOR: u64 = 60 * MINUTE + LONGEST_LEAD + SNAPSHOT_EVERY;
 
-/// The same for storage.
-const IN_STORAGE: u64 = 60 * MINUTE + SAVE_EVERY;
-
-/// Everything about the past: the current branch, the one before it and their snapshots.
+/// Everything about the past: the current branch and the one before it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct History {
     pub(crate) beginning: Beginning,
     pub(crate) current: Branch,
     /// None once playback has caught up with it.
     pub(crate) origin: Option<Origin>,
-    /// Snapshots that are in storage.
-    stored: BTreeSet<SnapshotId>,
-    next_id: u32,
-    #[serde(skip)]
-    pub(crate) memory: Memory,
 }
 
 /// What every branch began with.
@@ -49,6 +43,17 @@ pub(crate) struct History {
 pub(crate) struct Beginning {
     pub(crate) seed: u32,
     pub(crate) controls: Controls,
+}
+
+/// A saved timeline could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OpenError {
+    /// The history is damaged.
+    #[error("the saved history is damaged: {0}")]
+    History(#[from] postcard::Error),
+    /// The music at one of its moments is damaged.
+    #[error(transparent)]
+    Snapshot(#[from] SnapshotError),
 }
 
 /// Where the last seek started.
@@ -80,18 +85,11 @@ pub(crate) enum Place {
     Left,
 }
 
-/// What to write to storage, all in one transaction, so that a crash cannot separate a snapshot
-/// from its log.
+/// What to write to storage. It takes the place of what was written before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Save {
-    /// The history, without its snapshots.
+    /// The history and the moment that playback continues from.
     pub history: Vec<u8>,
-    /// The snapshot that playback continues from.
-    pub position: SnapshotId,
-    /// That snapshot, unless it is in storage already.
-    pub snapshot: Option<Snapshot>,
-    /// Snapshots that are no longer needed.
-    pub removed: Vec<SnapshotId>,
     /// Every control, for a build that cannot read the rest.
     pub settings: Vec<ControlChange>,
     /// The scene, for the same purpose.
@@ -112,15 +110,14 @@ impl History {
                 ..Branch::default()
             },
             origin: None,
-            stored: BTreeSet::new(),
-            next_id: 0,
-            memory: Memory::new(),
         }
     }
 
-    /// Reads what was saved.
-    pub(crate) fn read(bytes: &[u8]) -> Result<Self, postcard::Error> {
-        postcard::from_bytes(bytes)
+    /// Reads what was saved: the history, and the moment that playback continues from.
+    pub(crate) fn read(bytes: &[u8]) -> Result<(Self, SampleTime), OpenError> {
+        let (history, position): (Self, _) = postcard::from_bytes(bytes)?;
+        history.branches().try_for_each(Branch::check)?;
+        Ok((history, position))
     }
 
     fn branches(&self) -> impl Iterator<Item = &Branch> {
@@ -189,107 +186,63 @@ impl History {
         self.prune();
     }
 
-    /// Adds the state at the end of the current branch.
+    /// Adds the music at the end of the current branch.
     pub(crate) fn keep(&mut self, snapshot: Snapshot) {
-        let id = SnapshotId(self.next_id);
-        self.next_id += 1;
         let time = self.current.end;
-        self.current.snapshots.push(Kept { time, id });
-        self.memory.insert(id, snapshot);
+        self.current.snapshots.push(Kept { time, snapshot });
         self.prune();
     }
 
     /// Forgets the snapshots that are too old, and what can only be reached through them.
     pub(crate) fn prune(&mut self) {
-        let mut memory = std::mem::take(&mut self.memory);
-        let mut recent = BTreeSet::new();
-        let stored = std::mem::take(&mut self.stored);
         for branch in self.branches_mut() {
             let end = branch.end;
-            let within = |kept: &Kept, window| kept.time + window > end;
-            branch.snapshots.retain(|kept| {
-                if within(kept, IN_MEMORY) && memory.contains_key(&kept.id) {
-                    recent.insert(kept.id);
-                    return true;
-                }
-                within(kept, IN_STORAGE) && stored.contains(&kept.id)
-            });
+            branch.snapshots.retain(|kept| kept.time + KEPT_FOR > end);
             branch.forget_unreachable();
         }
-        memory.retain(|id, _| recent.contains(id));
-        self.memory = memory;
-        self.stored = stored;
     }
 
-    /// What to write so that playback can continue from this moment. None if there is no snapshot
-    /// of it, because it could not be read back.
-    pub(crate) fn save(&mut self, time: SampleTime, settings: Vec<ControlChange>) -> Option<Save> {
-        let kept = &self.current.snapshots;
-        let position = kept.iter().rfind(|kept| kept.time == time)?.id;
-        let snapshot = if self.stored.contains(&position) {
-            None
-        } else {
-            Some(self.memory.get(&position)?.clone())
-        };
-        self.stored.insert(position);
-
-        let scene = self.current.scene_at(time).map(str::to_owned);
-        let kept = self.branches().flat_map(|branch| &branch.snapshots);
-        let needed: BTreeSet<_> = kept.map(|kept| kept.id).collect();
-        let removed = self.stored.difference(&needed).copied().collect();
-        self.stored.retain(|id| needed.contains(id));
-        Some(Save {
-            history: postcard::to_allocvec(self).expect("the history can always be written"),
-            position,
-            snapshot,
-            removed,
+    /// What to write so that playback can continue from this moment.
+    pub(crate) fn save(&self, position: SampleTime, settings: Vec<ControlChange>) -> Save {
+        let history = postcard::to_allocvec(&(self, position));
+        Save {
+            history: history.expect("the history can always be written"),
             settings,
-            scene,
-        })
-    }
-
-    /// Forgets a snapshot that could not be read.
-    pub(crate) fn forget(&mut self, id: SnapshotId) {
-        self.stored.remove(&id);
-        self.prune();
-    }
-
-    /// Forgets everything in storage.
-    pub(crate) fn forget_stored(&mut self) {
-        self.stored.clear();
-        self.prune();
+            scene: self.current.scene_at(position).map(str::to_owned),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use soundscape_engine::scenes::{Course, Scene, Setting};
+    use soundscape_engine::{
+        Composition,
+        event::Event,
+        scenes::{Course, Scene, Setting},
+    };
 
     use super::*;
 
-    fn history() -> History {
-        let controls = Scene::Everyday.controls();
-        History::new(Beginning { seed: 1, controls }, None)
+    /// A history and the music that goes on after it.
+    fn history() -> (History, Composition) {
+        let (seed, controls) = (1, Scene::Everyday.controls());
+        let mut history = History::new(Beginning { seed, controls }, None);
+        let music = Composition::new(seed, controls);
+        history.keep(music.snapshot());
+        (history, music)
     }
 
-    /// Plays on, with empty snapshots, and saves every minute.
-    fn play(history: &mut History, minutes: u64, stored: &mut BTreeSet<SnapshotId>) {
+    fn play(history: &mut History, music: &mut Composition, minutes: u64) {
         for _ in 0..minutes * MINUTE / SNAPSHOT_EVERY {
-            history.current.end = history.current.end + SNAPSHOT_EVERY;
-            history.keep(Snapshot::from_bytes(Vec::new()));
-            if history.current.end.0.is_multiple_of(SAVE_EVERY) {
-                let save = history
-                    .save(history.current.end, Vec::new())
-                    .expect("a snapshot of this moment");
-                stored.extend(save.snapshot.map(|_| save.position));
-                for id in save.removed {
-                    assert!(stored.remove(&id), "removed once");
-                }
-            }
+            let end = history.current.end + SNAPSHOT_EVERY;
+            music.advance(end, &mut history.current.events);
+            history.current.end = end;
+            history.keep(music.snapshot());
         }
     }
 
-    fn seek(history: &mut History, to: SampleTime) {
+    /// Goes back and leaves the timeline there.
+    fn seek(history: &mut History, to: SampleTime) -> Composition {
         let from = history.current.end;
         let settings = Settings {
             set: Setting {
@@ -300,39 +253,73 @@ mod tests {
         };
         history.go_to(Place::Current, from, settings);
         assert!(history.depart(to));
+        history.current.music_before(to)
+    }
+
+    fn kept(history: &History) -> Vec<usize> {
+        let branches = history.branches();
+        branches.map(|branch| branch.snapshots.len()).collect()
     }
 
     #[test]
-    fn two_branches_reach_back_an_hour_within_their_limits() {
-        let mut history = history();
-        let mut stored = BTreeSet::new();
-        play(&mut history, 100, &mut stored);
+    fn two_branches_reach_back_an_hour_and_stay_small() {
+        /// For an hour, what is played silently before it, and both ends.
+        const MOST: usize = 60 * 6 + 4 + 1;
+        let (mut history, mut music) = history();
+        play(&mut history, &mut music, 60);
+        assert_eq!(history.current.start(), SampleTime(0));
+        play(&mut history, &mut music, 40);
         assert_eq!(history.current.start().0, 40 * MINUTE);
-        assert_eq!((history.memory.len(), stored.len()), (31, 61));
+        assert_eq!(kept(&history), [MOST]);
 
-        // The oldest moment there is. Both branches share what came before it.
+        // The oldest moment there is. What came before it is reached no more.
         let start = history.current.start();
-        seek(&mut history, start);
-        play(&mut history, 59, &mut stored);
+        let mut music = seek(&mut history, start);
+        play(&mut history, &mut music, 59);
         assert_eq!(history.current.start(), start);
-        assert_eq!((history.memory.len(), stored.len()), (62, 120));
+        assert_eq!(kept(&history), [MOST - 6, MOST]);
+        let size = history.save(start, Vec::new()).history.len();
+        println!("two branches take {size} bytes");
+        assert!(size < 2_000_000, "{size} bytes");
 
-        // Another seek drops the first branch, with its snapshots.
+        // Another seek drops the first branch.
         let back = SampleTime(history.current.end.0 - 2 * MINUTE);
-        seek(&mut history, back);
-        play(&mut history, 1, &mut stored);
-        assert_eq!(stored.len(), 61);
-        for kept in history.branches().flat_map(|branch| &branch.snapshots) {
-            assert!(stored.contains(&kept.id) || history.memory.contains_key(&kept.id));
-        }
+        let mut music = seek(&mut history, back);
+        play(&mut history, &mut music, 1);
+        assert_eq!(kept(&history), [MOST - 12, MOST - 6]);
     }
 
     #[test]
-    fn without_storage_five_minutes_remain() {
-        let mut history = history();
-        play(&mut history, 20, &mut BTreeSet::new());
-        history.forget_stored();
-        assert_eq!(history.current.start().0, 15 * MINUTE);
-        assert_eq!(history.current.snapshots.len(), 31);
+    fn an_old_timeline_begins_with_what_was_in_force() {
+        let (mut history, mut music) = history();
+        play(&mut history, &mut music, 70);
+        let start = history.current.start();
+        assert_eq!(start.0, 10 * MINUTE);
+        let events = history.current.timeline().events;
+        let old: Vec<_> = events.iter().filter(|e| e.time < start).collect();
+        let count = |kind: fn(&Event) -> bool| old.iter().filter(|e| kind(&e.event)).count();
+        assert_eq!(count(|e| matches!(e, Event::Tempo(_))), 1);
+        assert_eq!(count(|e| matches!(e, Event::Harmony(_))), 1);
+        assert!(
+            count(|e| matches!(e, Event::NoteOn(_))) >= 1,
+            "the drone is held"
+        );
+        assert_eq!(count(|e| matches!(e, Event::NoteOff { .. })), 0);
+    }
+
+    #[test]
+    fn a_history_with_a_damaged_moment_is_refused() {
+        let (mut history, mut music) = history();
+        play(&mut history, &mut music, 2);
+        let read = |history: &History| {
+            let position = history.current.end;
+            let read = History::read(&history.save(position, Vec::new()).history);
+            read.map(|(history, position)| (history.current.end, position))
+        };
+        let end = history.current.end;
+        assert_eq!(read(&history), Ok((end, end)));
+        let nothing = postcard::from_bytes(&[0]).expect("an empty snapshot");
+        history.current.snapshots[3].snapshot = nothing;
+        assert!(matches!(read(&history), Err(OpenError::Snapshot(_))));
     }
 }

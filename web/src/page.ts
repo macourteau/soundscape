@@ -40,7 +40,11 @@ export function createPage(start: StartSound): Page {
   });
   model.notSaving.subscribe(() => {
     const reason = model.notSaving.value;
-    said.say(`This timeline is not saved, so you can go back 5 minutes: ${reason}.`, [], true);
+    said.say(
+      `This timeline is not saved, so it lasts until you close the page: ${reason}.`,
+      [],
+      true,
+    );
   });
   let stopped: Notice | undefined;
   model.isStopped.subscribe(() => {

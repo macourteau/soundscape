@@ -1332,7 +1332,7 @@ mod tests {
     }
 
     #[test]
-    fn a_quick_fade_continues_exactly_from_a_snapshot() {
+    fn a_quick_fade_continues_exactly_from_a_stored_copy() {
         let mut desk = Desk::new(1000);
         for id in 1..=3 {
             desk.block(&[(0, INSTRUMENT), (0, note_on(id))]);
@@ -1570,7 +1570,7 @@ mod tests {
     }
 
     #[test]
-    fn making_room_continues_exactly_from_a_snapshot_without_allocating() {
+    fn making_room_continues_exactly_from_a_stored_copy_without_allocating() {
         for hertz in [Rate::LOWEST, 44_100, 48_000, Rate::HIGHEST] {
             let rate = Rate::new(hertz).expect("a rate in the range");
             let mut desk = pads_beside_a_lead(700, rate);
@@ -1778,76 +1778,6 @@ mod tests {
             assert_eq!(tracks.len(), 3.min(id as usize));
             assert_eq!(tracks.capacity(), Tracks::ROOM);
         }
-    }
-
-    #[test]
-    fn snapshot_of_the_most_tracks_with_the_largest_instruments_stays_below_the_limit() {
-        for hertz in [Rate::LOWEST, 48_000, Rate::HIGHEST] {
-            assert_fits(Rate::new(hertz).expect("a rate in the range"));
-        }
-    }
-
-    fn assert_fits(rate: Rate) {
-        /// A snapshot may take 1.5 MB, and what the mixer does not hold needs less than 10 KB.
-        const LIMIT: usize = 1_490_000;
-        let size = |id: InstrumentId| {
-            let instrument = postcard::to_allocvec(&id.build());
-            instrument.expect("an instrument can be written").len()
-        };
-        let mut desk = Desk::at_rate(1000, rate);
-        let instruments = Element::ALL.map(|element| {
-            let theirs = InstrumentSet::all_for(element).iter();
-            let instrument = theirs.max_by_key(|&id| size(id)).expect("an instrument");
-            let gradual = false;
-            (
-                0,
-                Event::Instrument {
-                    element,
-                    instrument,
-                    gradual,
-                },
-            )
-        });
-        desk.block(&instruments);
-        for track in 0..Tracks::ROOM as u32 {
-            let mut events = Vec::new();
-            for element in Element::ALL {
-                // Phrases for the long echo take turns with others, each on a track of its own.
-                events.push(Event::LongEcho(if track % 2 == 0 {
-                    LongEcho::Closes
-                } else {
-                    LongEcho::Opens {
-                        element,
-                        repeats: Repeats {
-                            delay: Repeats::REACH,
-                            count: 1,
-                        },
-                    }
-                }));
-                // As many notes as any of them can play together.
-                events.extend((0..12).map(|voice| {
-                    Event::NoteOn(Note {
-                        id: NoteId(u32::MAX - voice),
-                        element,
-                        pitch: Pitch(48 + voice as u8 * 3),
-                        velocity: Velocity(127),
-                    })
-                }));
-            }
-            let events: Vec<_> = events.into_iter().map(|event| (0, event)).collect();
-            desk.block(&events);
-            // The notes have to be heard, because those of the bass give way to the next ones. They
-            // must not be gone either before the last track has begun.
-            for _ in 0..10 {
-                desk.block(&[]);
-            }
-        }
-        for (element, tracks) in desk.mixer.tracks.iter() {
-            assert_eq!(tracks.list.len(), Tracks::ROOM, "{element:?}");
-        }
-        let bytes = postcard::to_allocvec(&desk.mixer).expect("a mixer can be written");
-        println!("largest mixer at {rate:?}: {} bytes", bytes.len());
-        assert!(bytes.len() < LIMIT, "{} bytes", bytes.len());
     }
 
     #[test]

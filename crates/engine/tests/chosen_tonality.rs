@@ -76,7 +76,7 @@ fn restored_composer_and_preview_agree_on_the_way_to_a_near_mode() {
     let mode = ControlChange::Mode(Mode::Minor);
     preview.apply(mode).expect("a valid change");
     desk.apply(mode);
-    // What a snapshot forgets on the way stays lost.
+    // What a stored state forgets on the way stays lost.
     for _ in 0..60 {
         let stored = postcard::to_allocvec(&desk.composer).expect("a composer can be stored");
         desk.composer = postcard::from_bytes(&stored).expect("a readable composer");

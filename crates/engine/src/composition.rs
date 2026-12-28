@@ -15,9 +15,8 @@ use crate::{
 /// Writes the music of a timeline block by block, for whoever turns it into sound.
 ///
 /// It holds what the listener has set and where the music is, and knows nothing about sound. Its
-/// state is therefore small, and can be stored apart from that of the sound: one that was stored and
-/// read again writes exactly the blocks that the original would have written. Only the build that
-/// stored it can read it. A sound that begins there gets what is [in force](Self::playing) first.
+/// state is therefore small, about 1 KB, and a [`Snapshot`] of it is all that a moment needs to be
+/// played again. A sound that begins there gets what is [in force](Self::playing) first.
 ///
 /// [`write`](Self::write) can run ahead of the sound. A change then takes effect in the first block
 /// that is not written yet.
@@ -45,6 +44,17 @@ pub struct WrittenBlock<'a> {
     /// What happens in the block, in order.
     pub events: &'a [TimedEvent],
 }
+
+/// The music at one moment, in the form it is stored in.
+///
+/// Only the build that took it can restore it: it holds the state as it is, without a version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot(Vec<u8>);
+
+/// A snapshot could not be read.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the snapshot is damaged: {0}")]
+pub struct SnapshotError(#[from] postcard::Error);
 
 /// More events than happen in one block.
 const MOST_EVENTS: usize = 64;
@@ -128,10 +138,29 @@ impl Composition {
         self.steering.apply(change.into(), self.time())
     }
 
+    /// Copies the complete state, between blocks.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: the state consists of types that can always be written.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot(postcard::to_allocvec(self).expect("the music can always be written"))
+    }
+
+    /// Music that goes on exactly as it would have where the snapshot was taken.
+    ///
+    /// # Errors
+    ///
+    /// When the snapshot is damaged.
+    pub fn restore(snapshot: &Snapshot) -> Result<Self, SnapshotError> {
+        Ok(postcard::from_bytes(&snapshot.0)?)
+    }
+
     /// Writes the next block.
     ///
     /// Only the first call allocates memory. That includes the first one after a composition was
-    /// read or cloned.
+    /// restored or cloned.
     pub fn write(&mut self) -> WrittenBlock<'_> {
         self.steering.advance(self.time());
         let controls = self.steering.current(self.time());

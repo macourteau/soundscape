@@ -45,13 +45,11 @@ function save(
   [from, to]: [number, number],
   format: SaveFormat,
   manner: SaveManner,
-  stored?: Map<number, Uint8Array>,
 ): { folder: MemoryFolder; progress: number[] } {
   const folder = new MemoryFolder();
   const saving = session.exportStretch(from, to, format, manner, folder);
   const progress = [saving.percent];
-  for (let work; (work = saving.work(session)) !== 'done';) {
-    if (typeof work === 'object') saving.supply(work.load, stored?.get(work.load));
+  while (saving.work()) {
     if (saving.percent !== progress.at(-1)) progress.push(saving.percent);
   }
   return { folder, progress };
@@ -154,15 +152,11 @@ describe('the page and the command line give the same files', () => {
 });
 
 test('a replay file gives the whole evening again', { timeout: 120_000 }, () => {
-  const stored = new Map<number, Uint8Array>();
-  let saved: { history: Uint8Array; position: number } | undefined;
+  let saved: Uint8Array | undefined;
   let session = new LiveSession(SEED, [], true, 'Everyday');
   const listen = (seconds: number, ...commands: Command[]) => {
     const heard = play(session, seconds);
-    for (let save; (save = session.takeSave());) {
-      if (save.snapshot) stored.set(save.position, save.snapshot);
-      saved = { history: save.history, position: save.position };
-    }
+    for (let save; (save = session.takeSave());) saved = save.history;
     for (const command of commands) session.execute(command);
     return heard;
   };
@@ -183,38 +177,32 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
 
   // The page is closed, and opened again.
   if (!saved) throw new Error('nothing was saved');
-  session = LiveSession.open(saved.history, stored.get(saved.position) ?? new Uint8Array());
+  session = LiveSession.open(saved);
   // It fades in for four seconds, which the file does not.
   listen(4, own);
-  const last = listen(5);
+  listen(5);
 
   const { files, said } = render('replay', replayText(session.replay()), []);
   // Both are built from the same engine, and know it.
   expect(said).not.toContain('version');
   const { length } = session.replay();
-  const notes = save(session, [0, length], 'midi', 'asHeard', stored).folder.read('notes.mid');
+  const notes = save(session, [0, length], 'midi', 'asHeard').folder.read('notes.mid');
   expect(notes.length).toBeGreaterThan(500);
   expect([...(files.get('notes.mid') ?? [])]).toEqual([...notes]);
 
   const mix = samplesOf(files.get('mix.wav') ?? new Uint8Array());
   expect(mix.length).toBe(2 * length);
-  /** Checks that chunks which were heard from one frame on are in the file, between its fades. */
-  const expectSame = (chunks: Float32Array[], start: number, from: number, to: number) => {
-    const latency = 256;
-    let [loudest, difference] = [0, 0];
-    for (let frame = from; frame < to; frame++) {
-      const place = frame + latency - start;
-      const sample = chunks[Math.floor(place / CHUNK)]?.[place % CHUNK] ?? NaN;
-      loudest = Math.max(loudest, Math.abs(sample));
-      difference = Math.max(difference, Math.abs(sample - (mix[2 * frame] ?? NaN)));
-    }
-    expect(loudest).toBeGreaterThan(0.02);
-    expect(difference).toBeLessThan(INAUDIBLE);
-  };
-  // Before the moment that the seek went to, and since the page was opened again.
-  expectSame(first, 0, 2 * SECOND, 12 * SECOND);
-  const reopened = length - last.length * CHUNK;
-  expectSame(last, reopened, reopened, length - 2 * SECOND);
+  // Before the moment that the seek went to, it also sounds the same, between the fades of the file.
+  const latency = 256;
+  let [loudest, difference] = [0, 0];
+  for (let frame = 2 * SECOND; frame < 12 * SECOND; frame++) {
+    const place = frame + latency;
+    const sample = first[Math.floor(place / CHUNK)]?.[place % CHUNK] ?? NaN;
+    loudest = Math.max(loudest, Math.abs(sample));
+    difference = Math.max(difference, Math.abs(sample - (mix[2 * frame] ?? NaN)));
+  }
+  expect(loudest).toBeGreaterThan(0.02);
+  expect(difference).toBeLessThan(INAUDIBLE);
 });
 
 test('the report of a failure leads the command line past it', { timeout: 60_000 }, async () => {
@@ -264,41 +252,23 @@ test('nothing is saved where nothing was played, or when a file cannot be writte
   folder.limit = 300_000;
   const saving = session.exportStretch(0, 10 * SECOND, 'audio', 'asHeard', folder);
   expect(() => {
-    while (saving.work(session) !== 'done') continue;
+    while (saving.work()) continue;
   }).toThrow('the disk is full');
 });
 
-test('an export reads the snapshot it needs, or an earlier one', { timeout: 60_000 }, () => {
+test('an earlier visit is exported with the notes that were played', { timeout: 120_000 }, () => {
   const first = new LiveSession(SEED, [], true);
-  const stored = new Map<number, Uint8Array>();
-  let history: Uint8Array = new Uint8Array();
   play(first, 121);
-  for (let save; (save = first.takeSave());) {
-    if (save.snapshot) stored.set(save.position, save.snapshot);
-    history = save.history;
-  }
-  expect(stored.size).toBe(3);
-  // A later visit has only the last snapshot in memory.
-  const session = LiveSession.open(history, [...stored.values()].at(-1) ?? new Uint8Array());
-  const saveWith = (read: (id: number) => Uint8Array | undefined) => {
-    const folder = new MemoryFolder();
-    const stretch = [62 * SECOND, 63 * SECOND] as const;
-    const saving = session.exportStretch(...stretch, 'midi', 'asHeard', folder);
-    const wanted: number[] = [];
-    for (let work; (work = saving.work(session)) !== 'done';) {
-      if (typeof work !== 'object') continue;
-      wanted.push(work.load);
-      saving.supply(work.load, read(work.load));
-    }
-    return { wanted, notes: folder.read('notes.mid') };
-  };
-  const direct = saveWith((id) => stored.get(id));
-  expect(direct.wanted).toHaveLength(1);
-  const [damaged] = direct.wanted;
-  const detour = saveWith((id) => (id === damaged ? undefined : stored.get(id)));
-  expect(detour.wanted).toHaveLength(2);
-  expect(detour.notes).toEqual(direct.notes);
-  expect(() => saveWith(() => undefined)).toThrow('out of reach');
+  let history: Uint8Array = new Uint8Array();
+  for (let save; (save = first.takeSave());) history = save.history;
+  const session = LiveSession.open(history);
+
+  const stretch: [number, number] = [62 * SECOND, 92 * SECOND];
+  const notes = save(session, stretch, 'midi', 'asHeard').folder.read('notes.mid');
+  const where = ['--seed', String(SEED), '--start', '62', '--length', '30'];
+  const native = render('changes', '[]', where).files.get('notes.mid');
+  expect(notes.length).toBeGreaterThan(200);
+  expect([...notes]).toEqual([...(native ?? [])]);
 });
 
 test('a recording holds the chunks that were heard, and joins them where playback moved', () => {

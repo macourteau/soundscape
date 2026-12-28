@@ -100,10 +100,6 @@ export class Seeking {
   }
 
   #follow(news: News): void {
-    if (news === 'seekFailed') {
-      this.#said.say('That moment can no longer be reached.');
-      return;
-    }
     const asked = this.asked.value;
     if ('moved' in news && this.#returns) {
       this.#said.say('Back where you were.');

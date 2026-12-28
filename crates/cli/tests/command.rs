@@ -107,6 +107,27 @@ fn late_start_continues_the_same_music() {
 }
 
 #[test]
+fn a_seek_leads_back_to_the_same_notes() {
+    let folder = folder("seek");
+    // From 24 seconds back, the sound is not computed from the beginning again.
+    let stretch = "render --start 0:24 --length 20 --midi";
+    let straight = files(&folder, &format!("{stretch} --out straight"));
+    let sought = files(&folder, &format!("{stretch} --seek-from 0:30 --out sought"));
+    assert!(straight[0].1.len() > 100);
+    assert!(straight[0].1 == sought[0].1, "the notes");
+    for (options, reason) in [
+        ("--start 0:13 --seek-from 0:12", "a seek goes back"),
+        (
+            "--start 0:13 --seek-from 0:20 --rate 44100",
+            "a seek works at 48000 Hz only",
+        ),
+    ] {
+        let said = complaint(&folder, &format!("render {options}"));
+        assert!(said.contains(reason), "{said}");
+    }
+}
+
+#[test]
 fn writes_the_mix_to_a_folder_named_after_the_music_by_default() {
     let folder = folder("default");
     let output = soundscape(&folder, "render --length 1");

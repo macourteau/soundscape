@@ -3,7 +3,9 @@
 mod common;
 
 use common::listener::{SECOND, change, listen};
-use soundscape_engine::{Composition, Engine, echo::LongEcho, event::Event, scenes::Scene};
+use soundscape_engine::{
+    Composition, Engine, Snapshot, echo::LongEcho, event::Event, scenes::Scene,
+};
 
 /// Blocks between two moments at which the state is stored. They fall into every phase of a note, a
 /// figure and a scene change.
@@ -45,9 +47,10 @@ fn assert_goes_on(mut original: Composition, blocks: usize, is_listening: bool) 
             copy.apply(change).expect("a valid change");
         }
         if block == next {
-            let state = postcard::to_allocvec(&copy).expect("a state that can be written");
-            largest = largest.max(state.len());
-            copy = postcard::from_bytes(&state).expect("a readable state");
+            let stored = postcard::to_allocvec(&copy.snapshot()).expect("a snapshot can be stored");
+            largest = largest.max(stored.len());
+            let snapshot: Snapshot = postcard::from_bytes(&stored).expect("a stored snapshot");
+            copy = Composition::restore(&snapshot).expect("a readable snapshot");
             let time = original.time();
             let in_force = original.playing().events(time);
             assert_eq!(copy.playing().events(time), in_force, "block {block}");
@@ -83,6 +86,16 @@ fn music_goes_on_exactly_when_nobody_changes_it() {
     }
     let least = all.morphs.min(all.open_phrases).min(all.closed_phrases);
     assert!(least >= 10, "{all:?}");
+}
+
+#[test]
+fn damaged_snapshot_is_refused() {
+    let music = Composition::new(7, Scene::Everyday.controls());
+    let stored = postcard::to_allocvec(&music).expect("music can be stored");
+    let half = &stored[..stored.len() / 2];
+    let bytes = postcard::to_allocvec(half).expect("bytes can be stored");
+    let snapshot: Snapshot = postcard::from_bytes(&bytes).expect("a snapshot of these bytes");
+    assert!(Composition::restore(&snapshot).is_err());
 }
 
 #[test]

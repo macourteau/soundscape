@@ -8,11 +8,10 @@ use js_sys::{Float32Array, Uint8Array};
 use serde::Serialize;
 use serde_wasm_bindgen::Serializer;
 use soundscape_engine::{
-    Snapshot,
     audio::BLOCK,
     scenes::{ControlChange, Scene},
 };
-use soundscape_session::{Command, Save, Session, SnapshotId};
+use soundscape_session::{Command, Save, Session};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -68,9 +67,8 @@ impl LiveSession {
     /// # Errors
     ///
     /// When the record is damaged.
-    pub fn open(history: &[u8], position: Vec<u8>) -> Result<Self, JsError> {
-        let session = Session::open(history, &Snapshot::from_bytes(position))?;
-        Ok(Self::with(session))
+    pub fn open(history: &[u8]) -> Result<Self, JsError> {
+        Ok(Self::with(Session::open(history)?))
     }
 
     fn with(session: Session) -> Self {
@@ -133,13 +131,7 @@ impl LiveSession {
         self.session.has_work()
     }
 
-    /// Hands over a snapshot that `work` asked for, or nothing if it cannot be read.
-    pub fn supply(&mut self, id: u32, snapshot: Option<Vec<u8>>) {
-        let snapshot = snapshot.map(Snapshot::from_bytes);
-        self.session.supply(SnapshotId(id), snapshot.as_ref());
-    }
-
-    /// Tells the session that nothing more can be written to storage or read from it.
+    /// Tells the session that nothing more can be written to storage.
     #[wasm_bindgen(js_name = stopSaving)]
     pub fn stop_saving(&mut self) {
         self.session.stop_saving();
@@ -168,33 +160,20 @@ impl LiveSession {
         let Some(save) = self.saves.next() else {
             return Ok(None);
         };
-        let snapshot = save.snapshot.as_ref();
         Ok(Some(SaveRecord {
             history: Uint8Array::from(&save.history[..]),
-            position: save.position.0,
-            snapshot: snapshot.map(|snapshot| Uint8Array::from(snapshot.as_bytes())),
-            removed: save.removed.into_iter().map(|id| id.0).collect(),
             settings: to_js(&save.settings)?,
             scene: save.scene,
         }))
     }
 }
 
-/// What to write to storage in one transaction.
+/// What to write to storage.
 #[wasm_bindgen(getter_with_clone, inspectable)]
 pub struct SaveRecord {
-    /// The history, without its snapshots.
+    /// The history and the moment that playback continues from.
     #[wasm_bindgen(readonly)]
     pub history: Uint8Array,
-    /// Names the snapshot that playback continues from.
-    #[wasm_bindgen(readonly)]
-    pub position: u32,
-    /// That snapshot, unless it is in storage already.
-    #[wasm_bindgen(readonly)]
-    pub snapshot: Option<Uint8Array>,
-    /// Snapshots that are no longer needed.
-    #[wasm_bindgen(readonly)]
-    pub removed: Vec<u32>,
     /// The name of the scene, for the same purpose as the settings.
     #[wasm_bindgen(readonly)]
     pub scene: Option<String>,
