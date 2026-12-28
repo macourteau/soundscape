@@ -10,6 +10,7 @@ use soundscape_engine::{
 
 use crate::{
     approach::LONGEST_LEAD,
+    history::SNAPSHOT_EVERY,
     message::{Levels, LoggedChange, SceneMark, Timeline},
     settings::same_target,
 };
@@ -106,9 +107,12 @@ impl Branch {
         self.snapshots.iter().try_for_each(restore)
     }
 
-    /// Forgets what came before the earliest moment that can be reached, except events that were
-    /// still in force, and changes, from which the timeline can be computed again.
-    pub(crate) fn forget_unreachable(&mut self) {
+    /// Forgets what nobody needs to reach this moment or a later one. Events that were still in force
+    /// then stay, and all changes, from which the timeline can be computed again.
+    pub(crate) fn forget_before(&mut self, time: SampleTime) {
+        // The sound may begin at the last snapshot before its longest lead.
+        self.snapshots
+            .retain(|kept| kept.time + (LONGEST_LEAD + SNAPSHOT_EVERY) > time);
         let start = self.start();
         self.levels.retain(|levels| levels.time >= start);
 

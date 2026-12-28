@@ -320,7 +320,9 @@ impl Session {
         let is_new =
             time == self.history.current.end && kept.last().map(|kept| kept.time) != Some(time);
         if is_new && time.0.is_multiple_of(SNAPSHOT_EVERY) {
-            self.history.keep(self.engine.composition().snapshot());
+            let target = self.seek.as_ref().map(|seek| seek.approach.target());
+            let music = self.engine.composition().snapshot();
+            self.history.keep(music, target);
         }
         if self.saving && time.0.is_multiple_of(SAVE_EVERY) {
             let settings = settings::portable(&self.settings().set.controls);
@@ -652,7 +654,6 @@ impl Session {
                 self.seek.take_if(|seek| seek.approach.target() == there);
             }
             self.history.origin = None;
-            self.history.prune();
         }
     }
 

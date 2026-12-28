@@ -9,7 +9,6 @@ use soundscape_engine::{
 };
 
 use crate::{
-    approach::LONGEST_LEAD,
     branch::{Branch, Kept},
     message::SceneMark,
     settings::{Action, Settings},
@@ -24,10 +23,8 @@ pub(crate) const SNAPSHOT_EVERY: u64 = 10 * SAMPLE_RATE as u64;
 /// saved.
 pub(crate) const SAVE_EVERY: u64 = MINUTE;
 
-/// How long before the end of a branch its snapshots are kept: for the hour that the page promises,
-/// and for what is played silently before the first moment of it. That begins at a snapshot, so
-/// there is one interval more.
-const KEPT_FOR: u64 = 60 * MINUTE + LONGEST_LEAD + SNAPSHOT_EVERY;
+/// How far back from its end a branch can be reached.
+const REACH: u64 = 60 * MINUTE;
 
 /// Everything about the past: the current branch and the one before it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -128,14 +125,6 @@ impl History {
         iter::once(&self.current).chain(left)
     }
 
-    fn branches_mut(&mut self) -> impl Iterator<Item = &mut Branch> {
-        let left = self
-            .origin
-            .iter_mut()
-            .filter_map(|origin| origin.branch.as_mut());
-        iter::once(&mut self.current).chain(left)
-    }
-
     pub(crate) fn branch(&self, place: Place) -> Option<&Branch> {
         match place {
             Place::Current => Some(&self.current),
@@ -153,7 +142,6 @@ impl History {
             origin.branch.get_or_insert_with(|| self.current.clone());
         }
         self.current.cut(time);
-        self.prune();
         true
     }
 
@@ -183,23 +171,17 @@ impl History {
             branch,
             late: None,
         });
-        self.prune();
     }
 
-    /// Adds the music at the end of the current branch.
-    pub(crate) fn keep(&mut self, snapshot: Snapshot) {
+    /// Adds the music at the end of the current branch, and forgets what is too old. `target` is
+    /// where a seek under way goes to. It stays within reach, however long the listener takes to
+    /// answer.
+    pub(crate) fn keep(&mut self, snapshot: Snapshot, target: Option<SampleTime>) {
         let time = self.current.end;
         self.current.snapshots.push(Kept { time, snapshot });
-        self.prune();
-    }
-
-    /// Forgets the snapshots that are too old, and what can only be reached through them.
-    pub(crate) fn prune(&mut self) {
-        for branch in self.branches_mut() {
-            let end = branch.end;
-            branch.snapshots.retain(|kept| kept.time + KEPT_FOR > end);
-            branch.forget_unreachable();
-        }
+        let earliest = SampleTime(time.0.saturating_sub(REACH));
+        let earliest = target.map_or(earliest, |target| target.min(earliest));
+        self.current.forget_before(earliest);
     }
 
     /// What to write so that playback can continue from this moment.
@@ -228,7 +210,7 @@ mod tests {
         let (seed, controls) = (1, Scene::Everyday.controls());
         let mut history = History::new(Beginning { seed, controls }, None);
         let music = Composition::new(seed, controls);
-        history.keep(music.snapshot());
+        history.keep(music.snapshot(), None);
         (history, music)
     }
 
@@ -237,7 +219,7 @@ mod tests {
             let end = history.current.end + SNAPSHOT_EVERY;
             music.advance(end, &mut history.current.events);
             history.current.end = end;
-            history.keep(music.snapshot());
+            history.keep(music.snapshot(), None);
         }
     }
 
