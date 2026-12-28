@@ -236,6 +236,39 @@ test('a range grows only between its ends', ONE_BROWSER, async ({ page }) => {
   expect(await width(ends.last())).toBeCloseTo(before[2] ?? 0, 1);
 });
 
+test('the name of a scene can be typed as soon as the sheet is open', async ({ page }) => {
+  await openScripted(page, 'playing');
+  const selected = await page
+    .getByRole('button', { name: 'Your scenes' })
+    .evaluate((button: HTMLElement) => {
+      button.click();
+      const field = document.activeElement as HTMLInputElement;
+      return field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0);
+    });
+  expect(selected).toBe('My scene 1');
+  await page.keyboard.type('Rain');
+
+  await expect(page.getByRole('textbox')).toHaveValue('Rain');
+});
+
+test('an open sheet leaves the focus where the listener moves it', async ({ page }) => {
+  await openScripted(page, 'playing');
+  const copy = page.getByRole('button', { name: 'Copy as a link', includeHidden: true });
+  await copy.evaluate(async (copy) => {
+    const sheet = copy.closest<HTMLElement>('[popover]');
+    // The browser tells the page a little after the sheet has opened.
+    const told = new Promise((resolve) => {
+      sheet?.addEventListener('toggle', resolve, { once: true });
+    });
+    document.querySelector<HTMLElement>(`[popovertarget="${sheet?.id}"]`)?.click();
+    copy.focus();
+    await told;
+    await new Promise(requestAnimationFrame);
+  });
+
+  await expect(copy).toBeFocused();
+});
+
 test('a scene of the listener survives a reload', ONE_BROWSER, async ({ page }) => {
   await openScripted(page, 'playing');
   await page.getByRole('button', { name: 'Your scenes' }).click();
