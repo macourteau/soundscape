@@ -2,11 +2,12 @@
 
     render.py CHECKOUT FOLDER [--quick] [--jobs N]
 
-There are 57 pieces of a minute at 48 kHz, and 19 of them again at 44.1 and at 96 kHz:
+There are 58 pieces of a minute at 48 kHz, and 19 of them again at 44.1 and at 96 kHz:
 
 scenes: each of the six scenes with three seeds.
 tour: all elements at one level in 13 pieces with three seeds, each with other instruments, so that
     nearly all 59 instruments are heard.
+change-of-scene: a listener goes from one scene to another 20 seconds into the piece.
 
 What has the third seed is a finished piece, which starts from silence and rings out. The pieces start
 at different minutes, because the noise depends on the time and not on the seed: renders of the same
@@ -44,15 +45,15 @@ STOPS = max(len(names.split()) for names in INSTRUMENTS.values())
 
 
 def scenes():
-    """The name of each piece, its arguments, and its instruments if they are fixed."""
+    """The name of each piece, its arguments, the changes to the controls, and the instruments if they are fixed."""
     for index, seed in enumerate(SEEDS):
         for place, scene in enumerate(SCENES):
             minute = 4 + 6 * index + place
-            yield f"{scene}-{seed}", arguments(scene, seed, minute, index), None
+            yield f"{scene}-{seed}", arguments(scene, seed, minute, index), [], None
 
 
 def tour():
-    """The same for the pieces with fixed instruments, which also need the minute they start at."""
+    """The same for the pieces with fixed instruments."""
     for stop in range(STOPS):
         for index, seed in enumerate(SEEDS):
             # Another seed shifts the instruments against each other.
@@ -65,7 +66,8 @@ def tour():
                 chosen["bells"] = None
             minute = 1 + (stop + 4 * index) % STOPS
             scene = ["everyday", "pulse", "glass"][index]
-            yield f"tour-{stop}-{seed}", arguments(scene, 100 * seed + stop, minute, index), (minute, chosen)
+            options = arguments(scene, 100 * seed + stop, minute, index)
+            yield f"tour-{stop}-{seed}", options, list(fix(minute, chosen)), chosen
 
 
 def arguments(scene, seed, minute, index):
@@ -84,9 +86,11 @@ def all_pieces(quick=False):
         for number, (name, *rest) in enumerate(pieces):
             if (number + number // 3) % 3 == 0:
                 yield (rate, f"{name}-{rate}", *rest)
+    options = arguments("everyday", 4, 22, 0)
+    yield USUAL_RATE, "change-of-scene", options, [{"at": "22:20", "scene": "pulse"}], None
 
 
-def changes(minute, chosen):
+def fix(minute, chosen):
     """The controls that fix the instruments, and with them the levels."""
     yield {"at": "0", "set": {"eventfulness": 800}}
     yield {"at": "0", "set": {"pulse": 700}}
@@ -113,12 +117,13 @@ def build(checkout):
 
 
 def render(program, folder, piece):
-    rate, name, options, chosen = piece
+    rate, name, options, changes, instruments = piece
     out = Path(folder) / name
     out.mkdir(parents=True)
-    if chosen:
-        (out / "changes.json").write_text(json.dumps(list(changes(*chosen))))
-        (out / "instruments.json").write_text(json.dumps(chosen[1]))
+    if instruments:
+        (out / "instruments.json").write_text(json.dumps(instruments))
+    if changes:
+        (out / "changes.json").write_text(json.dumps(changes))
         options = [*options, "--changes", str(out / "changes.json")]
     command = [program, "render", *options, "--length", LENGTH, "--rate", str(rate)]
     done = subprocess.run([*command, "--mix", "--stems", "--midi", "--out", out], capture_output=True, text=True)

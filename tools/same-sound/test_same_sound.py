@@ -169,7 +169,7 @@ class Pieces(unittest.TestCase):
         pieces = list(render.all_pieces())
         names = [name for _, name, *_ in pieces]
         self.assertEqual(len(set(names)), len(names))
-        self.assertEqual([rate for rate, *_ in pieces].count(48_000), 57)
+        self.assertEqual([rate for rate, *_ in pieces].count(48_000), 58)
         for rate in (44_100, 96_000):
             there = [name for other, name, *_ in pieces if other == rate]
             self.assertEqual(len(there), 19)
@@ -181,12 +181,12 @@ class Pieces(unittest.TestCase):
     def test_every_element_plays_at_every_rate(self):
         pieces = list(render.all_pieces())
         for rate in (48_000, 44_100, 96_000):
-            chosen = [fixed[1] for other, _, _, fixed in pieces if other == rate and fixed]
+            chosen = [fixed for other, *_, fixed in pieces if other == rate and fixed]
             for element in render.INSTRUMENTS:
                 self.assertTrue(any(one[element] for one in chosen), f"{element} at {rate}")
 
     def test_every_instrument_plays_at_the_usual_rate(self):
-        chosen = [fixed[1] for rate, _, _, fixed in render.all_pieces() if rate == 48_000 and fixed]
+        chosen = [fixed for rate, *_, fixed in render.all_pieces() if rate == 48_000 and fixed]
         for element, names in render.INSTRUMENTS.items():
             self.assertEqual({one[element] for one in chosen} - {None}, set(names.split()))
 
