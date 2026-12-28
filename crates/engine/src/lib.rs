@@ -4,12 +4,14 @@
 //! them. It has no clock and makes no system or browser calls, so the same seed and changes always
 //! give the same sound.
 //!
-//! Inside, the [`composer`] writes timed [events](event) and the [`mixer`] turns them into sound
-//! with [`instruments`] and [`effects`]. The two share nothing but the events.
+//! Inside, a [`Composition`] writes timed [events](event) with the [`composer`], and the [`mixer`]
+//! turns them into sound with [`instruments`] and [`effects`]. A composition can also be used without
+//! the engine, by whatever else plays its events.
 
 pub mod audio;
 pub mod chance;
 pub mod composer;
+mod composition;
 mod dsp;
 pub mod echo;
 pub mod effects;
@@ -29,6 +31,7 @@ mod test_sound;
 pub mod time;
 mod transport;
 
+pub use composition::{Composition, WrittenBlock};
 pub use engine::{Engine, Snapshot, SnapshotError};
 pub use music::Music;
 pub use playing::Playing;

@@ -22,8 +22,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     chance::Chance,
     event::{Event, TimedEvent},
-    scenes::{Change, ControlError, MusicalControls, Steering},
-    time::{SampleTime, Tempo},
+    scenes::MusicalControls,
+    time::Tempo,
     transport::Transport,
 };
 use bass::Bass;
@@ -144,51 +144,5 @@ impl Composer {
 
         harmony.advance(now, chance);
         self.score = Some(Score { tempo, harmony });
-    }
-}
-
-/// Plays a timeline ahead, to show its notes before they are heard.
-///
-/// It gives exactly the events that follow, for as long as no other control changes than those it
-/// is given. After any other change, start another one.
-#[derive(Debug, Clone)]
-pub struct Preview {
-    composer: Composer,
-    steering: Steering,
-    /// The end of the block composed last.
-    transport: Transport,
-}
-
-impl Preview {
-    /// A preview of what `composer` will write from here on.
-    #[must_use]
-    pub(crate) const fn new(composer: Composer, steering: Steering, transport: Transport) -> Self {
-        Self {
-            composer,
-            steering,
-            transport,
-        }
-    }
-
-    /// Applies a change from the next block on.
-    ///
-    /// # Errors
-    ///
-    /// When the change is invalid. Nothing changes then.
-    pub fn apply(&mut self, change: impl Into<Change>) -> Result<(), ControlError> {
-        self.steering.apply(change.into(), self.transport.time())
-    }
-
-    /// Adds the events of every block that starts before `end` and has not been given yet.
-    pub fn advance(&mut self, end: SampleTime, events: &mut Vec<TimedEvent>) {
-        while self.transport.time() < end {
-            let time = self.transport.time();
-            self.steering.advance(time);
-            let controls = self.steering.current(time);
-            let now = self.transport.steer(controls.tempo);
-            let controls = controls.musical(self.steering.set().course);
-            self.composer.compose(now, controls, events);
-            self.transport = now.after_block();
-        }
     }
 }

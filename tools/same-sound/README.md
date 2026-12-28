@@ -11,7 +11,7 @@ python3 tools/same-sound/render.py . out/after
 python3 tools/same-sound/same_sound.py out/before out/after
 ```
 
-`render.py` builds the command-line program of the checkout and plays 95 pieces of a minute: the six scenes and a tour of the instruments, each with three seeds, and a third of them again at 44.1 and 96 kHz. Its folder is emptied first. `--quick` leaves 18 pieces, the scenes at 48 kHz, for a first look. `--jobs` limits how many run at a time, in both programs.
+`render.py` builds the command-line program of the checkout and plays 96 pieces of a minute: the six scenes and a tour of the instruments, each with three seeds, a third of them again at 44.1 and 96 kHz, and one piece with a change of scene. Its folder is emptied first. `--quick` leaves 18 pieces, the scenes at 48 kHz, for a first look. `--jobs` limits how many run at a time, in both programs.
 
 With five jobs, a full render takes five to nine minutes and 21 GB of disk, and `--quick` less than two minutes and 3 GB. Comparing two full folders with two jobs takes about two minutes. Delete the folders afterwards.
 
@@ -34,7 +34,7 @@ Different does not mean worse, and with a redrawn stem it need not even mean aud
 - That a difference 30 dB below the sound is inaudible follows from how the ear masks sounds. Nobody has tested it by listening.
 - Clicks in a stem that follows. One place in 10,000 may be further off, and there it does not look for clicks. The fault search in `cargo test` does.
 - Notes of noise and tuned noise, chords and echoes, which are not in a MIDI file. The digests compare all events.
-- Changes of scene or instrument, seeks and snapshots. All pieces are from the first 22 minutes of the music.
+- Seeks, and most changes of scene and instrument: only one piece has any. All pieces are from the first 23 minutes of the music.
 - Instruments that no piece plays, or never alone in their stem, and stems that are silent in all renders at some rate. The program lists them.
 - Many small steps in one direction. Compare with the last version that somebody approved by ear too, and not only with the one before.
 

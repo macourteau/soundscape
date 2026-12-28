@@ -1,7 +1,6 @@
 use soundscape_engine::{
-    Engine,
+    Composition, Engine,
     audio::{BLOCK, SAMPLE_RATE},
-    composer::Preview,
     event::TimedEvent,
     time::SampleTime,
 };
@@ -17,8 +16,9 @@ const AHEAD: u64 = 15 * SAMPLE_RATE as u64;
 /// already show what comes next.
 #[derive(Debug)]
 pub(crate) struct Plan {
-    /// None after something changed, until [`renew`](Self::renew).
-    preview: Option<Preview>,
+    /// The music as far as it is planned. None after something changed, until
+    /// [`renew`](Self::renew).
+    preview: Option<Composition>,
     events: Vec<TimedEvent>,
     /// The page knows everything before this moment.
     until: SampleTime,
@@ -52,7 +52,7 @@ impl Plan {
     ) -> Option<Update> {
         let now = engine.time();
         let end = now + AHEAD;
-        let mut preview = engine.preview();
+        let mut preview = engine.composition().clone();
         let mut events = Vec::new();
         run(&mut preview, log, now, end, &mut events);
         self.preview = Some(preview);
@@ -97,9 +97,9 @@ impl Plan {
     }
 }
 
-/// Runs a preview from one moment to another, with the changes logged for that time.
+/// Writes the music from one moment to another, with the changes logged for that time.
 fn run(
-    preview: &mut Preview,
+    preview: &mut Composition,
     log: &[LoggedChange],
     from: SampleTime,
     to: SampleTime,

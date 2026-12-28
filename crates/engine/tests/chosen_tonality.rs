@@ -4,8 +4,7 @@ mod common;
 
 use common::{Desk, SECOND};
 use soundscape_engine::{
-    Engine,
-    composer::Preview,
+    Composition,
     event::{Event, TimedEvent},
     harmony::{Mode, PitchClass},
     scenes::{Change, ControlChange, Controls, Scene},
@@ -28,7 +27,7 @@ fn tonalities(events: &[TimedEvent]) -> Vec<(u64, PitchClass, Mode)> {
 }
 
 /// Lets the preview play to a second and returns the tonalities on the way.
-fn play(preview: &mut Preview, second: u64) -> Vec<(u64, PitchClass, Mode)> {
+fn play(preview: &mut Composition, second: u64) -> Vec<(u64, PitchClass, Mode)> {
     let mut events = Vec::new();
     preview.advance(SampleTime(second * SECOND), &mut events);
     tonalities(&events)
@@ -38,7 +37,7 @@ fn play(preview: &mut Preview, second: u64) -> Vec<(u64, PitchClass, Mode)> {
 fn every_choice_near_the_present_tonality_is_reached() {
     let mut missed = Vec::new();
     for seed in 0..2 {
-        let mut before = Engine::new(seed, free()).preview();
+        let mut before = Composition::new(seed, free());
         for moment in 0..5 {
             // Long enough apart for the harmony to wander.
             let start = 60 + 622 * moment + 311 * u64::from(seed);
@@ -71,7 +70,7 @@ fn every_choice_near_the_present_tonality_is_reached() {
 fn restored_composer_and_preview_agree_on_the_way_to_a_near_mode() {
     let mut desk = Desk::new(3, free());
     desk.play(20);
-    let mut preview = Engine::new(3, free()).preview();
+    let mut preview = Composition::new(3, free());
     let mut shown = Vec::new();
     preview.advance(desk.transport.time(), &mut shown);
     let mode = ControlChange::Mode(Mode::Minor);

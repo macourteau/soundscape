@@ -243,7 +243,10 @@ fn short_echoes_take_turns_at_a_pace_that_the_temperature_sets() {
 
 /// A phrase of the Everyday scene and its seed. It begins early, so that there is little to render
 /// before it, and there is time between its end and its first repeat.
-static EXAMPLE: LazyLock<(u32, Phrase)> = LazyLock::new(|| {
+static EXAMPLE: LazyLock<(u32, Phrase)> = LazyLock::new(|| example(1));
+
+/// The first such phrase with at least this many notes.
+fn example(notes: usize) -> (u32, Phrase) {
     let phrase = |seed| {
         let mut desk = Desk::new(seed, everyday());
         if phrases_begun(&desk.play(15).events) == 0 {
@@ -252,10 +255,10 @@ static EXAMPLE: LazyLock<(u32, Phrase)> = LazyLock::new(|| {
         let first = phrases(desk.play(600)).into_iter().next()?;
         let last = first.notes.iter().map(|note| note.end).max()?;
         let is_apart = last + SECOND < first.opened + u64::from(first.repeats.delay);
-        is_apart.then_some((seed, first))
+        (is_apart && first.notes.len() >= notes).then_some((seed, first))
     };
-    (0..100).find_map(phrase).expect("some seed has one")
-});
+    (0..200).find_map(phrase).expect("some seed has one")
+}
 
 /// An engine of this seed that has played up to a time.
 fn engine_at(seed: u32, controls: Controls, time: u64) -> Engine {
@@ -287,6 +290,43 @@ fn long_repeats_continue_exactly_from_a_snapshot_taken_before_them() {
         loudest = loudest.max(original.stem(BusId::LongEcho).peak());
     }
     assert!(loudest > 1e-3, "{loudest}");
+}
+
+#[test]
+fn long_repeats_come_back_from_the_music_alone() {
+    let (seed, phrase) = example(3);
+    println!("seed {seed}: {phrase:?}");
+    let delay = u64::from(phrase.repeats.delay);
+    let [first, .., last] = &phrase.notes[..] else {
+        panic!("several notes");
+    };
+    // Before the phrase, and in the middle of it. Then the notes to come are repeated, but not what
+    // still rings of the earlier ones. Without any repeat, the rest would be at 0 dB.
+    for (joins, repeated, most) in [
+        (first.start - SECOND, first, -20.0),
+        (last.start - SECOND / 10, last, -10.0),
+    ] {
+        let mut original = engine_at(seed, everyday(), joins);
+        let mut resumed = Engine::resume(original.composition().clone(), original.rate());
+        for number in 1..=u64::from(phrase.repeats.count) {
+            let (mut power, mut rest) = (0.0, 0.0);
+            while original.time().0 < last.end + number * delay {
+                original.render();
+                resumed.render();
+                if original.time().0 < repeated.start + number * delay {
+                    continue;
+                }
+                let stems = [&original, &resumed].map(|engine| engine.stem(BusId::LongEcho));
+                for (a, b) in stems[0].left.iter().zip(&stems[1].left) {
+                    power += f64::from(*a).powi(2);
+                    rest += f64::from(a - b).powi(2);
+                }
+            }
+            let rest = 10.0 * (rest / power).log10();
+            println!("joined at {joins}, repeat {number}: {rest:.1} dB");
+            assert!(power > 0.01 && rest < most, "{power}, {rest} dB");
+        }
+    }
 }
 
 #[test]

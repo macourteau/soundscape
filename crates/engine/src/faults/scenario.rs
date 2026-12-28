@@ -10,8 +10,8 @@ use std::{
 use crate::{
     audio::{BLOCK, Gain, Rate, SAMPLE_RATE},
     chance::Chance,
+    composition::Composition,
     element::Element,
-    engine::Engine,
     event::{Event, Note, NoteId, TimedEvent, Velocity},
     harmony::{Chord, HarmonicPlan, Pitch, PitchClass},
     instruments::InstrumentId,
@@ -53,33 +53,31 @@ impl Scenario {
 
     /// Plays the stretch.
     pub(super) fn play(&self) -> Stretch {
-        let mut engine = Engine::new(self.seed, self.scene.controls());
+        let mut music = Composition::new(self.seed, self.scene.controls());
         for &change in &self.changes {
-            engine.apply(change).expect("a valid change");
+            music.apply(change).expect("a valid change");
         }
         let start = SampleTime(seconds(self.start));
         let lead_in = SampleTime(seconds(self.start.saturating_sub(LEAD_IN)));
-        if lead_in.0 > 0 {
-            while engine.time() < lead_in {
-                engine.write();
-            }
-            engine = engine.from_silence();
+        while music.time() < lead_in {
+            music.write();
         }
+        let playing = music.playing().without_short_notes();
 
         let chance = Chance::new(self.seed);
-        let controls = engine.steering().set().controls;
+        let controls = music.steering().set().controls;
         Score::new(
             chance,
             controls,
-            [engine.time(), start],
+            [music.time(), start],
+            playing.events(music.time()),
             self.length,
             || {
-                let (now, controls) = engine.write();
-                let events = engine.events().to_vec();
+                let block = music.write();
                 Bar {
-                    now,
-                    controls,
-                    events,
+                    now: block.start,
+                    controls: block.controls,
+                    events: block.events.to_vec(),
                 }
             },
         )
@@ -225,15 +223,23 @@ impl Passage {
         let mut now = Transport::start(self.controls.tempo);
         let beginning = [now.time(); 2];
         let chance = Chance::new(1);
-        Score::new(chance, self.controls, beginning, self.length, || {
-            let bar = now;
-            now = now.after_block();
-            Bar {
-                now: bar,
-                controls: self.controls,
-                events: iter::from_fn(|| events.next_if(|timed| timed.time < now.time())).collect(),
-            }
-        })
+        Score::new(
+            chance,
+            self.controls,
+            beginning,
+            Vec::new(),
+            self.length,
+            || {
+                let bar = now;
+                now = now.after_block();
+                Bar {
+                    now: bar,
+                    controls: self.controls,
+                    events: iter::from_fn(|| events.next_if(|timed| timed.time < now.time()))
+                        .collect(),
+                }
+            },
+        )
         .play()
     }
 }
@@ -253,6 +259,8 @@ struct Score {
     joined: SampleTime,
     /// Where the stretch starts.
     start: SampleTime,
+    /// What is in force where the mixers join.
+    in_force: Vec<TimedEvent>,
     bars: Vec<Bar>,
     /// The bars of the stretch.
     judged: Range<usize>,
@@ -266,6 +274,7 @@ impl Score {
         chance: Chance,
         controls: Controls,
         [joined, start]: [SampleTime; 2],
+        in_force: Vec<TimedEvent>,
         length: u32,
         write: impl FnMut() -> Bar,
     ) -> Self {
@@ -279,6 +288,7 @@ impl Score {
             controls,
             joined,
             start,
+            in_force,
             bars: iter::repeat_with(write).take(written).collect(),
             heard: late.map(|late| judged.start * BLOCK + late..judged.end * BLOCK + late),
             judged,
@@ -312,9 +322,17 @@ impl Score {
         }
     }
 
+    /// Gives a new mixer what is in force, or some of it.
+    fn join(&self, mixer: &mut Mixer, is_own: impl Fn(&&TimedEvent) -> bool) {
+        let events: Vec<_> = self.in_force.iter().filter(is_own).copied().collect();
+        let first = &self.bars[0];
+        mixer.join(first.now, &events, &first.controls);
+    }
+
     /// Everything together, before and after the master.
     fn whole(&self) -> [Recording; 2] {
         let mut mixer = Mixer::new(self.chance, &self.controls, self.joined, Rate::CLOCK);
+        self.join(&mut mixer, |_| true);
         let mut recordings = [const { Recording::EMPTY }; 2];
         for bar in &self.bars {
             mixer.render(bar.now, &bar.events, &bar.controls);
@@ -332,17 +350,24 @@ impl Score {
         let mut mixer = Mixer::new(self.chance, &self.controls, self.joined, Rate::CLOCK);
         // It follows the whole mix. Here it would follow this element and hide what piles up.
         mixer.remove_glue();
+        let is_note = |timed: &&TimedEvent| matches!(timed.event, Event::NoteOn(_));
+        let is_own = |timed: &&TimedEvent| match timed.event {
+            Event::NoteOn(note) => note.element == element,
+            _ => true,
+        };
+        self.join(&mut mixer, is_own);
         let half = || Mixer::without_shared_effects(self.chance, &self.controls, self.joined);
         let holds = matches!(element, Element::Bass | Element::Drone | Element::Pads);
-        let mut halves = holds.then(|| vec![half(), half()]);
+        let mut halves = holds.then(|| {
+            let mut halves = vec![half(), half()];
+            self.join(&mut halves[0], is_own);
+            self.join(&mut halves[1], |timed| !is_note(timed));
+            halves
+        });
         let mut recordings = [const { Recording::EMPTY }; 5];
         let mut onsets = 0;
         let mut latest = self.joined;
         for bar in &self.bars {
-            let is_own = |timed: &&TimedEvent| match timed.event {
-                Event::NoteOn(note) => note.element == element,
-                _ => true,
-            };
             let events: Vec<_> = bar.events.iter().filter(is_own).copied().collect();
             mixer.render(bar.now, &events, &bar.controls);
             recordings[0].push(mixer.stem(BusId::Element(element)));
@@ -353,7 +378,7 @@ impl Score {
             let Some(halves) = &mut halves else { continue };
             let mut split = [const { Vec::new() }; 2];
             for timed in events {
-                if matches!(timed.event, Event::NoteOn(_)) {
+                if is_note(&&timed) {
                     // The notes of a chord start together and stay together.
                     if timed.time > latest {
                         latest = timed.time;
@@ -385,7 +410,8 @@ impl Score {
 
     /// The instruments of all elements and when they got them.
     fn instruments(&self) -> Vec<(SampleTime, Element, InstrumentId)> {
-        let events = self.bars.iter().flat_map(|bar| &bar.events);
+        let written = self.bars.iter().flat_map(|bar| &bar.events);
+        let events = self.in_force.iter().chain(written);
         let instruments = events.filter_map(|timed| match timed.event {
             Event::Instrument {
                 element,
