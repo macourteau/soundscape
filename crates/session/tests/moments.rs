@@ -65,7 +65,7 @@ fn every_moment_comes_back_with_the_same_music() {
     let (host, sound, events) = played();
     // During the phrase and the change of the instrument, during the scene change, and after it was
     // cancelled. Then moments like any other, which fall anywhere between two snapshots.
-    let chosen = [698, 719, 728].map(|second| second * SECOND);
+    let chosen = [698, 720, 728].map(|second| second * SECOND);
     let others = (1..=16).map(|number| number * 12_347 * 7 % ((LENGTH - COMPARED) * SECOND));
     let mut differences = Vec::new();
     for block in chosen.into_iter().chain(others) {
@@ -85,10 +85,13 @@ fn every_moment_comes_back_with_the_same_music() {
             play(&mut engine, &log);
             again.extend_from_slice(engine.events());
             heard.push(engine.output().clone());
-            repeats = repeats.max(engine.stem(BusId::LongEcho).peak());
+            if heard.len() <= 5 * SECOND {
+                repeats = repeats.max(engine.stem(BusId::LongEcho).peak());
+            }
         }
-        // What is repeated for the second time here was played 32 seconds before.
-        assert!(block != chosen[2] || repeats > 1e-3, "{repeats}");
+        // What the long echo repeats here was played 16 seconds before. A silent run as short as for
+        // everything else would miss it.
+        assert!(block != chosen[1] || repeats > 5e-3, "{repeats}");
         let first = events.iter().filter(|e| (from..to).contains(&e.time));
         assert!(again.iter().eq(first), "events from {from:?}");
         let before = &sound[block..block + COMPARED * SECOND];
