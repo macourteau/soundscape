@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { type MouseEvent, useLayoutEffect, useRef } from 'react';
 import { usePage } from '../page';
 import { SCENES } from '../state/own-scenes';
 import { useStore } from '../state/store';
@@ -29,6 +29,21 @@ export function PlayButton() {
       </svg>
     </button>
   );
+}
+
+/**
+ * Opens or closes the sheet of a button, and lets the listener type into it.
+ *
+ * The browser would open it as well, but tells the page only some time later. To move the focus then
+ * would take it away from where the listener has gone in the meantime.
+ */
+function toggleSheet(event: MouseEvent<HTMLButtonElement>): void {
+  event.preventDefault();
+  const sheet = event.currentTarget.popoverTargetElement as HTMLElement;
+  if (!sheet.togglePopover() || !matchMedia('(hover: hover)').matches) return;
+  const field = sheet.querySelector('input');
+  field?.focus();
+  field?.select();
 }
 
 /** The scenes in a row, with a mark below the one that was chosen last. */
@@ -77,6 +92,7 @@ export function Scenes({ room }: { room: Room }) {
         aria-pressed={isOwn}
         aria-label="Your scenes"
         popoverTarget="own-scenes"
+        onClick={toggleSheet}
         disabled={!isReady}
       >
         {room === 'narrow' ? 'Yours' : 'Your scenes'}

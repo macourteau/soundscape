@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { usePage } from '../page';
 import { allChanges } from '../state/controls';
 import { linkTo, sceneFrom } from '../state/scene-link';
@@ -99,16 +100,15 @@ export function OwnScenesSheet({
     const width = Math.min(innerWidth - 16, innerWidth < 720 ? 359 : 460);
     style.left = `${clamp(button.left, 8, innerWidth - width - 8)}px`;
     style.top = `${button.bottom + scrollY + 8}px`;
-    setName(ownScenes.suggestion());
-    setNote('');
+    // The name has to be there before it is selected.
+    flushSync(() => {
+      setName(ownScenes.suggestion());
+      setNote('');
+    });
   };
 
   const settle = (event: ToggleEvent<HTMLDivElement>) => {
-    if (event.newState === 'open') {
-      if (!matchMedia('(hover: hover)').matches) return;
-      field.current?.focus();
-      field.current?.select();
-    } else if (removed.size > 0) {
+    if (event.newState === 'closed' && removed.size > 0) {
       ownScenes.remove(removed);
       setRemoved(new Set());
     }
