@@ -43,6 +43,8 @@ export class TimelineStorage {
   /** Rejects with the reason if this tab cannot use the storage. */
   static async open(): Promise<TimelineStorage> {
     await holdLock();
+    // Never lower than in any page that was published: a browser that has opened a later version
+    // refuses an earlier one. So whoever takes this change back has to keep the number.
     const request = indexedDB.open(NAME, 2);
     request.onupgradeneeded = ({ oldVersion }) => {
       if (oldVersion === 1) request.result.deleteObjectStore(SNAPSHOTS);

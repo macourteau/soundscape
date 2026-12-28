@@ -236,6 +236,76 @@ test('goes on from the last visit if play is pressed at once', async ({ page }) 
   await expectNoGaps(page);
 });
 
+/** Runs this in the Worker before everything else, in every page that is opened from now on. */
+async function prepareWorker(page: Page, run: () => void): Promise<void> {
+  await page.route(/\/assets\/worker-[^/]*\.js$/, async (route) => {
+    const response = await route.fetch();
+    const body = `(${run.toString()})();\n${await response.text()}`;
+    await route.fulfill({ response, body });
+  });
+}
+
+test(
+  'says that it prepares the sound, on a computer that takes long for it',
+  ONE_BROWSER,
+  async ({ page }) => {
+    await page.goto(DEV_PAGE);
+    await saveTimeline(page);
+    await prepareWorker(page, () => {
+      const instantiate = WebAssembly.instantiate.bind(WebAssembly);
+      const slowly = async (
+        code: BufferSource,
+        imports?: WebAssembly.Imports,
+      ): Promise<WebAssembly.WebAssemblyInstantiatedSource> => {
+        const { module, instance } = await instantiate(code, imports);
+        const { exports } = instance;
+        const work = exports.livesession_work as (session: number) => unknown;
+        const workSlowly = (session: number) => {
+          const end = performance.now() + 0.5;
+          while (performance.now() < end) continue;
+          return work(session);
+        };
+        return { module, instance: { exports: { ...exports, livesession_work: workSlowly } } };
+      };
+      WebAssembly.instantiate = slowly as typeof WebAssembly.instantiate;
+    });
+    await page.goto(REAL_PAGE);
+    await expect(status(page)).toHaveText('Going on from where your last visit ended.');
+    const places = () =>
+      page
+        .locator('button, input, select')
+        .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
+    await button(page, 'Play').click();
+
+    await expect(status(page)).toHaveText(
+      'Preparing the sound, to go on from where your last visit ended.',
+    );
+    const before = await places();
+    expect(await page.evaluate(() => window.reports?.at(-1)?.playedFrames ?? 0)).toBe(0);
+    await expect(status(page)).toHaveText('Going on from where your last visit ended.', {
+      timeout: 15_000,
+    });
+    expect(await places()).toEqual(before);
+    await played(page, 1);
+    await expectNoGaps(page);
+  },
+);
+
+test('says so when the timeline cannot be saved any more', ONE_BROWSER, async ({ page }) => {
+  await prepareWorker(page, () => {
+    IDBObjectStore.prototype.put = () => {
+      throw new Error('the disk is full');
+    };
+  });
+  await page.goto(REAL_PAGE);
+  await expect(status(page)).toHaveText(
+    'This timeline is not saved, so it lasts until you close the page: the disk is full.',
+  );
+  await button(page, 'Play').click();
+  await played(page, 1);
+  await expectNoGaps(page);
+});
+
 test(
   'a second tab says that it does not save, and leaves the saved timeline alone',
   ONE_BROWSER,

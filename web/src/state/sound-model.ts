@@ -39,6 +39,8 @@ export class SoundModel {
   readonly failure = new Store<Failure | undefined>(undefined);
   /** Where the timeline comes from, once the session has started. */
   readonly opening = new Store<Opening | undefined>(undefined);
+  /** Whether nothing can be heard yet, because the sound of a saved timeline is being prepared. */
+  readonly isPreparing = new Store(false);
   /** Why the timeline is not saved. */
   readonly notSaving = new Store<string | undefined>(undefined);
 
@@ -60,7 +62,11 @@ export class SoundModel {
         this.#receive(updates);
       },
       onStart: (opening) => {
+        this.isPreparing.set(opening === 'continued');
         this.opening.set(opening);
+      },
+      onPrepared: () => {
+        this.isPreparing.set(false);
       },
       onNotSaving: (reason) => {
         this.notSaving.set(reason);

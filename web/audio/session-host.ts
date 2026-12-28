@@ -229,7 +229,10 @@ class SessionHost {
       return this.#hasWork;
     }
     const work = this.#session.work();
-    if (work === 'moved') this.#send(this.#reserve());
+    if (work === 'moved') {
+      this.#send(this.#reserve());
+      this.#post({ type: 'prepared' });
+    }
     this.#report();
     return this.#hasWork;
   }

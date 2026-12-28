@@ -27,8 +27,10 @@ export interface PlaybackListener {
   onUpdates?(updates: Update[]): void;
   /** Sent four times a second during playback, and at once when a gap begins. */
   onReport?(report: PlayerReport): void;
-  /** The first audio is ready. */
+  /** Playback can begin, at once or as soon as the sound of a saved timeline is prepared. */
   onStart?(opening: Opening): void;
+  /** That sound is prepared. */
+  onPrepared?(): void;
   /** The timeline is not saved, or no longer. */
   onNotSaving?(reason: string): void;
   /** The browser stopped the sound, and playback is paused. */
@@ -245,6 +247,9 @@ export class Playback {
           case 'started':
             listener.onStart?.(data.opening);
             resolve();
+            break;
+          case 'prepared':
+            listener.onPrepared?.();
             break;
           case 'notSaving':
             listener.onNotSaving?.(data.reason);

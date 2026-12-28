@@ -31,12 +31,27 @@ export function createPage(start: StartSound): Page {
   model.playing.subscribe(() => {
     heartbeat.beat();
   });
+  let preparing: Notice | undefined;
+  const sayGoingOn = () => {
+    if (model.playing.value && model.isPreparing.value) {
+      said.say('Preparing the sound, to go on from where your last visit ended.', [], true);
+      preparing = said.current.value;
+    } else {
+      said.say('Going on from where your last visit ended.');
+    }
+  };
   model.opening.subscribe(() => {
     const { value: opening } = model.opening;
-    if (opening === 'continued') said.say('Going on from where your last visit ended.');
+    if (opening === 'continued') sayGoingOn();
     if (opening === 'settingsKept') {
       said.say('The saved timeline could not go on, so a new one begins with your settings.');
     }
+  });
+  model.playing.subscribe(() => {
+    if (model.playing.value && model.isPreparing.value) sayGoingOn();
+  });
+  model.isPreparing.subscribe(() => {
+    if (!model.isPreparing.value && preparing && said.current.value === preparing) sayGoingOn();
   });
   model.notSaving.subscribe(() => {
     const reason = model.notSaving.value;

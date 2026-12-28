@@ -40,8 +40,10 @@ export interface Failure {
 export interface SoundListener {
   /** Things that happened, about 200 ms before they are heard. */
   onUpdates(updates: Update[]): void;
-  /** The session is ready to play. */
+  /** Playback can begin, at once or as soon as the sound of a saved timeline is prepared. */
   onStart(opening: Opening): void;
+  /** That sound is prepared. */
+  onPrepared(): void;
   /** The timeline is not saved, or no longer, for this reason. */
   onNotSaving(reason: string): void;
   /** The audio device stopped the sound, and playback is paused. */

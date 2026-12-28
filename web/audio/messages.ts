@@ -77,6 +77,8 @@ export type Opening = 'new' | 'continued' | 'settingsKept';
 export type SessionMessage =
   /** Playback can begin, at once or as soon as the sound of a saved timeline is prepared. */
   | { type: 'started'; opening: Opening }
+  /** The sound of a saved timeline is prepared, or of where playback went while it was paused. */
+  | { type: 'prepared' }
   /** The timeline is not saved, or no longer. It is gone once the page is closed. */
   | { type: 'notSaving'; reason: string }
   | { type: 'done'; id: number; files: FinishedFile[] }

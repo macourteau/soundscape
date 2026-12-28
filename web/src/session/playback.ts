@@ -15,6 +15,9 @@ export function startPlayback(listener: SoundListener): Sound {
     onStart: (opening) => {
       listener.onStart(opening);
     },
+    onPrepared: () => {
+      listener.onPrepared();
+    },
     onNotSaving: (reason) => {
       listener.onNotSaving(reason);
     },
