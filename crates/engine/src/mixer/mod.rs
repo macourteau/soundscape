@@ -135,6 +135,18 @@ impl Mixer {
         }
     }
 
+    /// Brings a new mixer to where the music is, ahead of the block that starts now. `events` lead
+    /// there, as from [`Playing::events`](crate::Playing::events).
+    pub(crate) fn join(&mut self, now: Transport, events: &[TimedEvent], controls: &Controls) {
+        self.music.transport = now;
+        for timed in events {
+            self.apply(*timed, controls.brightness.fraction());
+            // Nothing sounds that would have to fade, and notes are tuned to the echo in use.
+            self.ping_pong = Glide::at(ping_pong(self.short_echo));
+            self.music.short_echo = self.short_echo;
+        }
+    }
+
     /// Renders the block that starts now. `events` are those of this block, in the order they
     /// apply.
     pub fn render(&mut self, now: Transport, events: &[TimedEvent], controls: &Controls) {
@@ -176,11 +188,8 @@ impl Mixer {
     /// Notes are tuned to the echo that gets more of them. Out of step with the stronger one, they
     /// would lose their tone when it repeats them.
     fn fade_echoes(&mut self) -> PerBus<Gain> {
-        let target = match self.short_echo {
-            ShortEcho::Steady => 0.0,
-            ShortEcho::PingPong => 1.0,
-        };
         let from = self.ping_pong.value();
+        let target = ping_pong(self.short_echo);
         let to = self.ping_pong.towards(target, ECHO_FADE, BLOCK);
         self.music.short_echo = if to < 0.5 {
             ShortEcho::Steady
@@ -261,7 +270,7 @@ impl Mixer {
             debug_assert!(at >= rendered && at < BLOCK, "events are out of order");
             self.render_until(at, &mut rendered, now, brightness);
             self.music.transport = now.at(timed.time);
-            self.apply(timed.event, brightness);
+            self.apply(*timed, brightness);
         }
         self.render_until(BLOCK, &mut rendered, now, brightness);
     }
@@ -287,8 +296,8 @@ impl Mixer {
         *rendered = end;
     }
 
-    fn apply(&mut self, event: Event, brightness: f32) {
-        match event {
+    fn apply(&mut self, timed: TimedEvent, brightness: f32) {
+        match timed.event {
             // The transport already has the tempo.
             Event::Tempo(_) => {}
             Event::Harmony(plan) => self.music.harmony = plan,
@@ -297,10 +306,12 @@ impl Mixer {
                 instrument,
                 gradual,
             } => {
-                let now = self.music.transport.time();
                 let tracks = &mut self.tracks[element];
                 match tracks.list.last_mut() {
-                    Some(track) if gradual => track.morph_into(instrument, now),
+                    Some(track) if gradual => {
+                        track.morph_into(instrument, timed.time);
+                        track.tune(self.music.chance, self.music.transport.time());
+                    }
                     _ => tracks.start(instrument, self.music.chance, &self.music),
                 }
             }
@@ -329,7 +340,7 @@ impl Mixer {
                 }
                 match change {
                     LongEcho::Opens { element, repeats } => {
-                        self.music.long_echo = Some((self.music.transport.time(), repeats));
+                        self.music.long_echo = Some((timed.time, repeats));
                         self.tracks[element].in_long_echo = true;
                     }
                     LongEcho::Closes => {}
@@ -343,6 +354,14 @@ impl Mixer {
                 }
             }
         }
+    }
+}
+
+/// How much of what tracks send goes to the ping-pong echo once this one is in use.
+const fn ping_pong(echo: ShortEcho) -> f32 {
+    match echo {
+        ShortEcho::Steady => 0.0,
+        ShortEcho::PingPong => 1.0,
     }
 }
 
@@ -469,6 +488,7 @@ mod tests {
     };
     use crate::{
         audio::SAMPLE_RATE,
+        composition::Composition,
         echo::Repeats,
         effects::{
             BandSettings, BandShape, CompressorSettings, EchoSettings, EffectSettings,
@@ -476,11 +496,13 @@ mod tests {
         },
         event::{Note, NoteId, Velocity},
         instruments::{InstrumentSet, piano_partials},
-        scenes::{Amount, ControlChange, LevelRange, Scene},
+        playing::Playing,
+        scenes::{Amount, Change, ControlChange, LevelRange, Scene},
         test_sound::{
             Recording, each, level_at, noise, peak, run_chain, scaled, sine, spectrum,
             steepest_step,
         },
+        time::seconds,
     };
 
     const DRONE: BusId = BusId::Element(Element::Drone);
@@ -1064,6 +1086,190 @@ mod tests {
         desk.listen(91, DRONE);
         assert_eq!(second_partial(&desk), to);
         assert!(desk.listen(1, DRONE) > 1e-3, "the held note went along");
+    }
+
+    #[test]
+    fn a_mixer_that_joins_during_a_gradual_change_goes_on_with_it() {
+        use InstrumentId::{SlowOrgan, SoftReed};
+        let mut desk = Desk::new(1000);
+        let start = [(0, instrument(SlowOrgan, false)), (0, note_on(1))];
+        let turn = [(5, instrument(SoftReed, true))];
+        let mut playing = Playing::default();
+        for events in [&start[..], &turn] {
+            for &(offset, event) in events {
+                let time = desk.now.time() + offset;
+                playing.follow(&TimedEvent { time, event });
+            }
+            desk.block(events);
+            desk.listen(10, DRONE);
+        }
+        // The change takes three minutes, and 10 seconds of it have passed.
+        for (wait, is_there) in [(0, false), (80, false), (85, false), (10, true)] {
+            desk.listen(wait, DRONE);
+            let mut joined = Desk::new(1000);
+            joined.now = desk.now;
+            let events = playing.events(desk.now.time());
+            joined.mixer.join(desk.now, &events, &desk.controls);
+            let profiles = [&mut desk, &mut joined].map(|desk| {
+                desk.block(&[]);
+                let [track] = &desk.mixer.tracks[Element::Drone].list[..] else {
+                    panic!("one track");
+                };
+                assert_eq!(track.instruments().1.is_none(), is_there);
+                *track.profile()
+            });
+            assert_eq!(profiles[0], profiles[1]);
+            assert!(joined.listen(5, DRONE) > 1e-3, "the held note starts again");
+        }
+    }
+
+    #[test]
+    fn a_note_held_since_before_the_join_sounds_like_one_that_starts_there() {
+        use InstrumentId::{SlowOrgan, SoftReed};
+        // In the middle of a change of instrument.
+        let earlier = [
+            (100, instrument(SlowOrgan, false)),
+            (10, instrument(SoftReed, true)),
+            (100, note_on(1)),
+        ];
+        let earlier = earlier.map(|(second, event)| TimedEvent {
+            time: SampleTime(seconds(second)),
+            event,
+        });
+        let [mut held, mut starting] = [&earlier[..], &earlier[..2]].map(|events| {
+            let mut desk = Desk::new(1000);
+            desk.now = desk.now.at(SampleTime(seconds(100)));
+            desk.mixer.join(desk.now, events, &desk.controls);
+            desk
+        });
+        held.block(&[]);
+        starting.block(&[(0, note_on(1))]);
+        for second in 0..10 {
+            for _ in 0..375 {
+                assert_eq!(held.mixer.stem(DRONE), starting.mixer.stem(DRONE));
+                held.block(&[]);
+                starting.block(&[]);
+            }
+            assert!(held.mixer.stem(DRONE).peak() > 1e-4, "second {second}");
+        }
+    }
+
+    /// Music with a mixer that has joined it, without the shared effects.
+    #[derive(Clone)]
+    struct Joined {
+        music: Composition,
+        mixer: Mixer,
+    }
+
+    impl Joined {
+        fn new(music: Composition) -> Self {
+            let time = music.time();
+            let controls = music.steering().current(time);
+            let mut mixer = Mixer::without_shared_effects(music.chance(), &controls, time);
+            let events = music.playing().without_short_notes().events(time);
+            mixer.join(music.transport(), &events, &controls);
+            Self { music, mixer }
+        }
+
+        fn play(&mut self, seconds: usize) {
+            for _ in 0..seconds * 375 {
+                let block = self.music.write();
+                self.mixer
+                    .render(block.start, block.events, &block.controls);
+            }
+        }
+
+        fn go_to(&mut self, scene: Scene) {
+            let controls = scene.controls();
+            let levels = controls.levels.iter();
+            let levels = levels.map(|(element, &range)| ControlChange::Level { element, range });
+            let instruments = controls
+                .instruments
+                .iter()
+                .map(|(element, &allowed)| ControlChange::Instruments { element, allowed });
+            for change in levels.chain(instruments) {
+                let change = Change::Glide(change);
+                self.music.apply(change).expect("a valid change");
+            }
+        }
+
+        /// What plays the new notes of every element, and how it came to that.
+        fn instruments(&self) -> Vec<impl PartialEq + std::fmt::Debug + use<>> {
+            let tracks = self.mixer.tracks.iter();
+            tracks
+                .map(|(_, tracks)| tracks.list.last().map(Track::instruments))
+                .collect()
+        }
+
+        /// Fails if a sound that joins here differs in its instruments, or loses held notes.
+        fn assert_can_be_joined(&self) {
+            let mut other = Self::new(self.music.clone());
+            for (element, tracks) in other.mixer.tracks.iter() {
+                let is_lost = tracks.list.iter().any(Track::is_fading_out);
+                assert!(!is_lost, "notes of {element:?} fade out");
+            }
+            let mut this = self.clone();
+            this.play(1);
+            other.play(1);
+            assert_eq!(this.instruments(), other.instruments());
+        }
+    }
+
+    #[test]
+    fn a_mixer_that_joins_around_a_cancelled_scene_change_has_the_same_instruments() {
+        // Each of these turns into another instrument soon, which the other scene excludes.
+        for (element, seed) in [
+            (Element::Pads, 3),
+            (Element::Drone, 0),
+            (Element::TunedNoise, 0),
+        ] {
+            let mut music = Composition::new(seed, Scene::Everyday.controls());
+            let turns = |timed: &TimedEvent| matches!(timed.event, Event::Instrument { element: its, gradual: true, .. } if its == element);
+            while !music.write().events.iter().any(turns) {
+                assert!(music.time().0 < seconds(2 * 3600), "{element:?} never does");
+            }
+            music.advance(music.time() + seconds(40), &mut Vec::new());
+            let mut original = Joined::new(music);
+            original.play(5);
+            original.go_to(Scene::Still);
+            for away in [5, 8, 20] {
+                original.play(away);
+                original.assert_can_be_joined();
+                let mut joined = Joined::new(original.music.clone());
+                let mut original = original.clone();
+                for wait in [2, 9] {
+                    for sound in [&mut original, &mut joined] {
+                        sound.go_to(Scene::Everyday);
+                        sound.play(wait);
+                    }
+                    assert_eq!(original.instruments(), joined.instruments());
+                    original.assert_can_be_joined();
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mixer_that_joins_sends_to_the_short_echo_in_use() {
+        let mut desk = Desk::new(1000);
+        let events = [Event::ShortEcho(ShortEcho::PingPong), ECHOING, note_on(1)];
+        desk.block(&events.map(|event| (0, event)));
+        // The sends take a while to get there.
+        desk.listen(30, DRONE);
+        let mut joined = Desk::new(1000);
+        joined.now = desk.now;
+        let events = events.map(|event| TimedEvent {
+            time: desk.now.time(),
+            event,
+        });
+        joined.mixer.join(desk.now, &events, &desk.controls);
+        joined.listen(3, DRONE);
+        let [usual, heard] = [&mut desk, &mut joined].map(|desk| {
+            let echo = desk.listen(3, BusId::PingPongEcho);
+            assert!(desk.listen(1, BusId::Echo) < 0.01 * echo);
+            echo
+        });
+        assert!((0.5..2.0).contains(&(heard / usual)), "{usual} {heard}");
     }
 
     #[test]

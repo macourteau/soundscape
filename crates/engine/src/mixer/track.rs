@@ -159,6 +159,12 @@ impl Track {
         ]
     }
 
+    /// The instrument it plays, and the one that turns into it with the time at which that began.
+    #[cfg(test)]
+    pub(super) fn instruments(&self) -> (InstrumentId, Option<(InstrumentId, SampleTime)>) {
+        (self.id, self.morph.map(|morph| (morph.from, morph.start)))
+    }
+
     /// The settings that the next note gets.
     pub(super) const fn profile(&self) -> &Profile {
         &self.tuned.profile
@@ -196,8 +202,8 @@ impl Track {
     }
 
     /// Turns the track into another instrument of the same kind over [`MORPH`], along with the notes
-    /// that sound.
-    pub(super) fn morph_into(&mut self, id: InstrumentId, now: SampleTime) {
+    /// that sound. If that began a while ago, [`tune`](Self::tune) brings it to where it is.
+    pub(super) fn morph_into(&mut self, id: InstrumentId, start: SampleTime) {
         debug_assert!(
             id.resembles(self.id),
             "{:?} cannot turn into {id:?}",
@@ -205,9 +211,14 @@ impl Track {
         );
         self.morph = Some(Morph {
             from: self.id,
-            start: now,
+            start,
         });
         self.id = id;
+        // One that starts now changes nothing until the next stretch. One that began earlier has
+        // moved the settings already.
+        self.tuned
+            .stretch
+            .take_if(|stretch| start.0 / TUNED_FOR < *stretch);
     }
 
     pub(super) fn note_on(&mut self, note: Note, brightness: f32, music: &Music) {
@@ -279,9 +290,11 @@ impl Track {
     }
 
     /// Whether an outgoing track can be removed: as of the last block, it has faded out, or every
-    /// note and the effects behind them have.
+    /// note and the effects behind them have. One that still turns into another instrument stays, so
+    /// that it goes on with that if it comes back, whether or not it could still be heard.
     pub(super) fn is_over(&self) -> bool {
-        self.fade == Some(0) || self.instrument.get().is_silent() && self.was_silent
+        let is_silent = self.instrument.get().is_silent() && self.was_silent;
+        self.fade == Some(0) || is_silent && self.morph.is_none()
     }
 }
 

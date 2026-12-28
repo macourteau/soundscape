@@ -11,7 +11,7 @@ use std::{
 
 use common::{Desk, Played, SECOND, amount, level};
 use soundscape_engine::{
-    Engine,
+    Composition,
     composer::Composer,
     element::Element,
     event::Event,
@@ -509,7 +509,7 @@ fn stretches_begin_with_another_kit_unless_the_music_is_to_stay_as_it_is() {
 #[test]
 fn restored_composer_and_preview_agree_on_when_a_stretch_ends_and_the_next_one_begins() {
     let mut desk = Desk::new(0, Scene::Pulse.controls());
-    let mut preview = Engine::new(0, desk.controls).preview();
+    let mut preview = Composition::new(0, desk.controls);
     // What a snapshot forgets stays lost, so it is found even if it takes minutes to be heard.
     while stretches(&strokes(&desk)).len() < 3 {
         assert!(desk.transport.time().0 < 3600 * SECOND, "nothing begins");

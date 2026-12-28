@@ -7,7 +7,7 @@ use soundscape_engine::{
     event::Event,
     harmony::{Mode, PitchClass},
     instruments::InstrumentSet,
-    scenes::{BassStyle, Change, ControlChange, Course, LevelRange},
+    scenes::{BassStyle, Change, ControlChange, Course, LevelRange, Moment},
     time::Tempo,
 };
 
@@ -32,7 +32,9 @@ const CHANGES: usize = 12 + CHANGING.len();
 
 /// The changes, in order. They go round: every control moves back and forth, and every element
 /// gets the next of its instruments.
-fn change(engine: &Engine, number: usize) -> Change {
+///
+/// `moment` is that of the music to change.
+pub(crate) fn change(moment: Option<Moment>, number: usize) -> Change {
     let round = number / CHANGES;
     let there = round.is_multiple_of(2);
     let [low, high] = [100, 900].map(amount);
@@ -56,7 +58,7 @@ fn change(engine: &Engine, number: usize) -> Change {
         },
         10 => ControlChange::Temperature(moved),
         11 => {
-            let moment = engine.moment().expect("the music has begun");
+            let moment = moment.expect("the music has begun");
             let course = [Course::Stay, Course::MoveOn][round % 2];
             return Change::Course(course(moment));
         }
@@ -78,7 +80,7 @@ fn change(engine: &Engine, number: usize) -> Change {
 
 /// Makes the change that belongs to a second of the music.
 pub(crate) fn listen(engine: &mut Engine, second: usize) {
-    let change = change(engine, second);
+    let change = change(engine.moment(), second);
     engine.apply(change).expect("a valid change");
 }
 

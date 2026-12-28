@@ -82,9 +82,13 @@ impl MidiFile {
             Event::Instrument {
                 element,
                 instrument,
-                ..
+                gradual,
             } if channel(element).is_some() => {
-                let text = format!("{}: {}", words(element), words(instrument));
+                let element = format!("{}: ", words(element));
+                // The one it grows out of does not count if both belong to where the file starts.
+                self.markers
+                    .pop_if(|(at, text)| gradual && *at == tick && text.starts_with(&element));
+                let text = format!("{element}{}", words(instrument));
                 self.markers.push((tick, text));
             }
             Event::NoteOn(note) => {

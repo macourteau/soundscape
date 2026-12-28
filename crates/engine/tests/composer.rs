@@ -116,14 +116,15 @@ fn preview_shows_exactly_what_is_played() {
     let mut engine = Engine::new(3, desk.controls);
     let blocks = |seconds: usize| seconds * 375;
     let mut opening = Vec::new();
-    engine.preview().advance(engine.time(), &mut opening);
+    let mut preview = engine.composition().clone();
+    preview.advance(engine.time(), &mut opening);
     assert_eq!(opening, [], "no block starts before the first");
     for _ in 0..blocks(20) {
         engine.render();
     }
     // The tempo glides during the preview.
     engine.apply(tempo(90_000)).expect("a valid change");
-    let mut preview = engine.preview();
+    let mut preview = engine.composition().clone();
     let mut shown = Vec::new();
     let start = engine.time();
     for second in 1..=15 {

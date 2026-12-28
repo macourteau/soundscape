@@ -4,6 +4,10 @@
 
 One line of played time. Changing a control after a seek starts a branch that shares the past with its parent.
 
+## Composition
+
+The music of a timeline without its sound: what the listener has set, where the music is, and what comes next. **Not:** a snapshot, which also holds the sound.
+
 ## Element
 
 One of the kinds of sound a listener can turn up or down: noise, tuned noise, drone, pads, bass, bells, leads, percussion. **Not:** an instrument, which is one way of making an element's sound.

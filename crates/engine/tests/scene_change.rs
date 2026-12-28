@@ -4,7 +4,7 @@ mod common;
 
 use common::{SECOND, Transcript, amount, everything, listener};
 use soundscape_engine::{
-    Engine,
+    Composition, Engine,
     element::Element,
     event::{Event, TimedEvent},
     instruments::{InstrumentId, InstrumentSet},
@@ -23,7 +23,7 @@ const END: u64 = START + 25;
 
 /// The events of the music with changes at these seconds, without its sound.
 fn play(seed: u32, seconds: u64, changes: &[(u64, Vec<ControlChange>)]) -> Vec<TimedEvent> {
-    let mut preview = Engine::new(seed, Scene::Everyday.controls()).preview();
+    let mut preview = Composition::new(seed, Scene::Everyday.controls());
     let mut events = Vec::new();
     for (time, changes) in changes {
         preview.advance(SampleTime(time * SECOND), &mut events);
@@ -252,7 +252,7 @@ fn levels_change_no_notes_in_any_scene() {
     for scene in Scene::ALL {
         let play = |thousandths: Option<u16>| {
             let mut events = Vec::new();
-            let mut preview = Engine::new(3, scene.controls()).preview();
+            let mut preview = Composition::new(3, scene.controls());
             preview.advance(SampleTime(SECOND), &mut events);
             for (element, range) in scene.controls().levels.iter() {
                 if let Some(level) = thousandths

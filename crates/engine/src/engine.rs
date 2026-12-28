@@ -4,8 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::{Rate, StereoBlock},
-    chance::Chance,
-    composer::{Composer, Preview},
+    composition::Composition,
     dsp::WAVES,
     element::Element,
     event::TimedEvent,
@@ -16,25 +15,12 @@ use crate::{
     transport::Transport,
 };
 
-/// Produces a timeline block by block.
+/// Produces a timeline block by block: a [`Composition`] writes the music, and a mixer plays it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Engine {
-    /// The end of the block rendered last.
-    transport: Transport,
-    chance: Chance,
-    steering: Steering,
-    composer: Composer,
+    composition: Composition,
     mixer: Mixer,
-    playing: Playing,
-    /// What the next block starts with, in an engine that joins the music part way.
-    opening: Option<Playing>,
-    ringing_out: bool,
-    #[serde(skip)]
-    events: Vec<TimedEvent>,
 }
-
-/// More events than happen in one block.
-const MOST_EVENTS: usize = 64;
 
 impl Engine {
     /// An engine at the start of a timeline.
@@ -46,45 +32,42 @@ impl Engine {
     /// An engine at the start of a timeline, whose sound has some number of samples per second.
     #[must_use]
     pub fn at_rate(seed: u32, controls: Controls, rate: Rate) -> Self {
-        prepare();
-        let chance = Chance::new(seed);
-        Self {
-            transport: Transport::start(controls.tempo),
-            chance,
-            steering: Steering::new(controls),
-            composer: Composer::new(chance),
-            mixer: Mixer::new(chance, &controls, SampleTime(0), rate),
-            playing: Playing::default(),
-            opening: None,
-            ringing_out: false,
-            events: Vec::new(),
-        }
+        Self::resume(Composition::new(seed, controls), rate)
     }
 
-    /// An engine that joins the music at this moment from silence.
+    /// An engine that goes on with music from silence.
     ///
-    /// It plays the same notes from here on, but its instruments and effects hold nothing of what
-    /// came before. Long notes that are held start again with the next block; bells, leads and
-    /// percussion that began earlier are left out.
+    /// Its events are exactly those to come, but its instruments and effects hold nothing of what
+    /// came before. It begins with what is [in force](Playing::events): long notes that are held
+    /// start again, and an instrument goes on turning into another one from where it is. Bells,
+    /// leads and percussion that began earlier are left out.
+    #[must_use]
+    pub fn resume(composition: Composition, rate: Rate) -> Self {
+        prepare();
+        let time = composition.time();
+        let controls = composition.steering().current(time);
+        let mut mixer = Mixer::new(composition.chance(), &controls, time, rate);
+        let playing = composition.playing().without_short_notes();
+        mixer.join(composition.transport(), &playing.events(time), &controls);
+        Self { composition, mixer }
+    }
+
+    /// An engine that joins this one's music [from silence](Self::resume).
     #[must_use]
     pub fn from_silence(&self) -> Self {
-        Self {
-            mixer: Mixer::new(
-                self.chance,
-                &self.steering.current(self.time()),
-                self.time(),
-                self.rate(),
-            ),
-            playing: Playing::default(),
-            opening: Some(self.playing().clone().without_short_notes()),
-            ..self.clone()
-        }
+        Self::resume(self.composition.clone(), self.rate())
+    }
+
+    /// The music at this moment, without its sound.
+    #[must_use]
+    pub const fn composition(&self) -> &Composition {
+        &self.composition
     }
 
     /// Ends the music: the next block releases every note and no more begin, so that the sound
     /// rings out.
     pub const fn ring_out(&mut self) {
-        self.ringing_out = true;
+        self.composition.ring_out();
     }
 
     /// Samples per second of the sound.
@@ -108,7 +91,7 @@ impl Engine {
     /// Time of the first sample of the next block.
     #[must_use]
     pub const fn time(&self) -> SampleTime {
-        self.transport.time()
+        self.composition.time()
     }
 
     /// The beat at the end of the block rendered last.
@@ -117,26 +100,19 @@ impl Engine {
     /// every event in that block.
     #[must_use]
     pub const fn transport(&self) -> Transport {
-        self.transport
+        self.composition.transport()
     }
 
     /// What the listener has set, and how far the music has followed.
     #[must_use]
     pub const fn steering(&self) -> &Steering {
-        &self.steering
+        self.composition.steering()
     }
 
     /// What the music sounds like at the start of the next block. None before the first one.
     #[must_use]
     pub fn moment(&self) -> Option<Moment> {
-        let playing = self.playing();
-        playing.harmony().map(|plan| Moment {
-            time: self.time(),
-            key: plan.key,
-            mode: plan.mode,
-            chord: plan.chord,
-            instruments: playing.instruments(),
-        })
+        self.composition.moment()
     }
 
     /// Where the level of an element is within its range at the start of the next block, from 0
@@ -144,9 +120,9 @@ impl Engine {
     #[must_use]
     pub fn level(&self, element: Element) -> f32 {
         wander(
-            self.steering.current(self.time()).levels[element],
+            self.steering().current(self.time()).levels[element],
             element,
-            self.chance,
+            self.composition.chance(),
             self.time(),
         )
     }
@@ -157,7 +133,7 @@ impl Engine {
     ///
     /// When the change is invalid. Nothing changes then.
     pub fn apply(&mut self, change: impl Into<Change>) -> Result<(), ControlError> {
-        self.steering.apply(change.into(), self.time())
+        self.composition.apply(change)
     }
 
     /// Produces the next block. Its parts can be read until the next call.
@@ -165,40 +141,10 @@ impl Engine {
     /// Only the first call allocates memory. That includes the first one after an engine was
     /// restored or cloned.
     pub fn render(&mut self) -> &StereoBlock {
-        let (now, controls) = self.write();
-        self.mixer.render(now, &self.events, &controls);
+        let block = self.composition.write();
+        self.mixer
+            .render(block.start, block.events, &block.controls);
         self.mixer.output()
-    }
-
-    /// Writes the next block without any sound: its events, and what a mixer needs beside them.
-    pub(crate) fn write(&mut self) -> (Transport, Controls) {
-        self.steering.advance(self.time());
-        let controls = self.steering.current(self.time());
-        let now = self.transport.steer(controls.tempo);
-        self.compose(now, &controls);
-        self.transport = now.after_block();
-        (now, controls)
-    }
-
-    fn compose(&mut self, now: Transport, controls: &Controls) {
-        let time = now.time();
-        let at_once = |event| TimedEvent { time, event };
-        self.events.clear();
-        self.events.reserve(MOST_EVENTS);
-        self.playing.make_room();
-        if let Some(opening) = self.opening.take() {
-            self.events
-                .extend(opening.events().into_iter().map(at_once));
-        }
-        if self.ringing_out {
-            self.events.extend(self.playing.releases().map(at_once));
-        } else {
-            let controls = controls.musical(self.steering.set().course);
-            self.composer.compose(now, controls, &mut self.events);
-        }
-        // The composer also releases notes that this engine left out.
-        self.events
-            .retain(|timed| self.playing.follow(&timed.event));
     }
 
     /// The block rendered last.
@@ -210,22 +156,13 @@ impl Engine {
     /// The events of the block rendered last, in order.
     #[must_use]
     pub fn events(&self) -> &[TimedEvent] {
-        &self.events
-    }
-
-    /// Shows the events to come, starting with the next block.
-    #[must_use]
-    pub fn preview(&self) -> Preview {
-        Preview::new(self.composer.clone(), self.steering.clone(), self.transport)
+        self.composition.events()
     }
 
     /// What is in force at the start of the next block.
     #[must_use]
     pub const fn playing(&self) -> &Playing {
-        match &self.opening {
-            Some(opening) => opening,
-            None => &self.playing,
-        }
+        self.composition.playing()
     }
 
     /// Samples by which [`output`](Self::output) is late against the events, because effects look
@@ -343,31 +280,49 @@ mod tests {
         events
     }
 
-    fn starts(events: &[TimedEvent]) -> Vec<TimedEvent> {
-        let start = |timed: &&TimedEvent| matches!(timed.event, Event::NoteOn(_));
-        events.iter().filter(start).copied().collect()
+    #[test]
+    fn joining_from_silence_starts_held_notes_again_and_plays_the_same_events() {
+        let mut original = part_way();
+        // The tempo still glides at the end.
+        original
+            .apply(ControlChange::Tempo(Tempo::MAX))
+            .expect("a valid change");
+        let mut joined = original.from_silence();
+        assert_eq!(joined.time(), original.time());
+        let heard = play(&mut joined, 10 * SECOND);
+        assert_eq!(heard, play(&mut original, 10 * SECOND));
+        assert_eq!(joined.transport(), original.transport());
+        for element in [Element::Noise, Element::Drone, Element::Pads] {
+            assert!(joined.stem(BusId::Element(element)).peak() > 1e-3);
+        }
     }
 
     #[test]
-    fn joining_from_silence_opens_with_what_is_held_and_plays_the_same_notes() {
-        let mut original = part_way();
-        let mut joined = original.from_silence();
-        assert_eq!(joined.time(), original.time());
-        let opening = joined.playing().events();
-        assert!(opening.iter().any(|e| matches!(e, Event::NoteOn(_))));
-
-        // The tempo still glides at the end.
-        for engine in [&mut original, &mut joined] {
-            let change = ControlChange::Tempo(Tempo::MAX);
-            engine.apply(change).expect("a valid change");
-        }
-        let expected = starts(&play(&mut original, 10 * SECOND));
-        let heard = play(&mut joined, 10 * SECOND);
-        assert_eq!(joined.transport(), original.transport());
-        let (first, rest) = heard.split_at(opening.len());
-        assert!(first.iter().all(|timed| timed.time.0 == 25 * 48_000));
-        assert_eq!(first.iter().map(|e| e.event).collect::<Vec<_>>(), opening);
-        assert_eq!(starts(rest), expected);
+    fn joining_during_a_scene_change_starts_at_the_levels_of_that_moment() {
+        let element = Element::Noise;
+        let mut engine = part_way();
+        let off = Amount::try_from(0).expect("a valid amount");
+        let range = LevelRange::new(off, off).expect("a valid range");
+        let change = Change::Glide(ControlChange::Level { element, range });
+        engine.apply(change).expect("a valid change");
+        play(&mut engine, 8 * SECOND);
+        // The same music, but its level stays where it is.
+        let mut steady = engine.clone();
+        let range = engine.steering().current(engine.time()).levels[element];
+        steady
+            .apply(ControlChange::Level { element, range })
+            .expect("a valid change");
+        let [gliding, steady] = [&engine, &steady].map(|engine| {
+            let mut joined = engine.from_silence();
+            (0..SECOND / 20).fold(0.0_f32, |peak, _| {
+                joined.render();
+                peak.max(joined.stem(BusId::Element(element)).peak())
+            })
+        });
+        assert!(
+            (0.9..1.1).contains(&(gliding / steady)),
+            "{gliding} {steady}"
+        );
     }
 
     #[test]
@@ -395,14 +350,12 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_keeps_a_pending_opening_and_an_ending() {
-        let mut engine = part_way().from_silence();
-        for _ in 0..2 {
-            let mut restored = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
-            assert_eq!(play(&mut restored, SECOND), play(&mut engine, SECOND));
-            assert_eq!(restored.output(), engine.output());
-            engine.ring_out();
-        }
+    fn snapshot_keeps_an_ending() {
+        let mut engine = part_way();
+        engine.ring_out();
+        let mut restored = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
+        assert_eq!(play(&mut restored, SECOND), play(&mut engine, SECOND));
+        assert_eq!(restored.output(), engine.output());
     }
 
     #[test]

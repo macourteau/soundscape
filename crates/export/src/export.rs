@@ -141,18 +141,23 @@ impl<S: Storage> Export<S> {
         let end = SampleTime(end.0.next_multiple_of(BLOCK as u64));
         changes.retain(|logged| logged.time < end);
         let mut midi = contents.midi.then(|| MidiFile::new(engine.transport()));
-        let (engine, fades, latest) = match manner {
+        let (engine, sounding, fades, latest) = match manner {
             Manner::AsHeard => {
-                if let Some(midi) = &mut midi {
-                    for event in engine.playing().events() {
-                        midi.add(engine.transport(), event);
-                    }
-                }
                 let fade = FADE.min((end - start) / 2);
-                (engine, [fade, fade], end)
+                let sounding = engine.playing().clone();
+                (engine, sounding, [fade, fade], end)
             }
-            Manner::FinishedPiece => (engine.from_silence(), [0, FADE], end + LONGEST_RING_OUT),
+            Manner::FinishedPiece => {
+                let sounding = engine.playing().without_short_notes();
+                let engine = engine.from_silence();
+                (engine, sounding, [0, FADE], end + LONGEST_RING_OUT)
+            }
         };
+        if let Some(midi) = &mut midi {
+            for timed in sounding.events(start) {
+                midi.add(engine.transport(), timed.event);
+            }
+        }
 
         let rate = engine.rate();
         let [fade_in, fade_out] = fades.map(|ticks| rate.sample(SampleTime(ticks)));

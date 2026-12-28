@@ -275,8 +275,8 @@ type PlainNote = (String, u8, f64, f64);
 fn played_notes(manner: Manner) -> (Vec<PlainNote>, usize, usize) {
     let mut engine = usual();
     let start = engine.time();
-    let opening = engine.playing().events().into_iter();
-    let mut events: Vec<_> = opening.map(|event| (0, event)).collect();
+    let opening = engine.playing().events(start).into_iter();
+    let mut events: Vec<_> = opening.map(|timed| (0, timed.event)).collect();
     let is_short = |e| matches!(e, Element::Bells | Element::Leads | Element::Percussion);
     if manner == Manner::FinishedPiece {
         events.retain(|(_, e)| !matches!(e, Event::NoteOn(note) if is_short(note.element)));

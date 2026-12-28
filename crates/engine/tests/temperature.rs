@@ -8,8 +8,7 @@ use std::collections::HashSet;
 
 use common::{Played, SECOND, Transcript, amount};
 use soundscape_engine::{
-    Engine,
-    composer::Preview,
+    Composition,
     element::{Element, PerElement},
     event::{Event, TimedEvent},
     harmony::{HarmonicPlan, Mode, PitchClass},
@@ -24,7 +23,7 @@ const HOUR: u64 = 60 * MINUTE;
 /// The music of an engine without its sound.
 #[derive(Clone)]
 struct Music {
-    preview: Preview,
+    preview: Composition,
     events: Vec<TimedEvent>,
     end: SampleTime,
 }
@@ -32,7 +31,7 @@ struct Music {
 impl Music {
     fn new(seed: u32, controls: Controls) -> Self {
         Self {
-            preview: Engine::new(seed, controls).preview(),
+            preview: Composition::new(seed, controls),
             events: Vec::new(),
             end: SampleTime(0),
         }
