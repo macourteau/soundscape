@@ -126,7 +126,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | Sound engine, sound format | Ticks as the only unit; reverb and echoes "run at 48 kHz, between two converters" | Ticks for music, Tonemill's unit in `crates/sound`; full rate | 6 |
 | Sound engine, approach | How filters, pickups, plucks and the piano work | Holds only for instruments that stay Soundscape's own | 8 |
 | `docs/working-on-the-sound.md` | "Everything is in `crates/engine/src`." and the rows for `mixer/wiring.rs`, `mixer/glue.rs` and `effects/` | `crates/sound` for the graph and its values | 6 |
-| `docs/working-on-the-sound.md` | "a snapshot takes the place of the engine three times" | A seek does | 6 |
+| `docs/working-on-the-sound.md` | "a snapshot takes the place of the engine three times" | A seek does | 2 |
 | `docs/working-on-the-sound.md` | "all of its state fits into the snapshot" | Dropped | 2 |
 | `docs/working-on-the-sound.md` | "any instrument can turn into another one without a jump" | Those of one node type with the same settings | 8 |
 | `docs/feature-set.md` | As heard: "exactly what played, including earlier notes and tails" | The same notes and tails. Long held sounds may swell differently. A recording holds exactly what was heard | 2 |

@@ -73,7 +73,7 @@ cargo run --release -p soundscape-engine --example digests > out/after.txt
 cargo run --release -p soundscape-engine --example digests -- out/before.txt out/after.txt
 ```
 
-The two commands with an output file each play 15 minutes of every scene at 8,000, 44,100, 48,000 and 192,000 Hz, and print a digest for every minute of the events, each stem, the mix and the output. On the way, the scene changes, every element gets another instrument, and a snapshot takes the place of the engine three times. They use every processor core, unless you add `-- --jobs 6`: with six, one takes about two and a half minutes. Both builds need the same version of Rust. A version from before this program needs a copy of `crates/engine/examples/digests`.
+The two commands with an output file each play 15 minutes of every scene at 8,000, 44,100, 48,000 and 192,000 Hz, and print a digest for every minute of the events, each stem, the mix and the output. On the way, the scene changes, every element gets another instrument, and an engine that goes on from the music alone takes the place of the first one three times, as in a seek. They use every processor core, unless you add `-- --jobs 6`: with six, one takes about two and a half minutes. Both builds need the same version of Rust. A version from before this program needs a copy of `crates/engine/examples/digests`.
 
 The last command says whether events and sound are the same. If not, it names the first minute that differs and the stems that differ in it. If only the mix and the output do, look at how the stems are added up. If all stems do, a single one can be the cause, because the compressor on the whole mix hears it and moves the others. The same-sound tool then tells by how much each one has changed.
 
@@ -98,7 +98,8 @@ The same code compared with itself gave differences of up to 0.3% in three trial
 - Repeats of an echo never take level from a note that still rings.
 - On one speaker, no tone loses more than a few decibels.
 - Neighbors in kind stay distinguishable, and any instrument can turn into another one without a jump.
-- The engine stays fast enough for a slow laptop, and all of its state fits into the snapshot.
+- The engine stays fast enough for a slow laptop.
+- After a seek, every stem is soon about as loud as it was the first time.
 
 If a test fails after a deliberate change, first find out what it protects. Its limit can change, with a row in the decisions file that gives the reason.
 
