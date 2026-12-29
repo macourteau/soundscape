@@ -44,7 +44,7 @@ Soundscape's own instruments become one node type around the code they have toda
 | `crates/session`, `crates/export`, `crates/cli`, `crates/wasm` | As today, on the performer instead of the engine |
 | `web/audio` | As today |
 
-Two node types stay Soundscape's own. The _own instrument_ carries all 59 at first. Bells stay with it, because their partials move onto notes of the chord and their notes give way where they would trill. The _usual level_ drives the glue. All effects are Tonemill's: equalizer, reverb, delay, compressor, saturation and limiter. The ping-pong echo uses the delay with a width of 30%, once Tonemill's delay has a width.
+Three node types stay Soundscape's own. The _own instrument_ carries all 59 at first. Bells stay with it, because their partials move onto notes of the chord and their notes give way where they would trill. The _usual level_ drives the glue. _Yielding_ hears how loud leads and bells are, and moves the gain of the bands that make room for them. All effects are Tonemill's: equalizer, reverb, delay, compressor, saturation and limiter. The ping-pong echo uses the delay with a width of 30%, once Tonemill's delay has a width.
 
 ### Boundaries
 
@@ -120,7 +120,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | Sound engine, export | "'As heard' continues from a snapshot." | It continues from the composer's state, like a seek | 2 |
 | Sound engine, decisions | "Snapshots plus control log"; the 375 KB that a delay adds to each snapshot | The composer's state plus the log; one shared echo saves computing time only | 2 |
 | Sound engine, test plan | "Restore at random moments [...] compare samples"; snapshot size | Compare events | 2 |
-| Sound engine, approach | Effect slots, connections in a table, an effect that "hears them in the same block"; the diagrams of components and signal path | A graph of nodes. A yielding band reacts one control step (2.7 ms) later | 6 |
+| Sound engine, approach | Effect slots, connections in a table, an effect that "hears them in the same block"; the diagrams of components and signal path | A graph of nodes. One node listens for all bands that yield, and they react in the same control step | 6 |
 | Sound engine, approach | The glue is "applied to each of them behind its level" and remembers what was usual | One compressor on the main mix | 6 |
 | Sound engine, structure | `effects`, `mixer` and `dsp` in `crates/engine` | The table under "Structure" | 6, 7 |
 | Sound engine, sound format | Ticks as the only unit; reverb and echoes "run at 48 kHz, between two converters" | Ticks for music, Tonemill's unit in `crates/sound`; full rate | 6 |
