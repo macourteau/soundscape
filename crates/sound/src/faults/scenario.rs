@@ -262,6 +262,16 @@ impl By {
     pub(super) const ALL: [Self; 2] = [Self::Engine, Self::Graph];
 }
 
+impl Display for By {
+    /// Writes it as the command-line program calls it.
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Engine => "engine",
+            Self::Graph => "graph",
+        })
+    }
+}
+
 /// Where somebody listens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {

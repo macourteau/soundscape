@@ -2,7 +2,7 @@ use std::mem::discriminant;
 
 use serde::{Deserialize, Serialize};
 use soundscape_engine::{
-    Composition, Engine,
+    Composition, Player,
     event::{Event, TimedEvent},
     scenes::Change,
     time::SampleTime,
@@ -147,18 +147,26 @@ pub(crate) fn changes_at(log: &[LoggedChange], time: SampleTime) -> &[LoggedChan
     &log[from..to]
 }
 
+/// Applies the changes logged for the next block of the music.
+///
+/// # Panics
+///
+/// When one of them is invalid.
+pub fn follow(log: &[LoggedChange], music: &mut Composition) {
+    for logged in changes_at(log, music.time()) {
+        music
+            .apply(logged.change)
+            .expect("only valid changes are logged");
+    }
+}
+
 /// Plays the next block, with the changes logged for its start.
 ///
 /// # Panics
 ///
 /// When one of those changes is invalid.
-pub fn play(engine: &mut Engine, log: &[LoggedChange]) {
-    for logged in changes_at(log, engine.time()) {
-        engine
-            .apply(logged.change)
-            .expect("only valid changes are logged");
-    }
-    engine.render();
+pub fn play(player: &mut impl Player, log: &[LoggedChange]) {
+    player.render_with(|music| follow(log, music));
 }
 
 /// Whether an earlier event is no longer in force after this one.

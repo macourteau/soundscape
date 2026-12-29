@@ -236,8 +236,8 @@ fn check(by: By, numbers: Range<u64>) {
         if let Some(&fault) = found.iter().find(|fault| !is_known(by, fault)) {
             let (scenario, fault) = simplest(by, tree, fault);
             panic!(
-                "{by:?}, scenario {number}: {fault}\nTo hear it, or what the engine makes of it: \
-                 {scenario}"
+                "{by:?}, scenario {number}: {fault}\nTo hear it: \
+                 {scenario} --through {by}"
             );
         }
     }
@@ -320,7 +320,7 @@ fn long_fuzz(by: By) {
         let known = if is_known { "known" } else { "NEW" };
         println!(
             "\n{known}, {times} times, at worst in scenario {number}: {fault}\n  \
-             simplest: {simple}\n  {scenario}"
+             simplest: {simple}\n  {scenario} --through {by}"
         );
         !is_known
     });

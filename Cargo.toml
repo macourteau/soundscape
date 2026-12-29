@@ -12,6 +12,7 @@ publish = false
 soundscape-engine = { path = "crates/engine" }
 soundscape-export = { path = "crates/export" }
 soundscape-session = { path = "crates/session" }
+soundscape-sound = { path = "crates/sound" }
 
 allocation-counter = "0.8"
 anyhow = "1"

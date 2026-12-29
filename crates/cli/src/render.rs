@@ -7,15 +7,16 @@ use std::{
 
 use anyhow::{Context, Result};
 use soundscape_engine::{
-    Engine,
+    Composition, Engine, Player,
     audio::{BLOCK, Rate},
     scenes::Controls,
     time::SampleTime,
 };
-use soundscape_export::{Contents, Export, Manner, Storage};
+use soundscape_export::{Contents, Export, Manner, Storage, direct};
 use soundscape_session::{LoggedChange, Session, play};
+use soundscape_sound::Performer;
 
-use crate::{speed::Speed, time::Time};
+use crate::{Through, speed::Speed, time::Time};
 
 /// How often a long render says where it is.
 const REPORT_EVERY: Duration = Duration::from_secs(5);
@@ -34,6 +35,7 @@ pub(crate) struct Job {
     pub(crate) rate: Rate,
     /// In the order they happen.
     pub(crate) changes: Vec<LoggedChange>,
+    pub(crate) through: Through,
     /// Where the page seeks to the start of the stretch, if it does.
     pub(crate) seek_from: Option<Time>,
     pub(crate) folder: PathBuf,
@@ -68,6 +70,34 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
     fs::create_dir_all(path).with_context(|| format!("cannot create {}", path.display()))?;
 
     let mut watch = Watch::new(job.end);
+    let end = SampleTime(job.end.0);
+    let (manner, contents) = (job.manner, job.contents);
+    if let Through::Graph = job.through {
+        let direct = |music: &mut Composition| direct(&job.changes, end, music);
+        let mut music = Composition::new(job.seed, job.controls);
+        let beginning = music.clone();
+        while music.time() + BLOCK as u64 <= SampleTime(job.start.0) {
+            direct(&mut music);
+            music.write();
+        }
+        let from = match manner {
+            Manner::AsHeard => beginning,
+            Manner::FinishedPiece => music.clone(),
+        };
+        let mut performer = if contents.stems {
+            Performer::with_stems(from, job.rate, direct)
+        } else {
+            Performer::resume(from, job.rate, direct)
+        };
+        while performer.time() < music.time() {
+            watch.time(|| performer.render_with(direct));
+            watch.report(performer.time());
+        }
+        let (changes, storage) = (job.changes, folder);
+        let export = Export::new(performer, music, changes, end, manner, contents, storage)?;
+        return save(export, watch);
+    }
+
     let (engine, changes) = if let Some(from) = job.seek_from {
         let mut session = Session::new(job.seed, job.controls, None, false);
         while session.time() < SampleTime(from.0) {
@@ -84,10 +114,12 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
         }
         (engine, job.changes)
     };
+    let export = Export::of_engine(engine, changes, end, manner, contents, folder)?;
+    save(export, watch)
+}
 
-    let end = SampleTime(job.end.0);
-    let (manner, contents) = (job.manner, job.contents);
-    let mut export = Export::new(engine, changes, end, manner, contents, folder)?;
+/// Renders the stretch and returns the paths of its files.
+fn save(mut export: Export<impl Player, Folder>, mut watch: Watch) -> Result<Vec<PathBuf>> {
     while !export.is_done() {
         watch.time(|| export.render())?;
         watch.report(export.time());
@@ -96,6 +128,9 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
     eprintln!("Rendered {}", watch.speed);
     for name in finished.clipped {
         eprintln!("{name} is distorted: it got louder than a file can hold. Lower its level");
+    }
+    for fault in finished.faults {
+        eprintln!("Something is missing in the sound: {fault}");
     }
     Ok(finished.storage.created)
 }

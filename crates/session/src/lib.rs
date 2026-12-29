@@ -20,7 +20,7 @@ mod session;
 mod settings;
 
 pub use approach::Approach;
-pub use branch::play;
+pub use branch::{follow, play};
 pub use history::{OpenError, Save};
 pub use message::{
     Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState, SeekChoice,

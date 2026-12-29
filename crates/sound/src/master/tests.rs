@@ -42,6 +42,7 @@ impl Glued {
             &Self::TAPS,
             types,
             quality(Rate::CLOCK),
+            |_| {},
         ))
     }
 
@@ -322,8 +323,14 @@ fn stems_have_the_gain_of_the_glue() {
     let more = buses.map(|id| [Tap::Bus(id), Tap::Stem(id)]);
     let all: Vec<_> = taps.into_iter().chain(more.into_iter().flatten()).collect();
     let music = Composition::new(1, Scene::Pulse.controls());
-    let mut performer =
-        Performer::with_types(music, Rate::CLOCK, &all, graph::types, quality(Rate::CLOCK));
+    let mut performer = Performer::with_types(
+        music,
+        Rate::CLOCK,
+        &all,
+        graph::types,
+        quality(Rate::CLOCK),
+        |_| {},
+    );
     let mut heard = all.iter().map(|_| Recording::default()).collect::<Vec<_>>();
     for _ in 0..40 * SECOND {
         performer.render();

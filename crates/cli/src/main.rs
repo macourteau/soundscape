@@ -94,6 +94,10 @@ struct RenderArgs {
     /// This is for comparing what is heard after a seek with the first time
     #[arg(long, value_name = "TIME", hide = true, conflicts_with_all = ["changes", "replay"])]
     seek_from: Option<Time>,
+    /// What turns the music into sound. This is for comparing the engine with what is to replace it
+    #[arg(long, value_name = "PLAYER", hide = true, value_enum, default_value_t = Through::Engine)]
+    #[arg(conflicts_with = "seek_from")]
+    through: Through,
     /// The folder to write to. Earlier files in it are replaced [default: SCENE-SEED, or the name
     /// of the replay file]
     #[arg(long, value_name = "FOLDER")]
@@ -106,6 +110,12 @@ enum SaveAs {
     Heard,
     /// Starts from silence, and rings out after the end
     FinishedPiece,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum Through {
+    Engine,
+    Graph,
 }
 
 fn name(scene: Scene) -> String {
@@ -201,6 +211,7 @@ impl RenderArgs {
             },
             rate: self.rate,
             changes,
+            through: self.through,
             seek_from: self.seek_from,
             folder: self.out.unwrap_or(name),
         })
