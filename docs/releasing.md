@@ -15,7 +15,7 @@ gh variable delete RELEASE_ENABLED   # and off
 - the root `Cargo.toml`, or `.cargo/config.toml`
 - another version of a library in the program
 
-Every file of the engine counts, even if a commit only changes a comment or a unit test in it. The version of the engine, which replay files name, is computed from all of its sources.
+Every file of the engine counts, even if a commit only changes a comment or a unit test in it. The version of the engine, which replay files name, is computed from the sources of `crates/engine` and `crates/sound` and from the version of Tonemill.
 
 A change to the page, the documents, the workflow or the Rust version releases nothing by itself. It is in the next release.
 

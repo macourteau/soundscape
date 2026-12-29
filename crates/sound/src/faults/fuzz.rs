@@ -3,10 +3,8 @@
 //! `cargo test` tries a few that are always the same. This tries new ones for ten minutes:
 //!
 //! ```sh
-//! SOUNDSCAPE_FUZZ_MINUTES=10 cargo test -p soundscape-sound --lib long_fuzz_of_the_engine -- --ignored --nocapture
+//! SOUNDSCAPE_FUZZ_MINUTES=10 cargo test -p soundscape-sound --lib long_fuzz -- --ignored --nocapture
 //! ```
-//!
-//! `long_fuzz_of_the_graph` does the same with the graph.
 //!
 //! After that it makes the worst of every kind and instrument simpler, which takes some minutes more.
 //! It prints the seed it starts from, which `SOUNDSCAPE_FUZZ_SEED` takes to repeat a run. It fails if
@@ -72,7 +70,7 @@ impl Has {
 
 /// Faults that are there and how strong they may be. The random pieces let them pass up to here.
 /// Whoever repairs one takes it out.
-const KNOWN: [(Kind, Has, f64); 17] = [
+const KNOWN: [(Kind, Has, f64); 18] = [
     // Two notes a semitone apart around middle C, as a major seventh chord has them.
     (Kind::Trill, Has::Any(Element::Pads), 0.45),
     // Their octave is stronger than the first partial of the other note, so neither gives way. If it did,
@@ -110,22 +108,14 @@ const KNOWN: [(Kind, Has, f64); 17] = [
     (Kind::Dropped, Has::Only(InstrumentId::Velvet), 14.0),
     // The knock of the hammer, 6 to 8 dB below its note.
     (Kind::Click, Has::Only(InstrumentId::GrandPiano), 6.5),
+    // This is the measurement. It plays every second note alone, and in the pauses the swells of the
+    // instrument rest. The notes then have other levels than in the music.
+    (Kind::Overlap, Has::Only(InstrumentId::Sub), 2.5),
 ];
 
-/// The same for the graph alone.
-///
-/// This is the measurement. It plays every second note alone, and in the pauses the graph lets the
-/// swells of the instrument rest. The notes then have other levels than in the music.
-const KNOWN_FROM_THE_GRAPH: [(Kind, Has, f64); 1] =
-    [(Kind::Overlap, Has::Only(InstrumentId::Sub), 2.5)];
-
-fn is_known(by: By, fault: &Finding) -> bool {
-    let from_the_graph = match by {
-        By::Engine => &[][..],
-        By::Graph => &KNOWN_FROM_THE_GRAPH,
-    };
-    let mut known = KNOWN.iter().chain(from_the_graph);
-    known
+fn is_known(fault: &Finding) -> bool {
+    KNOWN
+        .iter()
         .any(|&(kind, has, worst)| kind == fault.kind && has.covers(fault) && fault.amount <= worst)
 }
 
@@ -205,11 +195,7 @@ fn draw(seed: u64, number: u64) -> impl ValueTree<Value = Scenario> {
 }
 
 /// Looks for the simplest scenario that still has a fault of the same kind in the same instrument.
-fn simplest(
-    by: By,
-    mut tree: impl ValueTree<Value = Scenario>,
-    mut fault: Finding,
-) -> (Scenario, Finding) {
+fn simplest(mut tree: impl ValueTree<Value = Scenario>, mut fault: Finding) -> (Scenario, Finding) {
     let mut scenario = tree.current();
     let mut is_simpler = tree.simplify();
     for _ in 0..ATTEMPTS {
@@ -217,7 +203,7 @@ fn simplest(
             break;
         }
         let simpler = tree.current();
-        let found = faults(&simpler.play(by));
+        let found = faults(&simpler.play(By::Graph));
         if let Some(same) = found.into_iter().find(|found| found.is_like(&fault)) {
             (scenario, fault) = (simpler, same);
             is_simpler = tree.simplify();
@@ -229,16 +215,13 @@ fn simplest(
 }
 
 /// Tries scenarios that are always the same, so that no change fails by chance.
-fn check(by: By, numbers: Range<u64>) {
+fn check(numbers: Range<u64>) {
     for number in numbers {
         let tree = draw(0, number);
-        let found = faults(&tree.current().play(by));
-        if let Some(&fault) = found.iter().find(|fault| !is_known(by, fault)) {
-            let (scenario, fault) = simplest(by, tree, fault);
-            panic!(
-                "{by:?}, scenario {number}: {fault}\nTo hear it: \
-                 {scenario} --through {by}"
-            );
+        let found = faults(&tree.current().play(By::Graph));
+        if let Some(&fault) = found.iter().find(|fault| !is_known(fault)) {
+            let (scenario, fault) = simplest(tree, fault);
+            panic!("scenario {number}: {fault}\nTo hear it: {scenario}");
         }
     }
 }
@@ -246,43 +229,28 @@ fn check(by: By, numbers: Range<u64>) {
 // Several tests, so that they run side by side.
 
 #[test]
-fn first_random_pieces_have_no_new_faults_from_the_engine() {
-    check(By::Engine, 0..3);
+fn first_random_pieces_have_no_new_faults() {
+    check(0..3);
 }
 
 #[test]
-fn second_random_pieces_have_no_new_faults_from_the_engine() {
-    check(By::Engine, 3..6);
+fn second_random_pieces_have_no_new_faults() {
+    check(3..6);
 }
 
 #[test]
-fn third_random_pieces_have_no_new_faults_from_the_engine() {
-    check(By::Engine, 6..9);
+fn third_random_pieces_have_no_new_faults() {
+    check(6..9);
 }
 
 #[test]
-fn fourth_random_pieces_have_no_new_faults_from_the_engine() {
-    check(By::Engine, 9..12);
-}
-
-#[test]
-fn random_pieces_have_no_new_faults_from_the_graph() {
-    check(By::Graph, 0..3);
+fn fourth_random_pieces_have_no_new_faults() {
+    check(9..12);
 }
 
 #[test]
 #[ignore = "takes as many minutes as SOUNDSCAPE_FUZZ_MINUTES says"]
-fn long_fuzz_of_the_engine() {
-    long_fuzz(By::Engine);
-}
-
-#[test]
-#[ignore = "takes as many minutes as SOUNDSCAPE_FUZZ_MINUTES says"]
-fn long_fuzz_of_the_graph() {
-    long_fuzz(By::Graph);
-}
-
-fn long_fuzz(by: By) {
+fn long_fuzz() {
     let number = |name: &str| {
         let value = env::var(name).ok()?;
         Some(value.parse::<u64>().expect("a whole number"))
@@ -295,7 +263,10 @@ fn long_fuzz(by: By) {
     println!("SOUNDSCAPE_FUZZ_SEED={seed}");
     let end = Instant::now() + Duration::from_secs(minutes * 60);
     let tries = in_parallel((0..).take_while(|_| Instant::now() < end), |number| {
-        (number, faults(&draw(seed, number).current().play(by)))
+        (
+            number,
+            faults(&draw(seed, number).current().play(By::Graph)),
+        )
     });
     println!("{} scenarios", tries.len());
 
@@ -315,12 +286,12 @@ fn long_fuzz(by: By) {
         }
     }
     let is_new = in_parallel(found.into_iter(), |(fault, number, times)| {
-        let is_known = is_known(by, &fault);
-        let (scenario, simple) = simplest(by, draw(seed, number), fault);
+        let is_known = is_known(&fault);
+        let (scenario, simple) = simplest(draw(seed, number), fault);
         let known = if is_known { "known" } else { "NEW" };
         println!(
             "\n{known}, {times} times, at worst in scenario {number}: {fault}\n  \
-             simplest: {simple}\n  {scenario} --through {by}"
+             simplest: {simple}\n  {scenario}"
         );
         !is_known
     });

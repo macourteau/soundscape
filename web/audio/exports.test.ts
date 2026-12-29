@@ -16,6 +16,11 @@ import {
 
 const SECOND = 48_000;
 const CHUNK = 1024;
+/** While it plays, the music is written so far ahead. What the listener changes applies from there. */
+const AHEAD = 128;
+
+/** Samples by which live sound comes later than its notes. Files make up for that. */
+const LATENCY = 340;
 
 /** Quieter than any 16-bit file can hold: 100 dB below full scale. */
 const INAUDIBLE = 1e-5;
@@ -37,6 +42,24 @@ function play(session: LiveSession, seconds: number): Float32Array[] {
     chunks.push(chunk);
   }
   return chunks;
+}
+
+/**
+ * How much a file differs from what was heard, in parts of its power, on the left. The file is made
+ * with more care, above all for the reverb, so they are not the same sample by sample. Sounds that
+ * have nothing to do with each other differ by twice their power.
+ */
+function unlikeness(file: Float32Array, heard: Float32Array[], from: number, to: number): number {
+  let [power, difference] = [0, 0];
+  for (let frame = from; frame < to; frame++) {
+    const place = frame + LATENCY;
+    const sample = heard[Math.floor(place / CHUNK)]?.[place % CHUNK] ?? NaN;
+    const saved = file[2 * frame] ?? NaN;
+    power += saved ** 2;
+    difference += (saved - sample) ** 2;
+  }
+  expect(power / (to - from)).toBeGreaterThan(1e-5);
+  return difference / power;
 }
 
 /** Exports a stretch, given in samples, as the page does. */
@@ -117,7 +140,9 @@ describe('the page and the command line give the same files', () => {
   });
 
   function saveNatively(manner: string): Map<string, Uint8Array> {
-    const timed = changes.map(([chunk, set]) => ({ at: String((chunk * CHUNK) / SECOND), set }));
+    const timed = changes.map(([chunk, set]) => {
+      return { at: String((chunk * CHUNK + AHEAD) / SECOND), set };
+    });
     const [from, to] = stretch;
     const where = ['--start', String(from / SECOND), '--length', String((to - from) / SECOND)];
     const what = ['--seed', String(SEED), '--as', manner];
@@ -193,16 +218,10 @@ test('a replay file gives the whole evening again', { timeout: 120_000 }, () => 
   const mix = samplesOf(files.get('mix.wav') ?? new Uint8Array());
   expect(mix.length).toBe(2 * length);
   // Before the moment that the seek went to, it also sounds the same, between the fades of the file.
-  const latency = 256;
-  let [loudest, difference] = [0, 0];
-  for (let frame = 2 * SECOND; frame < 12 * SECOND; frame++) {
-    const place = frame + latency;
-    const sample = first[Math.floor(place / CHUNK)]?.[place % CHUNK] ?? NaN;
-    loudest = Math.max(loudest, Math.abs(sample));
-    difference = Math.max(difference, Math.abs(sample - (mix[2 * frame] ?? NaN)));
+  for (let second = 2; second < 12; second++) {
+    const unlike = unlikeness(mix, first, second * SECOND, (second + 1) * SECOND);
+    expect(unlike, `second ${second}`).toBeLessThan(0.4);
   }
-  expect(loudest).toBeGreaterThan(0.02);
-  expect(difference).toBeLessThan(INAUDIBLE);
 });
 
 test('the report of a failure leads the command line past it', { timeout: 60_000 }, async () => {
@@ -228,16 +247,16 @@ test('the report of a failure leads the command line past it', { timeout: 60_000
 test('a stretch as heard holds what the listener heard', () => {
   const session = new LiveSession(SEED, [], false);
   const heard = play(session, 12);
-  const { folder } = save(session, [2 * SECOND, 100 * SECOND], 'audio', 'asHeard');
+  const start = 2 * SECOND;
+  const { folder } = save(session, [start, 100 * SECOND], 'audio', 'asHeard');
   const saved = samplesOf(folder.read('mix.wav'));
   // It ends where the timeline does.
-  expect(saved.length).toBe(2 * (heard.length * CHUNK - 2 * SECOND));
-  // The output of the engine comes later than its notes, and the file makes up for it.
-  const latency = 256;
-  for (let frame = 5 * SECOND; frame < 9 * SECOND; frame += 777) {
-    const [chunk, offset] = [Math.floor((frame + latency) / CHUNK), (frame + latency) % CHUNK];
-    const expected = heard[chunk]?.[offset] ?? NaN;
-    expect(Math.abs((saved[2 * (frame - 2 * SECOND)] ?? NaN) - expected)).toBeLessThan(1e-6);
+  expect(saved.length).toBe(2 * (heard.length * CHUNK - start));
+  const file = new Float32Array(2 * start + saved.length);
+  file.set(saved, 2 * start);
+  for (let second = 5; second < 9; second++) {
+    const unlike = unlikeness(file, heard, second * SECOND, (second + 1) * SECOND);
+    expect(unlike, `second ${second}`).toBeLessThan(0.4);
   }
 });
 

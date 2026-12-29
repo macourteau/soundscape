@@ -2,18 +2,19 @@ use std::mem;
 
 use serde::Serialize;
 use soundscape_engine::{
-    Composition, Engine,
-    audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
+    Composition,
+    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     element::Element,
     scenes::{
         Change, ControlChange, Controls, Course, Moment, Scene, Setting, Steering, Temperature,
     },
     time::SampleTime,
 };
+use soundscape_sound::Quality;
 
 use crate::{
     approach::Approach,
-    branch::{changes_at, play},
+    branch::changes_at,
     fade::Fade,
     history::{Beginning, History, Late, OpenError, Place, SAVE_EVERY, SNAPSHOT_EVERY, Save},
     message::{
@@ -21,6 +22,7 @@ use crate::{
         SeekChoice, SeekProgress, Update,
     },
     plan::Plan,
+    playback::{Playback, written_at},
     replay::Replay,
     settings::{self, Action, Settings},
 };
@@ -40,11 +42,11 @@ const SHORT_FADE: u64 = SECOND;
 /// [updates](Self::take_updates) and the [saves](Self::take_saves).
 #[derive(Debug)]
 pub struct Session {
-    /// It has not been given the changes logged for its next block yet.
-    engine: Engine,
+    /// Its music has not been given the changes logged for its next block yet.
+    playback: Playback,
     history: History,
-    /// The sound of an opened timeline, until it is ready to be heard.
-    opening: Option<Approach>,
+    /// An opened timeline, until it is ready to be heard.
+    opening: Option<Opening>,
     seek: Option<Seek>,
     fade: Option<Fade>,
     plan: Plan,
@@ -56,6 +58,14 @@ pub struct Session {
     shown: Shown,
     updates: Vec<Update>,
     saves: Vec<Save>,
+}
+
+/// The sound of an opened timeline on its way to where that goes on.
+#[derive(Debug)]
+struct Opening {
+    approach: Approach,
+    /// The music as far as it will be written then. What the listener does before applies from there.
+    music: Composition,
 }
 
 /// A seek that has not moved playback yet.
@@ -102,7 +112,8 @@ impl Session {
     #[must_use]
     pub fn new(seed: u32, controls: Controls, scene: Option<String>, saving: bool) -> Self {
         let history = History::new(Beginning { seed, controls }, scene);
-        let mut session = Self::with(Engine::new(seed, controls), history, saving);
+        let playback = Playback::Ready(Composition::new(seed, controls).into());
+        let mut session = Self::with(playback, history, saving);
         session.keep_history();
         session.tell();
         session
@@ -118,18 +129,19 @@ impl Session {
     /// When the history is damaged.
     pub fn open(history: &[u8]) -> Result<Self, OpenError> {
         let (history, position) = History::read(history)?;
-        let opening = Approach::new(&history.current, position);
+        let approach = Approach::new(&history.current, position, Quality::Live);
+        let music = approach.written();
         // It plays nothing, but knows the music at this moment.
-        let silent = Engine::resume(history.current.music_before(position).clone(), Rate::CLOCK);
+        let silent = Playback::Ready(history.current.music_before(position).clone().into());
         let mut session = Self::with(silent, history, true);
-        session.opening = Some(opening);
+        session.opening = Some(Opening { approach, music });
         session.tell();
         Ok(session)
     }
 
-    fn with(engine: Engine, history: History, saving: bool) -> Self {
-        let time = engine.time();
-        let controls = engine.steering().set().controls;
+    fn with(playback: Playback, history: History, saving: bool) -> Self {
+        let time = playback.time();
+        let controls = playback.music().steering().set().controls;
         let end = history.current.end;
         Self {
             updates: vec![
@@ -141,7 +153,7 @@ impl Session {
                     dropped: false,
                 },
             ],
-            engine,
+            playback,
             history,
             opening: None,
             seek: None,
@@ -166,19 +178,28 @@ impl Session {
     /// The moment that the next block starts at.
     #[must_use]
     pub const fn time(&self) -> SampleTime {
-        self.engine.time()
+        self.playback.time()
     }
 
-    /// The music where playback is, before the changes that take effect with the next block.
+    /// The music, before the changes that take effect with its next block. It is a block ahead of
+    /// what is [played](Self::time), except at the beginning.
     #[must_use]
     pub const fn composition(&self) -> &Composition {
-        self.engine.composition()
+        match &self.opening {
+            Some(opening) => &opening.music,
+            None => self.playback.music(),
+        }
     }
 
-    /// The engine's steering, with the changes that take effect with the next block.
+    /// The moment from which the music follows what the listener does.
+    const fn next_change(&self) -> SampleTime {
+        self.composition().time()
+    }
+
+    /// The steering of the music, with the changes that take effect with its next block.
     fn steering(&self) -> Steering {
-        let time = self.time();
-        let mut steering = self.engine.steering().clone();
+        let time = self.next_change();
+        let mut steering = self.composition().steering().clone();
         for logged in changes_at(&self.history.current.log, time) {
             let applied = steering.apply(logged.change, time);
             applied.expect("only valid changes are logged");
@@ -186,20 +207,21 @@ impl Session {
         steering
     }
 
-    /// The settings for the next block.
+    /// The settings for the next block of the music.
     fn settings(&self) -> Settings {
         self.settings_of(self.steering().set())
     }
 
     fn settings_of(&self, set: &Setting) -> Settings {
-        let scene = self.history.current.scene_at(self.time());
+        let scene = self.history.current.scene_at(self.next_change());
         Settings {
             set: *set,
             scene: scene.map(str::to_owned),
         }
     }
 
-    /// Carries out a command. A control change takes effect in the next block.
+    /// Carries out a command. A control change takes effect in the next block of the
+    /// [music](Self::composition).
     ///
     /// # Errors
     ///
@@ -223,7 +245,7 @@ impl Session {
                 let steering = self.steering();
                 let before = steering.before_scene_change();
                 let set = *before.ok_or(CommandError::NoSceneChange)?;
-                let scene = self.history.current.scene_before(self.time());
+                let scene = self.history.current.scene_before(self.next_change());
                 let scene = scene.map(str::to_owned);
                 self.act(Action::Scene(Settings { set, scene }));
             }
@@ -243,7 +265,7 @@ impl Session {
 
     /// Sets where the music goes from how it is now.
     fn head(&mut self, course: fn(Moment) -> Course) -> Result<(), CommandError> {
-        let moment = self.engine.moment().ok_or(CommandError::NotBegun)?;
+        let moment = self.composition().moment().ok_or(CommandError::NotBegun)?;
         self.act(Action::Course(course(moment)));
         Ok(())
     }
@@ -274,7 +296,7 @@ impl Session {
             let begun = scenes.filter(|mark| mark.time == time).cloned();
             self.updates.extend(begun.map(Update::SceneMark));
         }
-        play(&mut self.engine, &self.history.current.log);
+        self.playback.play(&self.history.current.log, Quality::Live);
         if is_new {
             self.record(time);
         }
@@ -286,11 +308,11 @@ impl Session {
         self.frame += BLOCK as u64;
         match &mut self.fade {
             Some(fade) => {
-                if !fade.mix(self.engine.output(), &mut self.output) {
+                if !fade.mix(self.playback.output(), &mut self.output) {
                     self.fade = None;
                 }
             }
-            None => self.output.clone_from(self.engine.output()),
+            None => self.output.clone_from(self.playback.output()),
         }
         self.tell();
         &self.output
@@ -299,12 +321,13 @@ impl Session {
     /// Adds the block that was just played to the recorded timeline.
     fn record(&mut self, time: SampleTime) {
         let branch = &mut self.history.current;
-        branch.end = self.engine.time();
-        branch.events.extend_from_slice(self.engine.events());
-        let events = self.engine.events().iter().copied();
+        branch.end = self.playback.time();
+        let events = self.playback.events();
+        branch.events.extend_from_slice(events);
+        let events = events.iter().copied();
         self.updates.extend(events.map(Update::Event));
         if time.0.is_multiple_of(SECOND) {
-            let level = |element| (self.engine.level(element) * 1000.0).round() as u16;
+            let level = |element| (self.playback.music().level(element) * 1000.0).round() as u16;
             let levels = Levels {
                 time,
                 levels: Element::ALL.map(level),
@@ -315,22 +338,22 @@ impl Session {
     }
 
     fn keep_history(&mut self) {
-        let time = self.time();
-        let kept = &self.history.current.snapshots;
-        let is_new =
-            time == self.history.current.end && kept.last().map(Composition::time) != Some(time);
-        if is_new && time.0.is_multiple_of(SNAPSHOT_EVERY) {
+        let music = self.playback.music();
+        let kept = self.history.current.snapshots.last();
+        let is_new = kept.is_none_or(|last| last.time() < music.time());
+        if is_new && music.time().0.is_multiple_of(SNAPSHOT_EVERY) {
             let target = self.seek.as_ref().map(|seek| seek.approach.target());
-            let music = self.engine.composition().clone();
-            self.history.keep(music, target);
+            self.history.keep(music.clone(), target);
         }
+        let time = self.time();
         if self.saving && time.0.is_multiple_of(SAVE_EVERY) {
             let settings = settings::portable(&self.settings().set.controls);
             self.saves.push(self.history.save(time, settings));
         }
     }
 
-    /// Does a small part of what can wait, well under a millisecond of work.
+    /// Does a small part of what can wait. That is well under a millisecond of work, except when a
+    /// seek begins to play or the notes ahead are planned, which take a few.
     pub fn work(&mut self) -> Work {
         let work = self.next_step();
         self.tell();
@@ -351,8 +374,8 @@ impl Session {
             return Work::More;
         }
         if let Some(opening) = &mut self.opening {
-            if !opening.has_arrived() {
-                opening.step();
+            if !opening.approach.has_arrived() {
+                opening.approach.step();
                 return Work::More;
             }
             self.begin_opened();
@@ -377,7 +400,7 @@ impl Session {
     /// Lets an opened timeline be heard, if it is not yet.
     fn begin_opened(&mut self) {
         if let Some(opening) = self.opening.take() {
-            (self.engine, _) = opening.finish();
+            self.playback = opening.approach.arrive();
             // The sound was in full swing.
             self.fade = Some(Fade::new(None, LONG_FADE));
         }
@@ -385,7 +408,7 @@ impl Session {
 
     fn renew_plan(&mut self) {
         let branch = &self.history.current;
-        let news = self.plan.renew(&self.engine, &branch.log, branch.end);
+        let news = self.plan.renew(&self.playback, &branch.log, branch.end);
         self.updates.extend(news);
     }
 
@@ -405,10 +428,23 @@ impl Session {
         mem::take(&mut self.saves)
     }
 
-    /// Prepares an engine at a moment of the timeline as shown, for an export.
+    /// Prepares the sound at a moment of the timeline as shown, for an export.
     #[must_use]
     pub fn approach(&self, time: SampleTime) -> Approach {
-        Approach::new(&self.history.current, self.reachable(time))
+        Approach::new(&self.history.current, self.reachable(time), Quality::File)
+    }
+
+    /// The same for an export that begins in silence.
+    #[must_use]
+    pub fn approach_from_silence(&self, time: SampleTime) -> Approach {
+        Approach::from_silence(&self.history.current, self.reachable(time), Quality::File)
+    }
+
+    /// What went wrong in the sound since somebody asked last, in words for a developer. Without a
+    /// mistake in the program nothing does.
+    #[must_use = "it is told only once"]
+    pub fn take_faults(&mut self) -> Vec<String> {
+        self.playback.take_faults()
     }
 
     /// Where the recorded part of the timeline as shown ends.
@@ -449,10 +485,10 @@ impl Session {
     fn seek(&mut self, to: SampleTime, hidden: bool) {
         let target = self.reachable(to);
         let branch = &self.history.current;
-        let changes = branch.changes_after(target.min(self.time()));
+        let changes = branch.changes_after(written_at(target.min(self.time())));
         self.seek = Some(Seek {
             place: Place::Current,
-            approach: Approach::new(branch, target),
+            approach: Approach::new(branch, target, Quality::Live),
             choice: (hidden || !changes).then_some(SeekChoice::ReplayChanges),
             unasked: hidden && changes,
             touched: Vec::new(),
@@ -469,7 +505,7 @@ impl Session {
         };
         self.seek = Some(Seek {
             place,
-            approach: Approach::new(branch, origin.time),
+            approach: Approach::new(branch, origin.time, Quality::Live),
             choice: Some(SeekChoice::ReplayChanges),
             unasked: false,
             touched: Vec::new(),
@@ -498,7 +534,7 @@ impl Session {
     }
 
     /// Whether everything is ready for playback to move. A fade ends first, so that never more
-    /// than two engines are heard.
+    /// than two moments are heard at once.
     fn can_move(&self) -> bool {
         let ready = |seek: &Seek| seek.choice.is_some() && seek.approach.has_arrived();
         self.fade.is_none() && self.seek.as_ref().is_some_and(ready)
@@ -509,15 +545,15 @@ impl Session {
         let Some(seek) = self.seek.take() else {
             return;
         };
-        let (engine, _) = seek.approach.finish();
+        let playback = seek.approach.arrive();
         if !self.plan.is_valid() {
             // The page goes on showing what comes after the recorded timeline.
             self.renew_plan();
         }
         let (from, settings) = (self.time(), self.settings());
-        let old = mem::replace(&mut self.engine, engine);
+        let old = mem::replace(&mut self.playback, playback);
         if !dropped {
-            self.fade = Some(Fade::new(Some(Box::new(old)), seek.fade));
+            self.fade = Some(Fade::new(Some(old), seek.fade));
         }
         self.history.go_to(seek.place, from, settings.clone());
         self.plan.invalidate();
@@ -573,15 +609,28 @@ impl Session {
 
     fn set(&mut self, change: Change) {
         self.depart();
-        let time = self.time();
+        let time = self.next_change();
         self.history.current.set(time, change);
+        self.follow_log();
+    }
+
+    /// Takes up what was logged for the next block of the music.
+    fn follow_log(&mut self) {
         self.plan.invalidate();
+        // On its way, a seek has that block written with the log of before if it goes there.
+        let time = self.next_change();
+        if let Some(seek) = &mut self.seek
+            && seek.place == Place::Current
+            && seek.approach.target() == time
+        {
+            seek.approach = Approach::new(&self.history.current, time, Quality::Live);
+        }
     }
 
     /// Changes everything to these settings at once and replays nothing more.
     fn settle(&mut self, settings: Settings) {
         self.depart();
-        let time = self.time();
+        let time = self.next_change();
         self.history.current.clear_from(time, |_| false);
         let changes = settings::changes(self.steering().set(), &settings.set, Change::Set);
         let is_other_scene = self.history.current.scene_at(time) != settings.scene.as_deref();
@@ -594,18 +643,19 @@ impl Session {
         // While playback is paused, a scene change can replace another one that has not begun. What
         // the listener has set besides stays, in case this one is cancelled.
         let keeps = |change: &Change| !matches!(change, Change::Glide(_));
-        self.history.current.clear_from(self.time(), keeps);
+        let time = self.next_change();
+        self.history.current.clear_from(time, keeps);
         let changes = settings::changes(self.steering().set(), &settings.set, Change::Glide);
         // A scene can also change to itself, after the listener has changed some of its controls.
-        let begins = !changes.is_empty()
-            || self.history.current.scene_at(self.time()) != settings.scene.as_deref();
+        let begins =
+            !changes.is_empty() || self.history.current.scene_at(time) != settings.scene.as_deref();
         self.enter(changes, begins, settings.scene);
     }
 
-    /// Logs changes for the next block, and the scene if it begins with them. Nothing is logged for
-    /// a later one.
+    /// Logs changes for the next block of the music, and the scene if it begins with them. Nothing
+    /// is logged for a later one.
     fn enter(&mut self, changes: Vec<Change>, begins: bool, scene: Option<String>) {
-        let time = self.time();
+        let time = self.next_change();
         let branch = &mut self.history.current;
         let changes = changes.into_iter();
         branch
@@ -614,12 +664,12 @@ impl Session {
         if begins {
             branch.scenes.push(SceneMark { time, name: scene });
         }
-        self.plan.invalidate();
+        self.follow_log();
     }
 
     /// Starts a branch here, if this is on the recorded timeline.
     fn depart(&mut self) {
-        let time = self.time();
+        let time = self.next_change();
         if !self.history.depart(time) {
             return;
         }
@@ -665,7 +715,7 @@ impl Session {
             let [before, now] = [shown, temperature].map(|reading| reading.now.thousandths());
             shown.holds_until != temperature.holds_until
                 || before.abs_diff(now) >= STEP
-                || before != now && self.time().0.is_multiple_of(SECOND)
+                || before != now && self.next_change().0.is_multiple_of(SECOND)
         })
     }
 
@@ -686,7 +736,7 @@ impl Session {
             self.shown.scene = Some(scene.clone());
             self.updates.push(Update::Scene(scene));
         }
-        let temperature = steering.temperature(self.time());
+        let temperature = steering.temperature(self.next_change());
         if self.is_news(temperature) {
             self.shown.temperature = Some(temperature);
             self.updates.push(Update::Temperature(temperature));

@@ -43,21 +43,20 @@ fn assert_goes_on(host: &mut Host, what: &str) {
         earliest(host)
     );
 
-    let recipe = host.session.replay();
-    let mut music = Composition::new(recipe.seed, bells());
-    for logged in recipe.changes.iter().filter(|logged| logged.time < now) {
-        music.advance(logged.time, &mut Vec::new());
-        music.apply(logged.change).expect("a valid change");
+    let music = host.session.composition();
+    let recipe = host.session.replay_ahead();
+    let written = music.time();
+    let mut again = Composition::new(recipe.seed, bells());
+    for logged in recipe.changes.iter().filter(|logged| logged.time < written) {
+        again.advance(logged.time, &mut Vec::new());
+        again.apply(logged.change).expect("a valid change");
     }
-    music.advance(now, &mut Vec::new());
-    assert!(
-        stored(&music) == stored(host.session.composition()),
-        "{what}: the music"
-    );
+    again.advance(written, &mut Vec::new());
+    assert!(stored(&again) == stored(music), "{what}: the music");
 
     for time in [SampleTime(0), now] {
-        let (engine, _) = host.session.approach(time).finish();
-        assert!(engine.time() <= now, "{what}: an export from {time:?}");
+        let music = host.session.approach(time).finish().music;
+        assert!(music.time() <= now, "{what}: an export from {time:?}");
     }
 }
 

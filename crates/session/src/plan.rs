@@ -1,11 +1,9 @@
-use soundscape_engine::{
-    Composition, Engine,
-    audio::{BLOCK, SAMPLE_RATE},
-    event::TimedEvent,
-    time::SampleTime,
-};
+use soundscape_engine::{Composition, audio::SAMPLE_RATE, event::TimedEvent, time::SampleTime};
 
-use crate::message::{LoggedChange, Update};
+use crate::{
+    message::{LoggedChange, Update},
+    playback::Playback,
+};
 
 /// How far ahead the page sees notes.
 const AHEAD: u64 = 15 * SAMPLE_RATE as u64;
@@ -43,18 +41,17 @@ impl Plan {
         self.preview.is_some()
     }
 
-    /// Plans again from the engine's next block. Returns what is news to the page.
+    /// Plans again from the next block of playback. Returns what is news to the page.
     pub(crate) fn renew(
         &mut self,
-        engine: &Engine,
+        playback: &Playback,
         log: &[LoggedChange],
         recorded: SampleTime,
     ) -> Option<Update> {
-        let now = engine.time();
-        let end = now + AHEAD;
-        let mut preview = engine.composition().clone();
-        let mut events = Vec::new();
-        write(&mut preview, log, now, end, &mut events);
+        let end = playback.time() + AHEAD;
+        let mut preview = playback.music().clone();
+        let mut events: Vec<_> = playback.coming().copied().collect();
+        write(&mut preview, log, end, &mut events);
         self.preview = Some(preview);
 
         let known = |timed: &&TimedEvent| {
@@ -71,12 +68,12 @@ impl Plan {
         self.add(events, end, changed)
     }
 
-    /// Plans as far ahead again after the engine has played a block.
+    /// Plans as far ahead again after a block was played.
     pub(crate) fn extend(&mut self, now: SampleTime, log: &[LoggedChange]) -> Option<Update> {
         let preview = self.preview.as_mut()?;
         let end = now + AHEAD;
         let mut events = Vec::new();
-        write(preview, log, now + (AHEAD - BLOCK as u64), end, &mut events);
+        write(preview, log, end, &mut events);
         self.events.retain(|timed| timed.time >= now);
         self.add(events, end, false)
     }
@@ -97,15 +94,14 @@ impl Plan {
     }
 }
 
-/// Writes the music from one moment to another, with the changes logged for that time.
+/// Writes the music on to a moment, with the changes logged for that time.
 fn write(
     music: &mut Composition,
     log: &[LoggedChange],
-    from: SampleTime,
     to: SampleTime,
     events: &mut Vec<TimedEvent>,
 ) {
-    let first = log.partition_point(|logged| logged.time < from);
+    let first = log.partition_point(|logged| logged.time < music.time());
     for logged in log[first..].iter().take_while(|logged| logged.time < to) {
         music.advance(logged.time, events);
         music

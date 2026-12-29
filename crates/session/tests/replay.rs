@@ -2,9 +2,10 @@
 
 mod common;
 
-use common::{Host, SEED, brightness, level, play_block, sparse, tempo};
-use soundscape_engine::{Engine, element::Element, event::TimedEvent, scenes::Scene};
+use common::{Host, SEED, brightness, level, performer_of, play_block, set_at, sparse, tempo};
+use soundscape_engine::{Composition, element::Element, event::TimedEvent, scenes::Scene};
 use soundscape_session::{Command, LoggedChange, Replay, SceneMark, SeekChoice, Update};
+use soundscape_sound::Quality;
 
 fn change_scene(name: &str) -> Command {
     Command::ChangeScene {
@@ -74,11 +75,12 @@ fn replay_gives_the_same_music_after_everything_a_listener_can_do() {
     }
     assert_eq!((replay.seed, controls), (SEED, sparse()));
     let changes: Vec<_> = replay.changes.iter().map(|l| (l.time, l.change)).collect();
-    let mut engine = Engine::new(replay.seed, controls);
+    let beginning = Composition::new(replay.seed, controls);
+    let mut performer = performer_of(beginning, &changes, Quality::Live);
     let mut again = Vec::new();
     let mut sound = Vec::new();
-    while engine.time() < replay.length {
-        let (block, events) = play_block(&mut engine, &changes);
+    while performer.time() < replay.length {
+        let (block, events) = play_block(&mut performer, &changes);
         again.extend(events);
         sound.push(block);
     }
@@ -106,7 +108,7 @@ fn replay_leaves_out_what_was_not_played() {
     // They lead on to what comes next.
     let ahead = host.session.replay_ahead();
     assert_eq!((ahead.length, ahead.scenes.len()), (replay.length, 2));
-    let waiting = |logged: &LoggedChange| logged.time == replay.length;
+    let waiting = |logged: &LoggedChange| logged.time == set_at(10);
     assert!(ahead.changes.len() > 1 && ahead.changes.iter().all(waiting));
 
     // Changes that wait to be replayed after a seek are still to come.

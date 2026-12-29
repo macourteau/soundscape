@@ -1,6 +1,6 @@
-//! The same stretch from the graph that is to replace the engine.
+//! The same stretch from the graph.
 
-use soundscape_sound::Performer;
+use soundscape_sound::{Performer, Quality};
 
 use super::*;
 
@@ -173,7 +173,7 @@ fn a_stretch_shorter_than_what_is_written_ahead_has_its_own_end() {
     let render = |changes: Vec<LoggedChange>| {
         let music = Composition::new(5, Scene::Everyday.controls());
         let direct = |music: &mut Composition| direct(&changes, end, music);
-        let performer = Performer::resume(music.clone(), rate, direct);
+        let performer = Performer::resume(music.clone(), rate, Quality::File, direct);
         let contents = Contents {
             stems: false,
             ..EVERYTHING

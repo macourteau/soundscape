@@ -12,6 +12,10 @@ The music of a timeline without its sound: what the listener has set, where the 
 
 One of the kinds of sound a listener can turn up or down: noise, tuned noise, drone, pads, bass, bells, leads, percussion. **Not:** an instrument, which is one way of making an element's sound.
 
+## Graph
+
+The nodes that make the sound, and what leads from one to the next. **Not:** a picture of data.
+
 ## Harmonic plan
 
 The current chord, the next chord and the times at which they change, shared by every melodic element.
@@ -19,6 +23,14 @@ The current chord, the next chord and the times at which they change, shared by 
 ## Instrument
 
 A synthesis method with a profile (envelope, harmonics, motion, effect sends) that turns notes into sound.
+
+## Node
+
+One part of the graph, with inputs and outputs: an instrument, an effect or a mix.
+
+## Performer
+
+What turns the events and controls of the composer into notes, curves and edits for the graph. **Not:** the composer, which decides the notes.
 
 ## Replay file
 
@@ -46,7 +58,7 @@ A 48,000th of a second, the unit in which all times are counted. **Not:** a samp
 
 ## Track
 
-One running instrument with its own effects. An element has two tracks while one instrument replaces another. **Not:** a MIDI track, which holds all the notes of one element.
+A node with one running instrument, and the gain behind it. An element has two tracks while one instrument replaces another. **Not:** a MIDI track, which holds all the notes of one element.
 
 ## Transport
 

@@ -86,9 +86,25 @@ fn export_with(
     manner: Manner,
     contents: Contents,
 ) -> Memory {
+    finish(started(engine, changes, END, manner, contents))
+}
+
+/// An export that begins where the engine is.
+fn started(
+    engine: Engine,
+    changes: Vec<LoggedChange>,
+    end: SampleTime,
+    manner: Manner,
+    contents: Contents,
+) -> Export<Engine, Memory> {
+    let music = engine.composition().clone();
+    let engine = match manner {
+        Manner::AsHeard => engine,
+        Manner::FinishedPiece => engine.from_silence(),
+    };
     let storage = Memory::default();
-    let export = Export::of_engine(engine, changes, END, manner, contents, storage);
-    finish(export.expect("new files"))
+    let export = Export::new(engine, music, changes, end, manner, contents, storage);
+    export.expect("new files")
 }
 
 fn finish(mut export: Export<impl Player, Memory>) -> Memory {
@@ -302,10 +318,8 @@ fn end_is_rounded_up_to_a_whole_block() {
         midi: false,
     };
     let (engine, end) = (usual(), SampleTime(START * SECOND + 1));
-    let storage = Memory::default();
-    let manner = Manner::AsHeard;
-    let export = Export::of_engine(engine, Vec::new(), end, manner, contents, storage);
-    let storage = finish(export.expect("a new file"));
+    let export = started(engine, Vec::new(), end, Manner::AsHeard, contents);
+    let storage = finish(export);
     assert_eq!(storage.names(), ["mix.wav"]);
     assert_eq!(samples(&storage, "mix.wav").len(), 2 * BLOCK);
 }

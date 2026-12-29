@@ -111,6 +111,7 @@ impl LiveSession {
             right.copy_from_slice(&block.right);
         }
         chunk.copy_from(&self.chunk);
+        warn_of(self.session.take_faults());
         Ok(())
     }
 
@@ -187,6 +188,13 @@ impl SaveRecord {
     #[must_use]
     pub fn settings(&self) -> JsValue {
         self.settings.clone()
+    }
+}
+
+/// Tells the developer what went wrong in the sound. Playback goes on.
+fn warn_of(faults: Vec<String>) {
+    for fault in faults {
+        warn(&format!("Something is missing in the sound: {fault}"));
     }
 }
 

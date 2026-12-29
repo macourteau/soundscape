@@ -33,7 +33,7 @@ Soundscape's own instruments become one node type around the code they have toda
 
 **Seeking.** History holds the state of the composer, not of the sound. For a seek, the music starts again some seconds before the target and plays silently up to it. Notes, chords and instruments are the same as before. Drone and pads start their held notes again, so they swell differently. In the trial everything else was close to the original after 10 silent seconds, except the long echo, which needs 40.
 
-**Quality.** Tonemill's nodes read from a profile how much to spend on fidelity. The page plays with a profile of Soundscape's own: the faster way where a node has two, oversampling of at most 4 times, and rest for nodes below -100 dB. Files are made with Tonemill's _render_ profile, on the page and on the command line. The profile does little for the page's speed until Tonemill's reverb reads it too and has a lighter way.
+**Quality.** Tonemill's nodes read from a profile how much to spend on fidelity. The page plays with a profile of Soundscape's own: the faster way where a node has two, oversampling of at most twice the rate, and rest for nodes below -100 dB. Files are made with Tonemill's _render_ profile, on the page and on the command line. The page's reverb has 16 echo lines and that of files 32. With these savings the page takes about half the time that files take.
 
 ### Structure
 
@@ -186,7 +186,7 @@ Step 3 can begin beside step 2. Step 5 can begin as soon as the buses of step 4 
 
 ## Open
 
-- **How much of the size can be saved.** The program would grow from 0.8 MB to about 2 MB, or from 0.3 to 0.7 MB as it is sent. A smaller core is Tonemill's work.
+- **How much of the size can be saved.** With the graph, the page's program takes 2.9 MB instead of 0.84, or 0.83 MB instead of 0.28 as it is sent. The names of its functions, which make reports of errors readable, are 0.33 MB of that, or 0.04. A smaller core is Tonemill's work.
 
 ## Out of scope
 

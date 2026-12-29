@@ -7,15 +7,15 @@ use std::{
 
 use js_sys::Float32Array;
 use soundscape_engine::{
-    Engine,
     audio::{BLOCK, StereoBlock},
     time::SampleTime,
 };
 use soundscape_export::{Contents, Export, Manner, Recording, Storage};
 use soundscape_session::Approach;
+use soundscape_sound::Performer;
 use wasm_bindgen::prelude::*;
 
-use crate::{LiveSession, to_js};
+use crate::{LiveSession, to_js, warn_of};
 
 #[wasm_bindgen(typescript_custom_section)]
 const FOLDER: &str = "
@@ -135,8 +135,8 @@ pub struct StretchExport {
 
 enum Stage {
     /// On the way to the start of the stretch.
-    Approaching(Approach, Folder),
-    Rendering(Box<Export<Engine, Folder>>),
+    Approaching(Box<Approach>, Folder),
+    Rendering(Box<Export<Performer, Folder>>),
     Over,
 }
 
@@ -157,21 +157,28 @@ impl LiveSession {
         manner: SaveManner,
         folder: Folder,
     ) -> Result<StretchExport, JsError> {
-        let approach = self.session.approach(SampleTime(from as u64));
+        let from = SampleTime(from as u64);
+        let is_midi = matches!(format, SaveFormat::Midi);
+        let manner = match manner {
+            SaveManner::FinishedPiece => Manner::FinishedPiece,
+            _ => Manner::AsHeard,
+        };
+        // Notes need no sound before them.
+        let approach = if is_midi || manner == Manner::FinishedPiece {
+            self.session.approach_from_silence(from)
+        } else {
+            self.session.approach(from)
+        };
         let start = approach.target();
         let end = SampleTime(to as u64).min(self.session.recorded_end());
         if end <= start {
             return Err(JsError::new("nothing was played there"));
         }
-        let is_midi = matches!(format, SaveFormat::Midi);
         Ok(StretchExport {
-            stage: Stage::Approaching(approach, folder),
+            stage: Stage::Approaching(Box::new(approach), folder),
             start,
             end,
-            manner: match manner {
-                SaveManner::FinishedPiece => Manner::FinishedPiece,
-                _ => Manner::AsHeard,
-            },
+            manner,
             contents: Contents {
                 mix: !is_midi,
                 stems: false,
@@ -227,9 +234,8 @@ impl StretchExport {
                 Stage::Approaching(approach, folder)
             }
             Stage::Approaching(approach, folder) => {
-                let (engine, changes) = approach.finish();
                 let (end, manner, contents) = (self.end, self.manner, self.contents);
-                let export = Export::of_engine(engine, changes, end, manner, contents, folder)?;
+                let export = Export::of_session(*approach, end, manner, contents, folder)?;
                 Stage::Rendering(Box::new(export))
             }
             Stage::Rendering(mut export) if !export.is_done() => {
@@ -237,7 +243,7 @@ impl StretchExport {
                 Stage::Rendering(export)
             }
             Stage::Rendering(export) => {
-                export.finish()?;
+                warn_of(export.finish()?.faults);
                 Stage::Over
             }
             Stage::Over => Stage::Over,

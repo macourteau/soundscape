@@ -28,21 +28,21 @@ use crate::{
     graph::Tap,
     own::{self, OwnInstrument},
     player::{Player, STEP},
+    quality::Quality,
 };
 
 /// Rates that differ in all that matters: the lowest, a common one that is not that of the clock, the
 /// clock's and the highest.
 pub(crate) const RATES: [u32; 4] = [8_000, 44_100, 48_000, 192_000];
 
-/// The quality that a listener gets at a rate. The page has only the rate of the clock, and plays in
-/// one that is about twice as fast as that of files.
+/// The quality that a listener gets at a rate. The page has only the rate of the clock.
 pub(crate) fn quality(rate: Rate) -> Profile {
-    if rate == Rate::CLOCK {
-        let draft = Profile::draft();
-        draft.with_oversampling(2).expect("a power of two")
+    let quality = if rate == Rate::CLOCK {
+        Quality::Live
     } else {
-        Profile::render()
-    }
+        Quality::File
+    };
+    quality.profile()
 }
 
 /// The cases of a test with the rates to try them at: all at that of the clock, and the first at every

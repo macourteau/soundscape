@@ -21,6 +21,7 @@ use crate::{
     graph::{self, Tap},
     own::OwnInstrument,
     player::{Player, STEP},
+    quality::Quality,
 };
 
 /// Plays a timeline block by block: a [`Composition`] writes the music, and a graph of nodes plays
@@ -60,13 +61,14 @@ impl Performer {
     pub fn resume(
         composition: Composition,
         rate: Rate,
+        quality: Quality,
         direct: impl FnMut(&mut Composition),
     ) -> Self {
-        let profile = Profile::render();
+        let profile = quality.profile();
         Self::with_types(composition, rate, &[], graph::types, profile, direct)
     }
 
-    /// The same for somebody who also wants to hear every [`stem`](Self::stem) and the
+    /// The same for files, for somebody who also wants to hear every [`stem`](Self::stem) and the
     /// [`mix`](Self::mix).
     ///
     /// # Panics
@@ -79,7 +81,7 @@ impl Performer {
         direct: impl FnMut(&mut Composition),
     ) -> Self {
         let taps: Vec<_> = Tap::stems().map(Tap::Stem).chain([Tap::Mix]).collect();
-        let profile = Profile::render();
+        let profile = Quality::File.profile();
         Self::with_types(composition, rate, &taps, graph::types, profile, direct)
     }
 
@@ -211,6 +213,11 @@ impl Performer {
     #[must_use]
     pub fn events(&self) -> &[TimedEvent] {
         &self.events
+    }
+
+    /// Those that are written and belong to later blocks, in order.
+    pub fn coming(&self) -> impl Iterator<Item = &TimedEvent> {
+        self.coming.iter()
     }
 
     /// What went wrong since somebody asked last, in words for a developer. Without a mistake in the

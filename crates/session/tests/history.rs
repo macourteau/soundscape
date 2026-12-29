@@ -2,9 +2,12 @@
 
 mod common;
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
-use common::{FADED, Host, SECOND, brightness, level, seconds, sparse, tempo};
+use common::{
+    FADED, Host, SECOND, brightness, level, music_at, performer_of, play_block, play_until,
+    seconds, set_at, sparse, stored, tempo,
+};
 use soundscape_engine::{
     audio::StereoBlock,
     element::Element,
@@ -14,19 +17,23 @@ use soundscape_engine::{
     time::SampleTime,
 };
 use soundscape_session::{Command, CommandError, SeekChoice, Session, Timeline, Update, Work};
+use soundscape_sound::Quality;
 
 /// Two minutes of music. The drone goes off at 30 seconds.
-static PLAYED: LazyLock<Host> = LazyLock::new(|| {
-    let mut host = Host::new(sparse());
-    host.play(30);
-    host.set(level(Element::Drone, 0));
-    host.play(90);
-    host
-});
+fn played() -> MutexGuard<'static, Host> {
+    static PLAYED: LazyLock<Mutex<Host>> = LazyLock::new(|| {
+        let mut host = Host::new(sparse());
+        host.play(30);
+        host.set(level(Element::Drone, 0));
+        host.play(90);
+        host.into()
+    });
+    PLAYED.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// What changed in them.
 fn changes() -> [(SampleTime, ControlChange); 1] {
-    [(seconds(30), level(Element::Drone, 0))]
+    [(set_at(30), level(Element::Drone, 0))]
 }
 
 fn timeline(host: &Host) -> Timeline {
@@ -46,11 +53,11 @@ fn events(host: &Host) -> Vec<TimedEvent> {
 
 #[test]
 fn opened_timeline_goes_on_with_the_same_music_and_can_be_sought() {
-    let mut opened = PLAYED.reopen();
+    let mut opened = played().reopen();
     assert_eq!(opened.session.time(), seconds(120));
     let recorded = timeline(&opened);
     assert_eq!(recorded.end, seconds(120));
-    assert_eq!(recorded.events, events(&PLAYED));
+    assert_eq!(recorded.events, events(&played()));
     assert_eq!((recorded.changes.len(), recorded.levels.len()), (1, 120));
 
     opened.play(FADED);
@@ -66,9 +73,11 @@ fn opened_timeline_goes_on_with_the_same_music_and_can_be_sought() {
 
 #[test]
 fn opened_timeline_fades_in_once_its_sound_is_prepared() {
-    let mut opened = PLAYED.reopen();
-    // The same sound without the fade.
-    let (mut engine, _) = opened.session.approach(seconds(120)).finish();
+    let mut opened = played().reopen();
+    // The same sound without the fade. It is prepared from 10 seconds before.
+    let music = music_at(sparse(), &changes(), seconds(110));
+    let performer = performer_of(music, &changes(), Quality::Live);
+    let mut performer = play_until(performer, &changes(), seconds(120));
     let mut steps = 0;
     while opened.step() == Work::More {
         steps += 1;
@@ -78,7 +87,7 @@ fn opened_timeline_fades_in_once_its_sound_is_prepared() {
     assert_eq!(opened.step(), Work::Done, "it says once that it is ready");
 
     let heard = opened.play(FADED + 1);
-    let whole: Vec<_> = heard.iter().map(|_| engine.render().clone()).collect();
+    let whole: Vec<_> = heard.iter().map(|_| performer.render().clone()).collect();
     let share = |second: usize| {
         let peak = |blocks: &[StereoBlock]| {
             let blocks = &blocks[second * SECOND / 2..][..SECOND / 4];
@@ -93,12 +102,12 @@ fn opened_timeline_fades_in_once_its_sound_is_prepared() {
     assert_eq!(heard[FADED * SECOND..], whole[FADED * SECOND..]);
 
     // Whoever does not wait gets the same.
-    assert_eq!(PLAYED.reopen().play_blocks(SECOND), heard[..SECOND]);
+    assert_eq!(played().reopen().play_blocks(SECOND), heard[..SECOND]);
 }
 
 #[test]
 fn listener_can_act_before_an_opened_timeline_is_ready() {
-    let mut opened = PLAYED.reopen();
+    let mut opened = played().reopen();
     opened.step();
     opened.set(brightness(900));
     opened.seek(70);
@@ -107,7 +116,7 @@ fn listener_can_act_before_an_opened_timeline_is_ready() {
     opened.choose(SeekChoice::ReplayChanges);
     opened.play(FADED);
     assert_eq!(opened.session.time(), seconds(74));
-    let all = [changes()[0], (seconds(120), brightness(900))];
+    let all = [changes()[0], (set_at(120), brightness(900))];
     opened.assert_plays_like(sparse(), &all, 10);
 }
 
@@ -128,27 +137,27 @@ fn seek_is_still_open_to_return_and_choice_after_opening() {
     opened.tell(Command::Return);
     opened.work();
     opened.play(2 * FADED);
-    opened.assert_plays_like(sparse(), &[(seconds(40), tempo(90))], 3);
+    opened.assert_plays_like(sparse(), &[(set_at(40), tempo(90))], 3);
 
     chosen.choose(SeekChoice::RestoreEarlier);
     chosen.play(FADED);
     let changes = [
-        (seconds(38), brightness(900)),
-        (seconds(40), tempo(90)),
-        (seconds(60), tempo(60)),
+        (set_at(38), brightness(900)),
+        (set_at(40), tempo(90)),
+        (set_at(60), tempo(60)),
     ];
     chosen.assert_plays_like(sparse(), &changes, 3);
 }
 
 #[test]
 fn damaged_save_is_refused() {
-    let save = PLAYED.saved.clone().expect("a save");
+    let save = played().saved.clone().expect("a save");
     assert!(Session::open(&save.history[..save.history.len() / 2]).is_err());
 }
 
 #[test]
 fn nothing_is_saved_once_that_has_failed() {
-    let mut host = PLAYED.reopen();
+    let mut host = played().reopen();
     host.session.stop_saving();
     host.play(61);
     assert!(host.saved.is_none());
@@ -161,7 +170,7 @@ fn nothing_is_saved_once_that_has_failed() {
 #[test]
 fn settings_are_saved_as_changes_that_another_build_can_apply() {
     let mut other = Host::new(sparse());
-    let save = PLAYED.saved.clone().expect("a save");
+    let save = played().saved.clone().expect("a save");
     for change in save.settings {
         other.set(change);
     }
@@ -173,7 +182,7 @@ fn settings_are_saved_as_changes_that_another_build_can_apply() {
         };
         host.updates.iter().any(changes)
     };
-    assert!(controls(&PLAYED) && controls(&other));
+    assert!(controls(&played()) && controls(&other));
 }
 
 #[test]
@@ -254,7 +263,7 @@ fn invalid_command_changes_nothing() {
 }
 
 #[test]
-fn engine_for_an_export_follows_the_timeline_as_shown() {
+fn export_follows_the_timeline_as_shown() {
     let mut host = Host::new(sparse());
     host.play(12);
     host.set(level(Element::Drone, 0));
@@ -266,19 +275,29 @@ fn engine_for_an_export_follows_the_timeline_as_shown() {
     host.play(20);
 
     // An export that begins with a change has it too.
-    let (_, changes) = host.session.approach(seconds(12)).finish();
+    let changes = host.session.approach(set_at(12)).finish().changes;
     let times: Vec<_> = changes.iter().map(|logged| logged.time).collect();
-    assert_eq!(times, [seconds(12)]);
+    assert_eq!(times, [set_at(12)]);
 
-    let (mut engine, changes) = host.session.approach(seconds(5)).finish();
-    let changes: Vec<_> = changes.iter().map(|c| (c.time, c.change)).collect();
-    let shown = [(seconds(12), Change::Set(level(Element::Drone, 0)))];
-    let mut expected = common::engine_at(sparse(), &shown, seconds(5));
+    let arrival = host.session.approach(seconds(5)).finish();
+    let changes: Vec<_> = arrival.changes.iter().map(|c| (c.time, c.change)).collect();
+    let shown = [(set_at(12), Change::Set(level(Element::Drone, 0)))];
     assert_eq!(changes, shown);
+    let music = music_at(sparse(), &shown, seconds(5));
+    assert!(stored(&arrival.music) == stored(&music));
+    let silent = host.session.approach_from_silence(seconds(5)).finish();
+    assert!(silent.performer.is_none(), "nothing sounds before it");
+    assert!(stored(&silent.music) == stored(&music));
+
+    // Files get the better sound, also of what leads up to them.
+    let beginning = music_at(sparse(), &shown, seconds(0));
+    let expected = performer_of(beginning, &shown, Quality::File);
+    let mut expected = play_until(expected, &shown, seconds(5));
+    let mut performer = arrival.performer.expect("something comes before it");
     for _ in 0..20 * SECOND {
         assert_eq!(
-            common::play_block(&mut engine, &changes),
-            common::play_block(&mut expected, &shown)
+            play_block(&mut performer, &changes),
+            play_block(&mut expected, &shown)
         );
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "soundscape-session"
-description = "Plays the engine and carries out the listener's commands"
+description = "Plays the music and carries out the listener's commands"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -14,6 +14,7 @@ typescript = ["dep:tsify", "dep:wasm-bindgen", "soundscape-engine/typescript"]
 postcard.workspace = true
 serde.workspace = true
 soundscape-engine.workspace = true
+soundscape-sound.workspace = true
 thiserror.workspace = true
 tsify = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }

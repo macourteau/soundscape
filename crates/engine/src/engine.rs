@@ -6,7 +6,7 @@ use crate::{
     dsp::WAVES,
     element::Element,
     event::TimedEvent,
-    mixer::{BusId, Mixer, wander},
+    mixer::{BusId, Mixer},
     player::Player,
     playing::Playing,
     scenes::{Change, ControlError, Controls, Moment, Steering},
@@ -112,12 +112,7 @@ impl Engine {
     /// to 1.
     #[must_use]
     pub fn level(&self, element: Element) -> f32 {
-        wander(
-            self.steering().current(self.time()).levels[element],
-            element,
-            self.composition.chance(),
-            self.time(),
-        )
+        self.composition.level(element)
     }
 
     /// Applies a change from the next block on.

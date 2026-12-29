@@ -23,6 +23,7 @@ mod mixer;
 mod own;
 mod performer;
 mod player;
+mod quality;
 mod reverb;
 mod sends;
 #[cfg(test)]
@@ -31,3 +32,4 @@ mod usual;
 mod yielding;
 
 pub use performer::Performer;
+pub use quality::Quality;

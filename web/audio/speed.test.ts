@@ -8,10 +8,11 @@ const CHUNK = 1024;
 
 /**
  * How many times faster than playback the engine has to be. The design asks for 8 times on a
- * development machine slowed 4 times, so for 32 times without that. Other tests at the same time
- * would slow the engine down, so `npm test` runs this one after them.
+ * development machine slowed 4 times, so for 32 times without that. The machines of CI are little
+ * more than half as fast. Other tests at the same time would slow the engine down, so
+ * `npm test` runs this one after them.
  */
-const ENOUGH = 32;
+const ENOUGH = process.env.CI ? 16 : 32;
 
 test('the engine is fast enough, also for the slowest seek', { timeout: 300_000 }, () => {
   initSync({ module: readFileSync(new URL('./wasm/soundscape_wasm_bg.wasm', import.meta.url)) });
