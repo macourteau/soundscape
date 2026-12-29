@@ -52,7 +52,6 @@ export const SILENCE: SessionState = {
 
 /** The state after some news. */
 export function follow(state: SessionState, news: News): SessionState {
-  if (news === 'seekFailed') return { ...state, seek: undefined };
   if ('answered' in news) return withoutWish(state, news.answered);
   if ('controls' in news) {
     const confirmed = state.confirmed

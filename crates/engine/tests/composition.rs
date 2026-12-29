@@ -45,9 +45,9 @@ fn assert_goes_on(mut original: Composition, blocks: usize, is_listening: bool) 
             copy.apply(change).expect("a valid change");
         }
         if block == next {
-            let state = postcard::to_allocvec(&copy).expect("a state that can be written");
-            largest = largest.max(state.len());
-            copy = postcard::from_bytes(&state).expect("a readable state");
+            let stored = postcard::to_allocvec(&copy).expect("music can be stored");
+            largest = largest.max(stored.len());
+            copy = postcard::from_bytes(&stored).expect("readable music");
             let time = original.time();
             let in_force = original.playing().events(time);
             assert_eq!(copy.playing().events(time), in_force, "block {block}");

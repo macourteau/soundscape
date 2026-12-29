@@ -410,11 +410,4 @@ mod tests {
             assert!(heard.peak() < 4.0, "{decay}");
         }
     }
-
-    #[test]
-    fn stays_within_its_share_of_a_snapshot() {
-        let reverb = Reverb::new(LONG_DECAY);
-        let bytes = postcard::to_allocvec(&reverb).expect("the reverb can be written");
-        assert!(bytes.len() < 260_000, "{}", bytes.len());
-    }
 }

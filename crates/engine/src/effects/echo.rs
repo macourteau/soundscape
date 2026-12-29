@@ -11,7 +11,7 @@ use crate::{
 };
 
 /// The most frames between two repeats: one beat at the slowest tempo, which is 2 seconds. The
-/// memory runs at half rate, because it takes much of a snapshot and the echo is dark anyway.
+/// memory runs at half rate, because the echo is dark anyway.
 const LONGEST: usize = 60_000 * HALF_RATE as usize / Tempo::MIN.milli_bpm() as usize;
 
 /// Step of the low-pass stages: each repeat loses what lies above about 2.5 kHz.

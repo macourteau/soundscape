@@ -270,29 +270,6 @@ fn engine_at(seed: u32, controls: Controls, time: u64) -> Engine {
 }
 
 #[test]
-fn long_repeats_continue_exactly_from_a_snapshot_taken_before_them() {
-    let (seed, phrase) = &*EXAMPLE;
-    println!("seed {seed}: {phrase:?}");
-    let last = phrase.notes.iter().map(|note| note.end).max();
-    let between = last.expect("a note") + SECOND / 2;
-    let first_repeat = phrase.opened + u64::from(phrase.repeats.delay);
-    let mut original = engine_at(*seed, everyday(), between);
-    let mut copy = Engine::restore(&original.snapshot()).expect("a readable snapshot");
-    let mut loudest: f32 = 0.0;
-    while original.time().0 < first_repeat + 8 * SECOND {
-        assert!(
-            original.time().0 >= first_repeat || loudest <= 1e-6,
-            "too early"
-        );
-        assert_eq!(original.render(), copy.render());
-        assert_eq!(original.events(), copy.events());
-        assert_eq!(original.stem(BusId::LongEcho), copy.stem(BusId::LongEcho));
-        loudest = loudest.max(original.stem(BusId::LongEcho).peak());
-    }
-    assert!(loudest > 1e-3, "{loudest}");
-}
-
-#[test]
 fn long_repeats_come_back_from_the_music_alone() {
     let (seed, phrase) = example(3);
     println!("seed {seed}: {phrase:?}");

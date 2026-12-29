@@ -1,7 +1,5 @@
 use std::sync::LazyLock;
 
-use serde::{Deserialize, Serialize};
-
 use crate::{
     audio::{Rate, StereoBlock},
     composition::Composition,
@@ -16,7 +14,7 @@ use crate::{
 };
 
 /// Produces a timeline block by block: a [`Composition`] writes the music, and a mixer plays it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Engine {
     composition: Composition,
     mixer: Mixer,
@@ -138,8 +136,7 @@ impl Engine {
 
     /// Produces the next block. Its parts can be read until the next call.
     ///
-    /// Only the first call allocates memory. That includes the first one after an engine was
-    /// restored or cloned.
+    /// Only the first call allocates memory. That includes the first one after an engine was cloned.
     pub fn render(&mut self) -> &StereoBlock {
         let block = self.composition.write();
         self.mixer
@@ -194,57 +191,12 @@ impl Engine {
     pub fn stem(&self, id: BusId) -> &StereoBlock {
         self.mixer.stem(id)
     }
-
-    /// Copies the complete state, between blocks.
-    ///
-    /// # Panics
-    ///
-    /// Never in practice: the state consists of types that can always be written.
-    #[must_use]
-    pub fn snapshot(&self) -> Snapshot {
-        Snapshot(postcard::to_allocvec(self).expect("the engine state can always be written"))
-    }
-
-    /// Creates an engine that continues exactly where the snapshot was taken.
-    ///
-    /// # Errors
-    ///
-    /// When the snapshot is damaged.
-    pub fn restore(snapshot: &Snapshot) -> Result<Self, SnapshotError> {
-        prepare();
-        Ok(postcard::from_bytes(&snapshot.0)?)
-    }
 }
 
 /// Computes what all engines share, which allocates memory. Nothing may do so while playing.
 fn prepare() {
     LazyLock::force(&WAVES);
 }
-
-/// A complete copy of an engine's state at one moment, from which it continues exactly.
-///
-/// Only the build that took it can restore it: it holds the state as it is, without a version.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Snapshot(Vec<u8>);
-
-impl Snapshot {
-    /// The snapshot in the form it is stored in.
-    #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-
-    /// A snapshot that was stored as bytes.
-    #[must_use]
-    pub const fn from_bytes(bytes: Vec<u8>) -> Self {
-        Self(bytes)
-    }
-}
-
-/// A snapshot could not be read.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the snapshot is damaged: {0}")]
-pub struct SnapshotError(#[from] postcard::Error);
 
 #[cfg(test)]
 mod tests {
@@ -347,15 +299,6 @@ mod tests {
         assert_eq!(events.len(), held);
         let release = |e: &TimedEvent| e.time == time && matches!(e.event, Event::NoteOff { .. });
         assert!(events.iter().all(release));
-    }
-
-    #[test]
-    fn snapshot_keeps_an_ending() {
-        let mut engine = part_way();
-        engine.ring_out();
-        let mut restored = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
-        assert_eq!(play(&mut restored, SECOND), play(&mut engine, SECOND));
-        assert_eq!(restored.output(), engine.output());
     }
 
     #[test]

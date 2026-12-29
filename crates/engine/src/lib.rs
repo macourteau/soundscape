@@ -32,7 +32,7 @@ pub mod time;
 mod transport;
 
 pub use composition::{Composition, WrittenBlock};
-pub use engine::{Engine, Snapshot, SnapshotError};
+pub use engine::Engine;
 pub use music::Music;
 pub use playing::Playing;
 pub use transport::Transport;

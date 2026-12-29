@@ -36,7 +36,7 @@ fn written_and_read(replay: &Replay) -> Replay {
 #[test]
 fn replay_gives_the_same_music_after_everything_a_listener_can_do() {
     let mut host = Host::new(sparse());
-    host.play(10);
+    let first = host.play(10);
     for step in 1..50 {
         host.set(brightness(10 * step));
         host.play_blocks(3);
@@ -56,12 +56,11 @@ fn replay_gives_the_same_music_after_everything_a_listener_can_do() {
     host.set(level(Element::Drone, 300));
     host.play(40);
 
-    let mut opened = Host::of(host.storage.open());
-    opened.storage = host.storage.clone();
+    let mut opened = host.reopen();
     opened.play(4);
     opened.tell(change_scene("Mine"));
     opened.play(8);
-    let last = opened.play(20);
+    opened.play(20);
 
     let replay = written_and_read(&opened.session.replay());
     assert!(replay.changes.len() > 50);
@@ -84,7 +83,7 @@ fn replay_gives_the_same_music_after_everything_a_listener_can_do() {
         sound.push(block);
     }
     assert_eq!(again, events(&opened));
-    assert!(sound.ends_with(&last));
+    assert!(sound.starts_with(&first));
 }
 
 #[test]

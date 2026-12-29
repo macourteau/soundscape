@@ -75,8 +75,18 @@ test('a stretch is downloaded as sound and as notes, and the timeline as a repla
   await expectNoGaps(page);
 });
 
+/** Makes the page play the same piece every time, so that how sudden its sounds are is no accident. */
+async function fixPiece(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const random = crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues = (array) =>
+      array instanceof Uint32Array ? array.fill(1) : random(array);
+  });
+}
+
 test('a recording holds what was heard, across a pause and with a jump', async ({ page }) => {
   test.setTimeout(90_000);
+  await fixPiece(page);
   await page.goto(REAL_PAGE);
   await button(page, 'Record').click();
   await expect(page.getByText('Recording what you hear.')).toBeVisible();
@@ -142,8 +152,8 @@ test('playback has no gap while a stretch is saved, a recording runs and a seek 
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
   await button(page, 'Record').click();
-  // The last snapshot in storage is at 3 minutes. Just before it, nearly all of the minute since the
-  // one before has to be played, which is the most that any seek needs.
+  // A seek begins at a snapshot at least 10 seconds before its target, and there is one every 10
+  // seconds. Just before 3 minutes, that makes nearly 20 seconds to be played.
   await played(page, 3);
   const done = download(page, async () => {
     await saveStretch(page, 'As a finished piece', 'Audio');

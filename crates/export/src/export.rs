@@ -32,7 +32,7 @@ const LONGEST_RING_OUT: u64 = 180 * SECOND;
 /// How a stretch begins and ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Manner {
-    /// Exactly what played, with a short fade at each end. In MIDI, a note already sounding starts
+    /// The notes and tails that were heard, with a short fade at each end. In MIDI, a note already sounding starts
     /// with the file, and one still sounding at the end stops there.
     AsHeard,
     /// Starts from silence, with long notes started again. At the end every note is released, no

@@ -374,10 +374,7 @@ mod tests {
                 engine.apply(on).expect("a valid change");
             }
             let heard = reductions(&mut engine, 2);
-            // What is known of a bus so far is in the snapshot.
-            let mut restored = Engine::restore(&engine.snapshot()).expect("a valid snapshot");
             let after = reductions(&mut engine, AFTER);
-            assert_eq!(after[..5 * SECOND], reductions(&mut restored, 5));
 
             let usual = mean(&after[AFTER / 2 * SECOND..]);
             let first = mean(&[&heard[..], &after[..3 * SECOND]].concat()) - usual;

@@ -1,112 +1,66 @@
-use std::collections::BTreeMap;
-
-use soundscape_engine::{Engine, Snapshot, time::SampleTime};
+use soundscape_engine::{
+    Composition, Engine,
+    audio::{Rate, SAMPLE_RATE},
+    echo::LongEcho,
+    event::Event,
+    time::SampleTime,
+};
 
 use crate::{
-    branch::{Branch, Kept, SnapshotId, play},
+    branch::{Branch, play},
     message::LoggedChange,
 };
 
-/// Snapshots at hand.
-pub(crate) type Memory = BTreeMap<SnapshotId, Snapshot>;
+const SECOND: u64 = SAMPLE_RATE as u64;
+
+/// How long an engine plays silently, at least, before it is heard. By then nearly everything
+/// sounds as it did; only long held notes swell in their own way.
+const LEAD: u64 = 10 * SECOND;
+
+/// The same while the long echo repeats a phrase. Its last repeat comes up to 32 seconds after the
+/// note, which has to be played for it.
+pub(crate) const LONGEST_LEAD: u64 = 40 * SECOND;
 
 /// An engine on its way to a moment of the history.
 ///
-/// It starts from the last snapshot before that moment and plays silently up to it. The session
-/// carries out one small step at a time, so that live playback can go first.
+/// It begins some time before that moment, from the music alone, and plays silently up to it. The
+/// session carries out one small step at a time, so that live playback can go first.
 #[derive(Debug)]
 pub struct Approach {
+    from: SampleTime,
     target: SampleTime,
     log: Vec<LoggedChange>,
-    /// Snapshots to start from. The last one is the best.
-    candidates: Vec<Kept>,
-    stage: Stage,
-}
-
-#[derive(Debug)]
-enum Stage {
-    Starting,
-    Loading(SnapshotId),
-    Playing {
-        from: SampleTime,
-        engine: Box<Engine>,
-    },
-}
-
-/// What a step of an [`Approach`] led to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    /// There is more to do.
-    More,
-    /// This snapshot has to be read from storage and given to [`Approach::supply`].
-    Load(SnapshotId),
-    /// Nothing can be done before the snapshot arrives.
-    Waiting,
-    /// The engine is there.
-    Arrived,
-    /// No snapshot could be read.
-    Lost,
+    engine: Box<Engine>,
 }
 
 impl Approach {
+    /// Sets out to a moment that the branch [reaches](Branch::start).
     pub(crate) fn new(branch: &Branch, target: SampleTime) -> Self {
-        let candidates = branch.snapshots.iter().copied();
+        // A phrase that begins between this moment and the target needs no more than the usual lead,
+        // which begins even earlier.
+        let is_repeating = repeats(branch.music_before(target));
+        let lead = if is_repeating { LONGEST_LEAD } else { LEAD };
+        let start = SampleTime(target.0.saturating_sub(lead));
+        let engine = Engine::resume(branch.music_before(start).clone(), Rate::CLOCK);
         Self {
+            from: engine.time(),
             target,
             log: branch.log.clone(),
-            candidates: candidates.filter(|kept| kept.time <= target).collect(),
-            stage: Stage::Starting,
-        }
-    }
-
-    /// Does a small part of the work.
-    pub(crate) fn step(&mut self, memory: &Memory) -> Step {
-        match &mut self.stage {
-            Stage::Loading(_) => Step::Waiting,
-            Stage::Starting => {
-                let Some(best) = self.candidates.pop() else {
-                    return Step::Lost;
-                };
-                if let Some(snapshot) = memory.get(&best.id) {
-                    self.start(snapshot);
-                    return Step::More;
-                }
-                self.stage = Stage::Loading(best.id);
-                Step::Load(best.id)
-            }
-            Stage::Playing { engine, .. } => {
-                if engine.time() < self.target {
-                    play(engine, &self.log);
-                }
-                if engine.time() < self.target {
-                    Step::More
-                } else {
-                    Step::Arrived
-                }
-            }
-        }
-    }
-
-    /// Hands over a snapshot that was asked for, or nothing if it cannot be read. An earlier one
-    /// is used then. Returns false if the one that was asked for is missing or damaged.
-    pub fn supply(&mut self, id: SnapshotId, snapshot: Option<&Snapshot>) -> bool {
-        if !matches!(self.stage, Stage::Loading(wanted) if wanted == id) {
-            return true;
-        }
-        self.stage = Stage::Starting;
-        snapshot.is_some_and(|snapshot| self.start(snapshot))
-    }
-
-    /// Starts from this snapshot, unless it is damaged. Returns whether it did.
-    fn start(&mut self, snapshot: &Snapshot) -> bool {
-        let Ok(engine) = Engine::restore(snapshot) else {
-            return false;
-        };
-        self.stage = Stage::Playing {
-            from: engine.time(),
             engine: Box::new(engine),
-        };
-        true
+        }
+    }
+
+    /// Plays the next block silently, unless the engine has arrived.
+    pub fn step(&mut self) {
+        if !self.has_arrived() {
+            play(&mut self.engine, &self.log);
+        }
+    }
+
+    /// Whether the engine is at the moment it goes to.
+    #[must_use]
+    pub fn has_arrived(&self) -> bool {
+        self.engine.time() >= self.target
     }
 
     /// The moment it goes to, the start of a block.
@@ -115,38 +69,27 @@ impl Approach {
         self.target
     }
 
-    pub(crate) const fn is_loading(&self) -> bool {
-        matches!(self.stage, Stage::Loading(_))
-    }
-
     /// How much of the way is done, in percent.
     pub(crate) fn percent(&self) -> u8 {
-        match &self.stage {
-            Stage::Playing { from, engine } => {
-                let (done, whole) = (engine.time() - *from, self.target - *from);
-                (done * 100).checked_div(whole).unwrap_or(100) as u8
-            }
-            Stage::Starting | Stage::Loading(_) => 0,
-        }
+        let (done, whole) = (self.engine.time() - self.from, self.target - self.from);
+        (done * 100).checked_div(whole).unwrap_or(100) as u8
     }
 
-    /// The engine, once it has arrived.
+    /// Goes whatever is left of the way at once. Returns the engine and the control changes that
+    /// follow from there on.
     #[must_use]
-    pub fn engine(&self) -> Option<&Engine> {
-        match &self.stage {
-            Stage::Playing { engine, .. } if engine.time() == self.target => Some(engine),
-            _ => None,
+    pub fn finish(mut self) -> (Engine, Vec<LoggedChange>) {
+        while !self.has_arrived() {
+            self.step();
         }
-    }
-
-    /// The engine once it has arrived, and the control changes that follow from there on.
-    #[must_use]
-    pub fn finish(mut self) -> Option<(Engine, Vec<LoggedChange>)> {
-        self.engine()?;
-        let Stage::Playing { engine, .. } = self.stage else {
-            return None;
-        };
         self.log.retain(|logged| logged.time >= self.target);
-        Some((*engine, self.log))
+        (*self.engine, self.log)
     }
+}
+
+/// Whether the long echo still has something to repeat.
+fn repeats(music: &Composition) -> bool {
+    let in_force = music.playing().events(music.time());
+    let opens = |event| matches!(event, Event::LongEcho(LongEcho::Opens { .. }));
+    in_force.into_iter().any(|timed| opens(timed.event))
 }

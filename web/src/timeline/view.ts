@@ -118,7 +118,7 @@ export class TimelineView {
       keeping.stretch.subscribe(redraw),
       keeping.recording.subscribe(redraw),
       model.onHeard((news) => {
-        if (news !== 'seekFailed' && 'moved' in news) this.#depart();
+        if ('moved' in news) this.#depart();
       }),
       this.#followDensity(),
     ];

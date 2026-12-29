@@ -21,7 +21,6 @@ async function prepare(): Promise<void> {
   const storage = await TimelineStorage.open();
   const session = new LiveSession(1, [], true);
   const chunk = new Float32Array(2 * CHUNK_FRAMES);
-  let replace = true;
   for (let frame = 0; frame < MINUTES * FRAMES_PER_MINUTE + CHUNK_FRAMES; frame += CHUNK_FRAMES) {
     // A worker that is busy outlives its page for a while, and keeps the storage from the next one.
     // Live playback lets go of it at once, because it works in short steps.
@@ -32,8 +31,7 @@ async function prepare(): Promise<void> {
     session.render(chunk);
     session.takeUpdates();
     for (let save; (save = session.takeSave());) {
-      await storage.write(build, save, replace);
-      replace = false;
+      await storage.write(build, save);
       report({ minutes: Math.floor(frame / FRAMES_PER_MINUTE), done: false });
     }
   }

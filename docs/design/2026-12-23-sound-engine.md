@@ -5,14 +5,14 @@
 
 ## Problem
 
-The [feature set](../feature-set.md) needs endless generated music that plays for hours in a hidden tab, can return to any moment of the last hour exactly, and can be exported afterwards. GitHub Pages cannot send the headers that shared memory between threads needs.
+The [feature set](../feature-set.md) needs endless generated music that plays for hours in a hidden tab, can return to any moment of the last hour, and can be exported afterwards. GitHub Pages cannot send the headers that shared memory between threads needs.
 
-**Goals.** One engine for browser and command line, exact replay, and instruments and effects that can be added without touching the rest.
+**Goals.** One engine for browser and command line, the same music at every return, and instruments and effects that can be added without touching the rest.
 
 **Done when**
 
 - The command line renders any scene to a mix, stems and MIDI.
-- Playback continued from any snapshot is identical to uninterrupted playback in the same build, including notes and tails that began before it.
+- Playback continued from any moment of the history has the same notes as uninterrupted playback in the same build, in a sound that may swell differently.
 - The browser and command line play the same notes and sound the same. Their samples may differ inaudibly.
 - An hour plays in a hidden tab without a gap in Chrome. Automated tests play without gaps in Chromium, Firefox and WebKit.
 - The engine runs at least 8 times faster than real time on the development machine slowed 4 times, standing in for an older laptop.
@@ -75,8 +75,8 @@ A scene lists the instruments that it allows for every element, also for one tha
 | Boundary | Contract |
 | --- | --- |
 | Composer to mixer | Events carry exact times. The composer knows whether an element is switched on, so that the drone and bass can share the low range and bells and leads can take turns. It never sees levels, so moving a slider changes no notes. |
-| Instrument | Receives notes, harmony and profile values. Its whole state is part of the snapshot, and it allocates no memory while playing. |
-| Effect | Stereo in, stereo out. Receives tempo and harmony, with the same state and memory rules. |
+| Instrument | Receives notes, harmony and profile values. It allocates no memory while playing. Its state is in no history. |
+| Effect | Stereo in, stereo out. Receives tempo and harmony. The same holds for its memory and state. |
 | Page to session | One command per listener action in the feature set. An invalid command is refused with a reason and changes nothing. |
 | Session to page | Notes, planned notes for the next 15 seconds (sent again when a control changes them), chords, element levels, control values, current temperature, the seek question, progress and errors. |
 | Session to player | Audio blocks in order. If none is ready, the player outputs silence and reports the gap. |
@@ -104,15 +104,15 @@ The master makes the mix 6 dB louder just before its limiter. The built-in scene
 
 ### History
 
-Snapshots are taken every 10 seconds and kept in memory for 5 minutes. One a minute is also saved in browser storage with the log up to that point, and kept for an hour. Both cover the current branch and the one before it. If storage is unavailable, seeking reaches back 5 minutes and the page says so.
+A snapshot is the composer's state at one moment, from which the same music continues. It holds nothing of the sound, and takes about 3 KB in memory and 1 KB in storage. One is taken every 10 seconds and kept for an hour, for the current branch and the one before it. With two full branches, everything in the memory of the engine's Worker takes about 20 MB. Once a minute the history is saved in browser storage, in place of what was there, which is up to 0.6 MB. If storage is unavailable, seeking reaches back an hour as well, but the timeline is gone once the page is closed, and the page says so.
 
-A snapshot is about 1 MB and never more than 1.5 MB, so history takes up to 90 MB of memory and 180 MB of storage. The largest combination of instruments and effects must fit that limit, which tests check; it is what bounds long delays in effect slots. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 32, four bars, in mono at a low sample rate. At the target speed the slowest seek takes about 9 seconds, and most take under 2.
+The size of a snapshot limits nothing. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 32, four bars, in mono at a low sample rate.
 
-A reopened page continues from its saved timeline. If the engine has been updated since, exact replay is impossible: the page keeps the scene and settings and starts a new timeline.
+Reopening the page is a seek to the moment that was saved last. Its silent run happens while the page is already there. If the listener presses play before it is over, the sound fades in as soon as it is. The page says that it is being prepared if that takes longer than 0.4 seconds. If the engine has been updated since, it could not read the history: the page keeps the scene and settings and starts a new timeline.
 
 ## Critical procedures
 
-**Exact replay** (protects seeking, recording and export).
+**The same music each time** (protects seeking, recording and export).
 
 - Every musical decision is computed from the seed, element, time slot and purpose, never from a running random sequence. Moving one slider therefore does not reshuffle other elements.
 - Musical decisions use whole-number arithmetic, so small rounding differences between processors never change a note.
@@ -120,18 +120,18 @@ A reopened page continues from its saved timeline. If the engine has been update
 
 **Seeking** (protects the promise that each choice sounds as labelled).
 
-1. Fix the target when the listener asks, and keep playing.
+1. Fix the target when the listener asks, and keep playing. What leads there is kept until playback has moved, even if the answer takes longer than the hour reaches back.
 2. If a control changed between the target and now, or a logged change is still waiting to be replayed, obtain a choice: from the listener, or "Replay my changes" when the tab is hidden.
-3. Restore the last snapshot before the target.
-4. Run silently to the target, then fade over at most 4 seconds. For "Keep current settings", controls glide to today's values during that fade, and the instruments they exclude are released.
+3. Take the last snapshot at least 10 seconds before the target, or 40 if the long echo was still repeating at the last one before the target. If the music is younger than that, start at its beginning. An engine goes on from there out of silence: held notes start again, and an instrument that was turning into another one goes on with it.
+4. Run silently to the target, with the logged changes, then fade over at most 4 seconds. For "Keep current settings", controls glide to today's values during that fade, and the instruments they exclude are released. The silent run lasts 10 to 20 seconds, or up to 50 for the long echo. At the target speed that takes up to 2.5 seconds, or 6.3. Drone, pads and tuned noise swell in their own way afterwards. Everything else sounds as before.
 5. If playback is paused, do all of this but stay paused at the target.
 6. After a hidden-tab seek, offer the other two choices until playback catches up with the point the seek started from. A late choice takes effect where playback is, without another jump. It uses the settings saved at the seek or at the target, except for controls changed since.
 
 Each seek starts at most one new branch, so "Return to where I was" keeps working. It starts at the first departure from the log: the second or third choice, or a control changed during replay. A control change keeps the remaining logged changes, except those for that control.
 
-An export renders the timeline as shown, which is always one branch. "As heard" continues from a snapshot. "As a finished piece" takes only the state of the music from it: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice, except that the notes of a finished piece end where they are released. A live recording captures what was heard, jumps included. A replay file holds the seed, the first settings, the whole control log of the timeline shown and the engine's version; the command line renders it again from the beginning.
+An export renders the timeline as shown, which is always one branch. "As heard" goes to its start like a seek, so it has the notes and tails that were heard. "As a finished piece" begins there from silence: empty effects, long notes started again, and at the end no new notes until the output is nearly silent. Stems and MIDI follow the same choice, except that the notes of a finished piece end where they are released. A live recording captures what was heard, jumps included. A replay file holds the seed, the first settings, the whole control log of the timeline shown and the engine's version; the command line renders it again from the beginning.
 
-**Saving** (protects against a crash leaving a snapshot without its log). A snapshot and its log are written in one storage transaction.
+**Saving** (protects against a crash leaving a snapshot without its log). Snapshots and logs are one record, which is written as a whole or not at all.
 
 ## Decisions
 
@@ -141,8 +141,8 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Buses with a destination and sends, set in a table | Routing the listener can change | Any bus can feed another, with a known order and state size. Feedback stays inside effects such as the echo |
 | Low cuts on the element's bus | In the profile of each instrument | The composer decides how low an element plays, whatever its instrument. A change of instrument leaves the filter alone, so it cannot click |
 | Listening effects hear the same block | The block before | A delay of 3 ms is audible in a kick. The order of the buses is fixed anyway, and no known use needs a loop |
-| Reverb and echo shared by default | One per track | A second of stereo delay adds 375 KB to every snapshot |
-| Snapshots plus control log | Keeping the audio | An hour of audio needs 1.4 GB and cannot be continued differently |
+| Reverb and echo shared by default | One per track | One shared effect saves computing time |
+| Snapshots of the composer plus control log | Copies of the whole engine; keeping the audio | The owner accepts that held notes swell differently after a seek. A copy of the engine takes 1 MB, so an hour of them has to stay in storage. An hour of audio needs 1.4 GB and cannot be continued differently |
 | "Keep current settings" takes effect at the target | Applying it 30 seconds earlier | Every branch then replays exactly, and one procedure serves all three choices. Echoes of the old settings fade within seconds. |
 
 ## Test plan
@@ -151,7 +151,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | --- | --- | --- |
 | `engine/composer` | Shared harmony, register ownership, note fit with the next chord, key and mode permissions, change spacing, temperature leaving note count and tempo alone, at least 80% of the pairs of an element connected in up to three steps, as a mean over the elements, and at least 40% for each element that a scene turns on | 90% |
 | `engine/instruments`, `engine/effects`, `engine/dsp` | Pitch, decay, silence after release, stability at extreme settings, equal loudness of the instruments of an element, even morphs, the difference between the two sides of a bridge, no allocation | 85% |
-| `engine/mixer`, `engine/scenes` | Track replacement, sends, the reduction of the glue at every level and what it does to other elements, listening effects aligned to the sample and without a loop, nothing below the low cut of an element, snapshot size, loudness of every scene, also at a low volume, the limiter at rest, and repeats that never weaken their note | 90% |
+| `engine/mixer`, `engine/scenes` | Track replacement, sends, the reduction of the glue at every level and what it does to other elements, listening effects aligned to the sample and without a loop, nothing below the low cut of an element, loudness of every scene, also at a low volume, the limiter at rest, and repeats that never weaken their note | 90% |
 | `session` | Branching, seek choices and late choices, invalid commands | 90% |
 | `export` | Valid files read back by an independent reader; both ways to save, with notes crossing either end | 85% |
 
@@ -159,13 +159,14 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 
 | Integration scenario | Proves |
 | --- | --- |
-| Restore at random moments, during instrument changes and after a second seek; compare samples | Exact replay |
+| Seek to random moments, while an instrument turns into another, during a phrase of the long echo, after a cancelled scene change and after a second seek; compare events, and the level of every stem | The same music, in nearly the same sound |
+| Reopen the page and press play at once, and after a while | Reopening |
 | Render the same session natively and in WASM; notes match exactly, audio within an inaudible difference | One engine everywhere |
 | Move each level; no notes change. Switch the bass off; the drone takes the low range | Composer and mixer are separate |
 | Change scene during an instrument change, then cancel; seek while paused | Scene changes, track limits, paused work |
 | Sum stems; compare with the mix before the master | Stems are complete |
 | Search random pieces for the faults that were heard: tones that trill, drop, cancel in the echo or vanish in mono, bass notes that pile up, a pumping output. Play the passages in which they were heard. The faults that remain have limits of their own in `faults/fuzz.rs`, with what they are and why they stay | No fault that was heard comes back |
-| Drive every page command in Chromium, Firefox and WebKit; close during a save; reopen after an engine update | Page, player and storage contracts |
+| Drive every page command in Chromium, Firefox and WebKit; close during a save; reopen after an engine update, also with the database of the first version | Page, player and storage contracts |
 | Run the slowest seek, an export and a recording together during live playback; the player reports no gap | Playback comes first |
 | Measure speed and slowest seek on every change | Performance targets |
 

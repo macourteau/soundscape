@@ -47,7 +47,7 @@ export class Keeping {
     this.#model = model;
     this.#kept = kept;
     model.onHeard((news) => {
-      if (news !== 'seekFailed' && 'moved' in news) {
+      if ('moved' in news) {
         this.#jump(news.moved.frame, news.moved.time / SAMPLE_RATE);
       }
     });

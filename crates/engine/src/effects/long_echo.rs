@@ -16,7 +16,7 @@ use crate::{
 /// Samples in one frame of the memory.
 const FRAME: usize = (SAMPLE_RATE / LOW_RATE) as usize;
 
-/// Frames of memory. In one channel and at a low rate, because a snapshot holds all of it.
+/// Frames of memory. In one channel and at a low rate, because it is long and the repeats are dark.
 const CAPACITY: usize = Repeats::REACH as usize / FRAME;
 
 /// Frames in which it falls silent when the repeats are no longer wanted.

@@ -2,8 +2,8 @@ use std::mem;
 
 use serde::Serialize;
 use soundscape_engine::{
-    Engine, Snapshot, SnapshotError,
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    Composition, Engine,
+    audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
     element::Element,
     scenes::{
         Change, ControlChange, Controls, Course, Moment, Scene, Setting, Steering, Temperature,
@@ -12,10 +12,10 @@ use soundscape_engine::{
 };
 
 use crate::{
-    approach::{Approach, Step},
-    branch::{SnapshotId, changes_at, play},
+    approach::Approach,
+    branch::{changes_at, play},
     fade::Fade,
-    history::{Beginning, History, Late, Place, SAVE_EVERY, SNAPSHOT_EVERY, Save},
+    history::{Beginning, History, Late, OpenError, Place, SAVE_EVERY, SNAPSHOT_EVERY, Save},
     message::{
         Command, CommandError, Levels, LoggedChange, Offer, Reach, SceneMark, SceneState,
         SeekChoice, SeekProgress, Update,
@@ -43,6 +43,8 @@ pub struct Session {
     /// It has not been given the changes logged for its next block yet.
     engine: Engine,
     history: History,
+    /// The sound of an opened timeline, until it is ready to be heard.
+    opening: Option<Approach>,
     seek: Option<Seek>,
     fade: Option<Fade>,
     plan: Plan,
@@ -89,21 +91,9 @@ pub enum Work {
     More,
     /// There is nothing to do.
     Done,
-    /// This snapshot has to be read from storage and given to [`Session::supply`].
-    Load(SnapshotId),
-    /// Playback has moved while it was paused. Audio that has not been heard yet must be dropped.
+    /// Playback has moved while it was paused, or an opened timeline is ready to be played. Audio
+    /// that has not been heard yet must be dropped.
     Moved,
-}
-
-/// A saved timeline could not be read.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum OpenError {
-    /// The history is damaged.
-    #[error("the saved history is damaged: {0}")]
-    History(#[from] postcard::Error),
-    /// The state is damaged.
-    #[error(transparent)]
-    Snapshot(#[from] SnapshotError),
 }
 
 impl Session {
@@ -118,18 +108,21 @@ impl Session {
         session
     }
 
-    /// Continues a timeline from what the same build saved: the history and the snapshot at its
-    /// position.
+    /// Continues a timeline from the history that the same build saved.
+    ///
+    /// Its sound has to be prepared, as for a seek. [`work`](Self::work) does that and says when
+    /// playback can begin. A block that is asked for earlier takes as long as the rest of it.
     ///
     /// # Errors
     ///
-    /// When either is damaged.
-    pub fn open(history: &[u8], position: &Snapshot) -> Result<Self, OpenError> {
-        let engine = Engine::restore(position)?;
-        let mut session = Self::with(engine, History::read(history)?, true);
-        // The sound was in full swing.
-        session.fade = Some(Fade::new(None, LONG_FADE));
-        session.history.prune();
+    /// When the history is damaged.
+    pub fn open(history: &[u8]) -> Result<Self, OpenError> {
+        let (history, position) = History::read(history)?;
+        let opening = Approach::new(&history.current, position);
+        // It plays nothing, but knows the music at this moment.
+        let silent = Engine::resume(history.current.music_before(position).clone(), Rate::CLOCK);
+        let mut session = Self::with(silent, history, true);
+        session.opening = Some(opening);
         session.tell();
         Ok(session)
     }
@@ -150,6 +143,7 @@ impl Session {
             ],
             engine,
             history,
+            opening: None,
             seek: None,
             fade: None,
             plan: Plan::from(end),
@@ -173,6 +167,12 @@ impl Session {
     #[must_use]
     pub const fn time(&self) -> SampleTime {
         self.engine.time()
+    }
+
+    /// The music where playback is, before the changes that take effect with the next block.
+    #[must_use]
+    pub const fn composition(&self) -> &Composition {
+        self.engine.composition()
     }
 
     /// The engine's steering, with the changes that take effect with the next block.
@@ -260,6 +260,7 @@ impl Session {
 
     /// Produces the next block of live playback.
     pub fn render(&mut self) -> &StereoBlock {
+        self.begin_opened();
         if self.can_move() {
             self.move_playback(false);
         }
@@ -317,13 +318,15 @@ impl Session {
         let time = self.time();
         let kept = &self.history.current.snapshots;
         let is_new =
-            time == self.history.current.end && kept.last().map(|kept| kept.time) != Some(time);
+            time == self.history.current.end && kept.last().map(Composition::time) != Some(time);
         if is_new && time.0.is_multiple_of(SNAPSHOT_EVERY) {
-            self.history.keep(self.engine.snapshot());
+            let target = self.seek.as_ref().map(|seek| seek.approach.target());
+            let music = self.engine.composition().clone();
+            self.history.keep(music, target);
         }
         if self.saving && time.0.is_multiple_of(SAVE_EVERY) {
             let settings = settings::portable(&self.settings().set.controls);
-            self.saves.extend(self.history.save(time, settings));
+            self.saves.push(self.history.save(time, settings));
         }
     }
 
@@ -337,11 +340,9 @@ impl Session {
     /// Whether [`work`](Self::work) has something to do.
     #[must_use]
     pub fn has_work(&self) -> bool {
-        let seeks = |seek: &Seek| {
-            !seek.approach.is_loading()
-                && (seek.approach.engine().is_none() || (self.paused && seek.choice.is_some()))
-        };
-        !self.plan.is_valid() || self.seek.as_ref().is_some_and(seeks)
+        let seeks =
+            |seek: &Seek| !seek.approach.has_arrived() || (self.paused && seek.choice.is_some());
+        !self.plan.is_valid() || self.opening.is_some() || self.seek.as_ref().is_some_and(seeks)
     }
 
     fn next_step(&mut self) -> Work {
@@ -349,24 +350,36 @@ impl Session {
             self.renew_plan();
             return Work::More;
         }
+        if let Some(opening) = &mut self.opening {
+            if !opening.has_arrived() {
+                opening.step();
+                return Work::More;
+            }
+            self.begin_opened();
+            return Work::Moved;
+        }
         let Some(seek) = &mut self.seek else {
             return Work::Done;
         };
-        match seek.approach.step(&self.history.memory) {
-            Step::More => Work::More,
-            Step::Load(id) => Work::Load(id),
-            Step::Lost => {
-                self.seek = None;
-                self.updates.push(Update::SeekFailed);
-                Work::Done
-            }
-            Step::Arrived if self.paused && seek.choice.is_some() => {
-                // Nobody hears the fade that may be going on.
-                self.fade = None;
-                self.move_playback(true);
-                Work::Moved
-            }
-            Step::Waiting | Step::Arrived => Work::Done,
+        if !seek.approach.has_arrived() {
+            seek.approach.step();
+            return Work::More;
+        }
+        if self.paused && seek.choice.is_some() {
+            // Nobody hears the fade that may be going on.
+            self.fade = None;
+            self.move_playback(true);
+            return Work::Moved;
+        }
+        Work::Done
+    }
+
+    /// Lets an opened timeline be heard, if it is not yet.
+    fn begin_opened(&mut self) {
+        if let Some(opening) = self.opening.take() {
+            (self.engine, _) = opening.finish();
+            // The sound was in full swing.
+            self.fade = Some(Fade::new(None, LONG_FADE));
         }
     }
 
@@ -376,22 +389,9 @@ impl Session {
         self.updates.extend(news);
     }
 
-    /// Hands over a snapshot from storage, or nothing if it cannot be read.
-    pub fn supply(&mut self, id: SnapshotId, snapshot: Option<&Snapshot>) {
-        let mut is_readable = snapshot.is_some();
-        if let Some(seek) = &mut self.seek {
-            is_readable &= seek.approach.supply(id, snapshot);
-        }
-        if !is_readable {
-            self.history.forget(id);
-        }
-        self.tell();
-    }
-
-    /// Tells the session that nothing more can be saved, or read from storage.
+    /// Tells the session that nothing more can be saved.
     pub fn stop_saving(&mut self) {
         self.saving = false;
-        self.history.forget_stored();
         self.tell();
     }
 
@@ -406,15 +406,9 @@ impl Session {
     }
 
     /// Prepares an engine at a moment of the timeline as shown, for an export.
-    /// [`step_towards`](Self::step_towards) does the work.
     #[must_use]
     pub fn approach(&self, time: SampleTime) -> Approach {
         Approach::new(&self.history.current, self.reachable(time))
-    }
-
-    /// Does a small part of what an [`Approach`] needs.
-    pub fn step_towards(&self, approach: &mut Approach) -> Step {
-        approach.step(&self.history.memory)
     }
 
     /// Where the recorded part of the timeline as shown ends.
@@ -506,7 +500,7 @@ impl Session {
     /// Whether everything is ready for playback to move. A fade ends first, so that never more
     /// than two engines are heard.
     fn can_move(&self) -> bool {
-        let ready = |seek: &Seek| seek.choice.is_some() && seek.approach.engine().is_some();
+        let ready = |seek: &Seek| seek.choice.is_some() && seek.approach.has_arrived();
         self.fade.is_none() && self.seek.as_ref().is_some_and(ready)
     }
 
@@ -515,9 +509,7 @@ impl Session {
         let Some(seek) = self.seek.take() else {
             return;
         };
-        let Some((engine, _)) = seek.approach.finish() else {
-            return;
-        };
+        let (engine, _) = seek.approach.finish();
         if !self.plan.is_valid() {
             // The page goes on showing what comes after the recorded timeline.
             self.renew_plan();
@@ -662,7 +654,6 @@ impl Session {
                 self.seek.take_if(|seek| seek.approach.target() == there);
             }
             self.history.origin = None;
-            self.history.prune();
         }
     }
 

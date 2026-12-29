@@ -23,7 +23,7 @@ The move goes in small steps, each compared with the sound before it. Comparing 
 
 Soundscape's own instruments become one node type around the code they have today, so graph and mixer can move first. In a trial, all 59 gave the same samples as nodes as they do directly. They are exchanged for Tonemill's afterwards, a group at a time, where the owner likes the result at least as much.
 
-**Composer.** It writes events in blocks of 128 ticks and knows nothing of nodes. Its state is small, about 0.6 KB in the trial against 1.1 MB for a whole snapshot.
+**Composer.** It writes events in blocks of 128 ticks and knows nothing of nodes. Its state is small, about 0.6 KB in the trial against 1.1 MB for that of the whole engine.
 
 **Performer.** It turns events and controls into what Tonemill understands: notes, chords, curves for parameters, a transport, and edits of the graph when an instrument enters or leaves. It works ahead of the sound, because an edit needs a whole control step of notice.
 
@@ -126,7 +126,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | Sound engine, sound format | Ticks as the only unit; reverb and echoes "run at 48 kHz, between two converters" | Ticks for music, Tonemill's unit in `crates/sound`; full rate | 6 |
 | Sound engine, approach | How filters, pickups, plucks and the piano work | Holds only for instruments that stay Soundscape's own | 8 |
 | `docs/working-on-the-sound.md` | "Everything is in `crates/engine/src`." and the rows for `mixer/wiring.rs`, `mixer/glue.rs` and `effects/` | `crates/sound` for the graph and its values | 6 |
-| `docs/working-on-the-sound.md` | "a snapshot takes the place of the engine three times" | A seek does | 6 |
+| `docs/working-on-the-sound.md` | "a snapshot takes the place of the engine three times" | A seek does | 2 |
 | `docs/working-on-the-sound.md` | "all of its state fits into the snapshot" | Dropped | 2 |
 | `docs/working-on-the-sound.md` | "any instrument can turn into another one without a jump" | Those of one node type with the same settings | 8 |
 | `docs/feature-set.md` | As heard: "exactly what played, including earlier notes and tails" | The same notes and tails. Long held sounds may swell differently. A recording holds exactly what was heard | 2 |

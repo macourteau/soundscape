@@ -40,7 +40,6 @@ export const NOTHING_YET: KnownTimeline = {
 
 /** The timeline after an update. Updates about other things leave it as it is. */
 export function followTimeline(timeline: KnownTimeline, update: Update): KnownTimeline {
-  if (update === 'seekFailed') return timeline;
   if ('timeline' in update) {
     const { end, events, changes, levels, scenes } = update.timeline;
     return {

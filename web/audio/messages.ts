@@ -75,9 +75,11 @@ export type Opening = 'new' | 'continued' | 'settingsKept';
 
 /** What the session's Worker sends to the page. */
 export type SessionMessage =
-  /** The first audio is ready to be played. */
+  /** Playback can begin, at once or as soon as the sound of a saved timeline is prepared. */
   | { type: 'started'; opening: Opening }
-  /** The timeline is not saved, or no longer. Seeking then reaches back 5 minutes. */
+  /** The sound of a saved timeline is prepared, or of where playback went while it was paused. */
+  | { type: 'prepared' }
+  /** The timeline is not saved, or no longer. It is gone once the page is closed. */
   | { type: 'notSaving'; reason: string }
   | { type: 'done'; id: number; files: FinishedFile[] }
   /** The command was invalid and changed nothing. */

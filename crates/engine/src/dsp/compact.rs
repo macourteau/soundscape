@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// The loudest sample that fits, 12 dB above full scale. Louder ones are cut off there.
 const LOUDEST: f32 = 4.0;
 
-/// A sample in two bytes, which are also all that a snapshot needs for it.
+/// A sample in two bytes.
 ///
 /// It holds the square root of the sample, so that the steps get finer as the sound gets quieter:
 /// the error is at most -78 dB at full scale, and -118 dB for a sound at -80 dB. The steps go down

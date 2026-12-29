@@ -15,9 +15,9 @@ use crate::{
 /// Writes the music of a timeline block by block, for whoever turns it into sound.
 ///
 /// It holds what the listener has set and where the music is, and knows nothing about sound. Its
-/// state is therefore small, and can be stored apart from that of the sound: one that was stored and
-/// read again writes exactly the blocks that the original would have written. Only the build that
-/// stored it can read it. A sound that begins there gets what is [in force](Self::playing) first.
+/// state is therefore small, about 1 KB when it is stored, and a copy of it is all that a moment
+/// needs to be played again. A sound that begins there gets what is [in force](Self::playing) first.
+/// Only the same build can read a stored one: it is the state as it is, without a version.
 ///
 /// [`write`](Self::write) can run ahead of the sound. A change then takes effect in the first block
 /// that is not written yet.

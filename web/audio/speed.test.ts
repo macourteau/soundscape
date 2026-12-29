@@ -15,63 +15,59 @@ const ENOUGH = 32;
 
 test('the engine is fast enough, also for the slowest seek', { timeout: 300_000 }, () => {
   initSync({ module: readFileSync(new URL('./wasm/soundscape_wasm_bg.wasm', import.meta.url)) });
-  const visit = playOneMinute();
+  const { history } = playOneMinute();
   const speed = 60 / fastest(() => playOneMinute().seconds);
-  const seek = fastest(() => seekJustBefore(visit));
+  const opening = fastest(() => open(history).seconds);
+  const seek = fastest(() => seekSlowly(history));
   console.log(`The engine plays ${speed.toFixed(1)} times as fast as it is heard.`);
+  console.log(`A saved timeline is ready after ${opening.toFixed(2)} s.`);
   console.log(`The slowest seek takes ${seek.toFixed(2)} s.`);
   expect(speed).toBeGreaterThan(ENOUGH);
-  expect(seek).toBeLessThan(60 / ENOUGH);
+  expect(opening).toBeLessThan(20 / ENOUGH);
+  expect(seek).toBeLessThan(50 / ENOUGH);
 });
 
-interface Visit {
-  seconds: number;
-  history: Uint8Array;
-  /** The snapshots at the start and after a minute, by their number. */
-  stored: Map<number, Uint8Array>;
-}
+/** With this seed, the long echo repeats a phrase in the first minute, still at this moment. */
+const SEED = 13;
+const LATE = 47 * SECOND;
 
-/** Plays until the second snapshot is saved, with all the work that belongs to playback. */
-function playOneMinute(): Visit {
-  const session = new LiveSession(9, [], true, 'Everyday');
+/** Plays until the first minute is saved, with all the work that belongs to playback. */
+function playOneMinute(): { seconds: number; history: Uint8Array } {
+  const session = new LiveSession(SEED, [], true, 'Everyday');
   session.execute({ setPaused: false });
-  const stored = new Map<number, Uint8Array>();
   let history: Uint8Array = new Uint8Array();
   const chunk = new Float32Array(2 * CHUNK);
   const seconds = secondsFor(() => {
     while (session.time <= MINUTE) {
       session.render(chunk);
       while (session.work() !== 'done') continue;
-      for (let save; (save = session.takeSave());) {
-        if (save.snapshot) stored.set(save.position, save.snapshot);
-        history = save.history;
-      }
+      for (let save; (save = session.takeSave());) history = save.history;
     }
   });
   session.free();
-  expect(stored.size).toBe(2);
-  return { seconds, history, stored };
+  return { seconds, history };
 }
 
-/**
- * Seeks to just before the second snapshot. A later visit knows only what is in storage, so the
- * whole minute since the first one has to be played.
- */
-function seekJustBefore({ history, stored }: Visit): number {
-  const [first, last] = [...stored.keys()];
-  const session = LiveSession.open(history, stored.get(last ?? NaN) ?? new Uint8Array());
-  session.execute({ seek: { to: MINUTE - 1, hidden: false } });
-  const loaded: number[] = [];
+function open(history: Uint8Array): { seconds: number; session: LiveSession } {
+  let session: LiveSession | undefined;
   const seconds = secondsFor(() => {
-    for (let work; (work = session.work()) !== 'moved';) {
-      if (work === 'done') throw new Error('the seek led nowhere');
-      if (typeof work !== 'object') continue;
-      loaded.push(work.load);
-      session.supply(work.load, stored.get(work.load));
-    }
+    session = LiveSession.open(history);
+    while (session.work() !== 'moved') continue;
+  });
+  if (!session) throw new Error('there is no session');
+  return { seconds, session };
+}
+
+/** Seeks to the end of the repeats. For those, everything since the beginning has to be played. */
+function seekSlowly(history: Uint8Array): number {
+  const { session } = open(history);
+  let steps = 0;
+  const seconds = secondsFor(() => {
+    session.execute({ seek: { to: LATE, hidden: false } });
+    while (session.work() !== 'moved') steps++;
   });
   session.free();
-  expect(loaded).toEqual([first]);
+  expect(steps).toBeGreaterThan(LATE / 128 - 1);
   return seconds;
 }
 

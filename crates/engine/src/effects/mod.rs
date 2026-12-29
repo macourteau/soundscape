@@ -36,8 +36,8 @@ pub use saturation::{Saturation, SaturationSettings};
 
 /// A sound effect that is running.
 ///
-/// All of its state must be serialized, because a snapshot copies it, except caches that can be
-/// computed again. It must not allocate memory after it is created.
+/// All of its state can be serialized, except caches that can be computed again, so that a copy goes
+/// on exactly. It must not allocate memory after it is created.
 pub trait Effect {
     /// Replaces one block of sound with the effect's version of it, without any of the original:
     /// an echo returns only its repeats. Where the original is wanted, [`SlotSettings::mix`] adds it.
@@ -149,7 +149,7 @@ pub(crate) fn latency_before(chain: &[SlotSettings], slot: usize, rate: Rate) ->
     }
 }
 
-/// Any effect, in a form a snapshot can hold.
+/// Any effect, in a form that can be serialized.
 // There are only a few dozen, so the unused space in the small ones does not matter.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,7 +312,7 @@ struct Slot {
     sidechain: Option<Box<Sidechain>>,
 }
 
-/// Sound that only lasts for the block in which it is heard, so no snapshot holds it.
+/// Sound that only lasts for the block in which it is heard, so it is not stored.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Sidechain {
     #[serde(skip)]
@@ -576,7 +576,7 @@ mod tests {
     }
 
     #[test]
-    fn every_effect_continues_exactly_from_a_snapshot_without_allocating() {
+    fn every_effect_continues_exactly_from_a_stored_copy_without_allocating() {
         for (settings, mix) in EVERY_EFFECT.into_iter().flat_map(|e| [(e, 1.0), (e, 0.5)]) {
             let slot = SlotSettings {
                 mix,

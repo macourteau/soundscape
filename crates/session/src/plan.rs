@@ -54,7 +54,7 @@ impl Plan {
         let end = now + AHEAD;
         let mut preview = engine.composition().clone();
         let mut events = Vec::new();
-        run(&mut preview, log, now, end, &mut events);
+        write(&mut preview, log, now, end, &mut events);
         self.preview = Some(preview);
 
         let known = |timed: &&TimedEvent| {
@@ -76,7 +76,7 @@ impl Plan {
         let preview = self.preview.as_mut()?;
         let end = now + AHEAD;
         let mut events = Vec::new();
-        run(preview, log, now + (AHEAD - BLOCK as u64), end, &mut events);
+        write(preview, log, now + (AHEAD - BLOCK as u64), end, &mut events);
         self.events.retain(|timed| timed.time >= now);
         self.add(events, end, false)
     }
@@ -98,8 +98,8 @@ impl Plan {
 }
 
 /// Writes the music from one moment to another, with the changes logged for that time.
-fn run(
-    preview: &mut Composition,
+fn write(
+    music: &mut Composition,
     log: &[LoggedChange],
     from: SampleTime,
     to: SampleTime,
@@ -107,10 +107,10 @@ fn run(
 ) {
     let first = log.partition_point(|logged| logged.time < from);
     for logged in log[first..].iter().take_while(|logged| logged.time < to) {
-        preview.advance(logged.time, events);
-        preview
+        music.advance(logged.time, events);
+        music
             .apply(logged.change)
             .expect("only valid changes are logged");
     }
-    preview.advance(to, events);
+    music.advance(to, events);
 }

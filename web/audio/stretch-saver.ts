@@ -5,7 +5,6 @@ import type { LiveSession, StretchExport } from './wasm/soundscape_wasm';
 interface Host {
   session: LiveSession;
   files: Promise<FileStorage>;
-  readSnapshot: (id: number) => Promise<Uint8Array | undefined>;
   /** Gives time to `work`, soon and for as long as `hasWork` says so. */
   wake: () => void;
   /** Hears how much is done, in percent. */
@@ -16,7 +15,7 @@ interface Host {
 export class StretchSaver {
   readonly #host: Host;
   #abort: AbortController | undefined;
-  /** Does one step of the work. Missing while there is nothing to do but to wait. */
+  /** Does one step of the work. Missing while there is nothing to do. */
   #step: (() => void) | undefined;
   /** What was handed over last. The browser may still be reading it. */
   #last: BrowserFolder | undefined;
@@ -67,33 +66,26 @@ export class StretchSaver {
     folder: BrowserFolder,
     signal: AbortSignal,
   ): Promise<void> {
-    const { session, readSnapshot } = this.#host;
-    const work = session.exportStretch(from, to, format, manner, folder);
+    const work = this.#host.session.exportStretch(from, to, format, manner, folder);
     try {
-      for (let wanted; (wanted = await this.#run(work, signal)) !== undefined;) {
-        const snapshot = await readSnapshot(wanted);
-        signal.throwIfAborted();
-        work.supply(wanted, snapshot);
-      }
+      await this.#run(work, signal);
     } finally {
       work.free();
     }
   }
 
-  /** Works until it is done, or until a snapshot is wanted. Resolves with the number of that. */
-  async #run(work: StretchExport, signal: AbortSignal): Promise<number | undefined> {
-    const { session, wake, onProgress } = this.#host;
+  async #run(work: StretchExport, signal: AbortSignal): Promise<void> {
+    const { wake, onProgress } = this.#host;
     let percent: number | undefined;
     try {
-      return await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         signal.addEventListener('abort', reject, { once: true });
         this.#step = () => {
           try {
-            const step = work.work(session);
+            const hasMore = work.work();
             if (percent !== work.percent) onProgress((percent = work.percent));
-            if (step === 'done') resolve(undefined);
-            else if (typeof step === 'object') resolve(step.load);
-            else return;
+            if (hasMore) return;
+            resolve();
           } catch (error) {
             // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
             reject(error);

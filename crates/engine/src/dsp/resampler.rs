@@ -32,8 +32,8 @@ pub(crate) struct Resampler {
     to: Rate,
     /// The samples of each channel that are still needed.
     earlier: [Vec<f32>; 2],
-    /// For each of the [`PLACES`], how much each sample around it counts. Computed again after a
-    /// snapshot.
+    /// For each of the [`PLACES`], how much each sample around it counts. Computed again if
+    /// it is missing.
     #[serde(skip)]
     weights: Vec<f32>,
 }

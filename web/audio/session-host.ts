@@ -68,8 +68,6 @@ class SessionHost {
   readonly #saver: StretchSaver;
   readonly #recorder: Recorder;
   #storage: TimelineStorage | undefined;
-  /** Whether the next save starts the storage anew. */
-  #replace: boolean;
   #working = false;
   #hasFailed = false;
   /** What leads to the present, kept here because a failed engine cannot be asked any more. */
@@ -91,7 +89,7 @@ class SessionHost {
     }
     const [session, opening] = await openSession(seed, build, storage);
     console.debug('Session started:', opening);
-    const host = new SessionHost(session, build, player, post, storage, opening !== 'continued');
+    const host = new SessionHost(session, build, player, post, storage, opening === 'continued');
     if (!host.#hasFailed) post({ type: 'started', opening });
     return host;
   }
@@ -102,14 +100,13 @@ class SessionHost {
     player: MessagePort,
     post: (message: SessionMessage) => void,
     storage: TimelineStorage | undefined,
-    replace: boolean,
+    isContinued: boolean,
   ) {
     this.#session = session;
     this.#build = build;
     this.#player = player;
     this.#post = post;
     this.#storage = storage;
-    this.#replace = replace;
     this.#recipe = session.replayAhead();
     this.#time = session.time;
     const files = FileStorage.open();
@@ -118,7 +115,6 @@ class SessionHost {
     this.#saver = new StretchSaver({
       session,
       files,
-      readSnapshot: (id) => this.#readSnapshot(id),
       wake: () => {
         this.#keepWorking();
       },
@@ -143,10 +139,9 @@ class SessionHost {
       });
     };
     this.#guard(() => {
-      // Playback begins with the first chunk that arrives. The engine is at its slowest here, while the
-      // browser still compiles it, so all of the reserve has to be ready by then.
-      const reserve = Array.from({ length: CHUNKS }, () => this.#fill(newChunk()));
-      for (const chunk of reserve) this.#send(chunk);
+      // The sound of a saved timeline is prepared first. The page need not wait for that: until
+      // there is something to play, the player waits as well.
+      if (!isContinued) this.#send(this.#reserve());
       this.#report();
     });
   }
@@ -180,6 +175,14 @@ class SessionHost {
     return chunk;
   }
 
+  /**
+   * All that is played ahead. Playback begins once it arrives. The engine is at its slowest then,
+   * while the browser still compiles it, so it has to arrive as a whole.
+   */
+  #reserve(): Float32Array<ArrayBuffer>[] {
+    return Array.from({ length: CHUNKS }, () => this.#fill(newChunk()));
+  }
+
   #send(message: PlayerMessage): void {
     const chunks = Array.isArray(message) ? message : [message];
     this.#player.postMessage(
@@ -191,8 +194,7 @@ class SessionHost {
   /** Passes on what the session has to say, and gives it time if it needs some. */
   #report(): void {
     for (let save; (save = this.#session.takeSave());) {
-      const written = this.#storage?.write(this.#build, save, this.#replace);
-      this.#replace = false;
+      const written = this.#storage?.write(this.#build, save);
       save.free();
       written?.catch((error: unknown) => {
         this.#stopSaving(error);
@@ -200,7 +202,7 @@ class SessionHost {
     }
     const updates = this.#session.takeUpdates();
     // Playback may have moved to another branch, or settled there.
-    if (updates.some((update) => update !== 'seekFailed' && 'moved' in update)) {
+    if (updates.some((update) => 'moved' in update)) {
       this.#recipe = this.#session.replayAhead();
     }
     if (updates.length > 0) this.#post({ type: 'updates', updates });
@@ -228,32 +230,11 @@ class SessionHost {
     }
     const work = this.#session.work();
     if (work === 'moved') {
-      this.#send(Array.from({ length: CHUNKS }, () => this.#fill(newChunk())));
-    } else if (typeof work === 'object') {
-      void this.#load(work.load);
+      this.#send(this.#reserve());
+      this.#post({ type: 'prepared' });
     }
     this.#report();
     return this.#hasWork;
-  }
-
-  async #load(id: number): Promise<void> {
-    const snapshot = await this.#readSnapshot(id);
-    this.#guard(() => {
-      this.#session.supply(id, snapshot);
-      this.#report();
-    });
-  }
-
-  /** Reads a snapshot from storage. Resolves with nothing if there is none. */
-  async #readSnapshot(id: number): Promise<Uint8Array | undefined> {
-    let snapshot: Uint8Array | undefined;
-    try {
-      snapshot = await this.#storage?.readSnapshot(id);
-    } catch (error) {
-      console.error('Cannot read snapshot', id, error);
-    }
-    if (!snapshot) console.warn('Snapshot', id, 'is missing');
-    return snapshot;
   }
 
   #stopSaving(error: unknown): void {
@@ -292,10 +273,7 @@ async function openSession(
     const saved = await storage?.read();
     settings = saved?.settings ?? [];
     scene = saved?.scene;
-    if (saved?.build === build) {
-      if (!saved.snapshot) throw new Error('its last snapshot is missing');
-      return [LiveSession.open(saved.history, saved.snapshot), 'continued'];
-    }
+    if (saved?.build === build) return [LiveSession.open(saved.history), 'continued'];
   } catch (error) {
     console.error('The saved timeline cannot be continued', error);
   }

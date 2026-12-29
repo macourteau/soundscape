@@ -10,7 +10,7 @@ import { useLast } from './hooks';
 import { Pick, Question } from './Pick';
 
 const MANNERS: Record<SaveManner, readonly [title: string, text: string]> = {
-  asHeard: ['As heard', 'Exactly what played, faded at each end.'],
+  asHeard: ['As heard', 'The notes and tails you heard, faded at each end.'],
   finishedPiece: ['As a finished piece', 'Builds up and rings out, so it is longer.'],
 };
 

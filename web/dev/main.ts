@@ -215,9 +215,7 @@ function onUpdates(updates: Update[]): void {
 }
 
 function follow(update: Update): void {
-  if (update === 'seekFailed') {
-    note('The seek failed');
-  } else if ('event' in update) {
+  if ('event' in update) {
     const { time, event } = update.event;
     if (!('tempo' in event)) note(`At ${inSeconds(time)}: ${JSON.stringify(event)}`);
     planned = planned.filter((next) => next.time > time);

@@ -46,9 +46,9 @@ const LENGTH: usize = 15 * MINUTE;
 /// element.
 const NEXT_SCENE: usize = 5 * MINUTE;
 const OTHER_INSTRUMENTS: usize = 9 * MINUTE;
-/// The blocks before which a snapshot takes the place of the engine: during the scene change, while
-/// instruments turn into others, and at a moment like any other.
-const RESTORED: [usize; 3] = [
+/// The blocks before which an engine that goes on from the music alone takes the place of the first
+/// one: during the scene change, while instruments turn into others, and at a moment like any other.
+const RESUMED: [usize; 3] = [
     NEXT_SCENE + 12 * SECOND + 101,
     OTHER_INSTRUMENTS + 80 * SECOND + 7,
     13 * MINUTE + 20 * SECOND + 250,
@@ -139,8 +139,8 @@ fn play(scene: Scene, hertz: u32) -> String {
             if block == OTHER_INSTRUMENTS {
                 change_instruments(&mut engine);
             }
-            if RESTORED.contains(&block) {
-                engine = Engine::restore(&engine.snapshot()).expect("a readable snapshot");
+            if RESUMED.contains(&block) {
+                engine = engine.from_silence();
             }
             engine.render();
             let sounds = stems.iter().map(|&stem| engine.stem(stem));
