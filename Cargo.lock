@@ -628,6 +628,7 @@ dependencies = [
  "soundscape-engine",
  "soundscape-export",
  "soundscape-session",
+ "soundscape-sound",
  "thiserror",
 ]
 
@@ -652,6 +653,7 @@ dependencies = [
  "midly",
  "soundscape-engine",
  "soundscape-session",
+ "soundscape-sound",
 ]
 
 [[package]]

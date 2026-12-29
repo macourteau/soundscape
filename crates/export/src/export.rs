@@ -1,12 +1,12 @@
 use std::io::{self, BufWriter};
 
 use soundscape_engine::{
-    Engine,
+    Composition, Engine, Player,
     audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     mixer::BusId,
     time::SampleTime,
 };
-use soundscape_session::{LoggedChange, play};
+use soundscape_session::{LoggedChange, follow};
 
 use crate::{
     envelope::{Envelope, FADE},
@@ -56,8 +56,10 @@ pub struct Contents {
 /// An export in progress.
 ///
 /// Call [`render`](Self::render) until [`is_done`](Self::is_done), then [`finish`](Self::finish).
-pub struct Export<S: Storage> {
-    engine: Engine,
+pub struct Export<P: Player, S: Storage> {
+    player: P,
+    /// The music of the player, written up to the time of its sound. The player itself may be ahead.
+    music: Composition,
     /// The changes that belong to the stretch.
     changes: Vec<LoggedChange>,
     end: SampleTime,
@@ -79,6 +81,23 @@ pub struct Finished<S> {
     /// Names of the audio files with samples beyond full scale, which were cut off there. The
     /// master keeps the mix below it, but nothing keeps a stem.
     pub clipped: Vec<String>,
+    /// The [faults](Player::take_faults) of the player.
+    pub faults: Vec<String>,
+}
+
+/// Gets the music of a stretch ready for its next block: applies the changes logged for it, or lets
+/// everything ring out from the end on. For a player that writes ahead, before the export begins.
+pub fn direct(changes: &[LoggedChange], end: SampleTime, music: &mut Composition) {
+    if music.time() < whole_blocks(end) {
+        follow(changes, music);
+    } else {
+        music.ring_out();
+    }
+}
+
+/// The end of the block that holds the last sample of a stretch.
+const fn whole_blocks(end: SampleTime) -> SampleTime {
+    SampleTime(end.0.next_multiple_of(BLOCK as u64))
 }
 
 /// What an audio file holds.
@@ -100,10 +119,10 @@ impl Source {
         }
     }
 
-    fn block(self, engine: &Engine) -> &StereoBlock {
+    fn block(self, player: &impl Player) -> &StereoBlock {
         match self {
-            Self::Mix => engine.output(),
-            Self::Stem(stem) => engine.stem(stem),
+            Self::Mix => player.output(),
+            Self::Stem(stem) => player.stem(stem),
         }
     }
 }
@@ -112,58 +131,84 @@ impl Source {
 struct Part<S: Storage> {
     source: Source,
     files: WavFiles<S>,
-    /// Samples still to come from before the stretch, because the engine is late.
+    /// Samples still to come from before the stretch, because the player is late.
     early: usize,
     /// The sample to be written next, counted from the start of the timeline.
     next: u64,
 }
 
-impl<S: Storage> Export<S> {
-    /// Starts an export of the stretch that begins where `engine` is.
+impl<S: Storage> Export<Engine, S> {
+    /// The same as [`new`](Self::new), for an engine that has played up to the start of the stretch.
+    ///
+    /// # Errors
+    ///
+    /// When a file cannot be created.
+    pub fn of_engine(
+        engine: Engine,
+        changes: Vec<LoggedChange>,
+        end: SampleTime,
+        manner: Manner,
+        contents: Contents,
+        storage: S,
+    ) -> io::Result<Self> {
+        let music = engine.composition().clone();
+        let engine = match manner {
+            Manner::AsHeard => engine,
+            Manner::FinishedPiece => engine.from_silence(),
+        };
+        Self::new(engine, music, changes, end, manner, contents, storage)
+    }
+}
+
+impl<P: Player, S: Storage> Export<P, S> {
+    /// Starts an export of the stretch that begins where `music` is.
+    ///
+    /// The player plays this music from there on. For a finished piece it begins there from silence,
+    /// and for one as heard it has played what comes before. It may have written some of the stretch
+    /// already, for which it got the music as [`direct`] leaves it.
     ///
     /// The end is rounded up to a whole block. Of the changes, those from the start of the stretch
     /// to its end apply. Later ones do not belong to it, even while it rings out.
     ///
-    /// The audio files have the rate of the engine.
+    /// The audio files have the rate of the player.
     ///
     /// # Errors
     ///
     /// When a file cannot be created.
     pub fn new(
-        engine: Engine,
-        mut changes: Vec<LoggedChange>,
+        player: P,
+        music: Composition,
+        changes: Vec<LoggedChange>,
         end: SampleTime,
         manner: Manner,
         contents: Contents,
         mut storage: S,
     ) -> io::Result<Self> {
-        let start = engine.time();
-        let end = SampleTime(end.0.next_multiple_of(BLOCK as u64));
-        changes.retain(|logged| logged.time < end);
-        let mut midi = contents.midi.then(|| MidiFile::new(engine.transport()));
-        let (engine, sounding, fades, latest) = match manner {
+        let start = music.time();
+        debug_assert_eq!(player.time(), start, "the player is somewhere else");
+        let end = whole_blocks(end);
+        let mut midi = contents.midi.then(|| MidiFile::new(music.transport()));
+        let (sounding, fades, latest) = match manner {
             Manner::AsHeard => {
                 let fade = FADE.min((end - start) / 2);
-                let sounding = engine.playing().clone();
-                (engine, sounding, [fade, fade], end)
+                (music.playing().clone(), [fade, fade], end)
             }
             Manner::FinishedPiece => {
-                let sounding = engine.playing().without_short_notes();
-                let engine = engine.from_silence();
-                (engine, sounding, [0, FADE], end + LONGEST_RING_OUT)
+                let sounding = music.playing().without_short_notes();
+                (sounding, [0, FADE], end + LONGEST_RING_OUT)
             }
         };
         if let Some(midi) = &mut midi {
             for timed in sounding.events(start) {
-                midi.add(engine.transport(), timed.event);
+                midi.add(music.transport(), timed.event);
             }
         }
 
-        let rate = engine.rate();
+        let rate = player.rate();
         let [fade_in, fade_out] = fades.map(|ticks| rate.sample(SampleTime(ticks)));
         let [start, last] = [start, latest].map(|time| rate.sample(time));
         let mix = contents.mix.then_some(Source::Mix);
-        let stems = engine.stems().filter(|_| contents.stems).map(Source::Stem);
+        let stems = player.stems().filter(|_| contents.stems).map(Source::Stem);
         let audio = mix
             .into_iter()
             .chain(stems)
@@ -172,15 +217,16 @@ impl<S: Storage> Export<S> {
                     source,
                     files: WavFiles::create(source.name(), rate, &mut storage)?,
                     early: match source {
-                        Source::Mix => engine.output_latency(),
-                        Source::Stem(_) => engine.mix_latency(),
+                        Source::Mix => player.output_latency(),
+                        Source::Stem(_) => player.stem_latency(),
                     },
                     next: start,
                 })
             })
             .collect::<io::Result<_>>()?;
         Ok(Self {
-            engine,
+            player,
+            music,
             changes,
             end,
             latest,
@@ -195,7 +241,7 @@ impl<S: Storage> Export<S> {
     /// Time of the first sample of the next block.
     #[must_use]
     pub const fn time(&self) -> SampleTime {
-        self.engine.time()
+        self.music.time()
     }
 
     /// Whether everything is written that belongs in the files.
@@ -216,29 +262,29 @@ impl<S: Storage> Export<S> {
             // How long the sound takes to fade differs a little from rate to rate, and the notes
             // are the same at all of them.
             self.finish_midi()?;
-            self.engine.ring_out();
         }
-        play(&mut self.engine, &self.changes);
-        if is_over && self.engine.output().peak() < NEARLY_SILENT {
+        let direct = |music: &mut Composition| direct(&self.changes, self.end, music);
+        self.player.render_with(direct);
+        direct(&mut self.music);
+        let block = self.music.write();
+        if let Some(midi) = &mut self.midi {
+            for timed in block.events {
+                midi.add(block.start.at(timed.time), timed.event);
+            }
+        }
+        if is_over && self.player.output().peak() < NEARLY_SILENT {
             self.silence += BLOCK as u64;
         } else {
             self.silence = 0;
         }
 
-        self.write(self.engine.rate().sample(self.time()))?;
-        if let Some(midi) = &mut self.midi {
-            let transport = self.engine.transport();
-            for timed in self.engine.events() {
-                midi.add(transport.at(timed.time), timed.event);
-            }
-        }
-        Ok(())
+        self.write(self.player.rate().sample(self.time()))
     }
 
     /// Writes the audio of the block rendered last, up to but without the sample `end`.
     fn write(&mut self, end: u64) -> io::Result<()> {
         for part in &mut self.audio {
-            let StereoBlock { left, right } = part.source.block(&self.engine);
+            let StereoBlock { left, right } = part.source.block(&self.player);
             let early = part.early.min(left.len());
             part.early -= early;
             let count = (left.len() - early).min((end - part.next) as usize);
@@ -254,7 +300,7 @@ impl<S: Storage> Export<S> {
     fn finish_midi(&mut self) -> io::Result<()> {
         if let Some(midi) = self.midi.take() {
             let file = BufWriter::new(self.storage.create("notes.mid")?);
-            midi.finish(self.engine.transport(), file)?;
+            midi.finish(self.music.transport(), file)?;
         }
         Ok(())
     }
@@ -268,10 +314,9 @@ impl<S: Storage> Export<S> {
         self.finish_midi()?;
         let end = self.time();
         // What comes after the end only pushes out the sound that is still on its way.
-        self.engine.ring_out();
-        let end = self.engine.rate().sample(end);
+        let end = self.player.rate().sample(end);
         while self.audio.iter().any(|part| part.next < end) {
-            self.engine.render();
+            self.player.render_with(Composition::ring_out);
             self.write(end)?;
         }
         let mut clipped = Vec::new();
@@ -281,6 +326,7 @@ impl<S: Storage> Export<S> {
         Ok(Finished {
             storage: self.storage,
             clipped,
+            faults: self.player.take_faults(),
         })
     }
 }
@@ -306,7 +352,7 @@ mod tests {
             stems: false,
             midi: true,
         };
-        let export = Export::new(
+        let export = Export::of_engine(
             engine,
             Vec::new(),
             SampleTime(SECOND),
@@ -333,7 +379,7 @@ mod tests {
             midi: false,
         };
         let storage = Memory::default();
-        let export = Export::new(
+        let export = Export::of_engine(
             engine,
             Vec::new(),
             SampleTime(SECOND),

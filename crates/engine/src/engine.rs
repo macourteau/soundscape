@@ -7,6 +7,7 @@ use crate::{
     element::Element,
     event::TimedEvent,
     mixer::{BusId, Mixer, wander},
+    player::Player,
     playing::Playing,
     scenes::{Change, ControlError, Controls, Moment, Steering},
     time::SampleTime,
@@ -60,12 +61,6 @@ impl Engine {
     #[must_use]
     pub const fn composition(&self) -> &Composition {
         &self.composition
-    }
-
-    /// Ends the music: the next block releases every note and no more begin, so that the sound
-    /// rings out.
-    pub const fn ring_out(&mut self) {
-        self.composition.ring_out();
     }
 
     /// Samples per second of the sound.
@@ -193,6 +188,41 @@ impl Engine {
     }
 }
 
+impl Player for Engine {
+    fn render_with(&mut self, mut direct: impl FnMut(&mut Composition)) {
+        direct(&mut self.composition);
+        self.render();
+    }
+
+    fn time(&self) -> SampleTime {
+        self.time()
+    }
+
+    fn rate(&self) -> Rate {
+        self.rate()
+    }
+
+    fn output(&self) -> &StereoBlock {
+        self.output()
+    }
+
+    fn output_latency(&self) -> usize {
+        self.output_latency()
+    }
+
+    fn stems(&self) -> impl Iterator<Item = BusId> {
+        self.stems()
+    }
+
+    fn stem(&self, id: BusId) -> &StereoBlock {
+        self.stem(id)
+    }
+
+    fn stem_latency(&self) -> usize {
+        self.mix_latency()
+    }
+}
+
 /// Computes what all engines share, which allocates memory. Nothing may do so while playing.
 fn prepare() {
     LazyLock::force(&WAVES);
@@ -293,7 +323,7 @@ mod tests {
         engine.render();
         let (time, held) = (engine.time(), engine.playing().releases().count());
         assert!(held > 0);
-        engine.ring_out();
+        engine.composition.ring_out();
         // Longer than any chord lasts without the listener's doing.
         let events = play(&mut engine, 30 * SECOND);
         assert_eq!(events.len(), held);

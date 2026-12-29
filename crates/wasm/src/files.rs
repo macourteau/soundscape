@@ -7,6 +7,7 @@ use std::{
 
 use js_sys::Float32Array;
 use soundscape_engine::{
+    Engine,
     audio::{BLOCK, StereoBlock},
     time::SampleTime,
 };
@@ -135,7 +136,7 @@ pub struct StretchExport {
 enum Stage {
     /// On the way to the start of the stretch.
     Approaching(Approach, Folder),
-    Rendering(Box<Export<Folder>>),
+    Rendering(Box<Export<Engine, Folder>>),
     Over,
 }
 
@@ -228,7 +229,7 @@ impl StretchExport {
             Stage::Approaching(approach, folder) => {
                 let (engine, changes) = approach.finish();
                 let (end, manner, contents) = (self.end, self.manner, self.contents);
-                let export = Export::new(engine, changes, end, manner, contents, folder)?;
+                let export = Export::of_engine(engine, changes, end, manner, contents, folder)?;
                 Stage::Rendering(Box::new(export))
             }
             Stage::Rendering(mut export) if !export.is_done() => {

@@ -191,7 +191,7 @@ fn silent(music: Composition, hertz: u32, is_broken: bool) -> (Performer, Arc<Mu
         graph::types(Double { own, make })
     };
     (
-        Performer::with_types(music, rate(hertz), &[], types, quality(rate(hertz))),
+        Performer::with_types(music, rate(hertz), &[], types, quality(rate(hertz)), |_| {}),
         heard,
     )
 }
@@ -366,7 +366,7 @@ fn sound_that_is_none_is_told_as_a_fault() {
 fn instruments_come_and_go_without_faults() {
     for hertz in RATES {
         let music = Composition::new(9, Scene::Pulse.controls());
-        let events = listen(&mut Performer::resume(music, rate(hertz)), 3);
+        let events = listen(&mut Performer::resume(music, rate(hertz), |_| {}), 3);
         let seen = Seen::of(&events);
         assert!(seen.notes > 50 && seen.sudden > 20, "{hertz} Hz: {seen:?}");
     }
@@ -392,6 +392,7 @@ fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
         &taps,
         graph::types,
         quality(rate(hertz)),
+        |_| {},
     );
     let mut without = Without::resume(music.clone(), rate(hertz));
     let heard = |blocks: usize, render: &mut dyn FnMut() -> StereoBlock| {
@@ -568,10 +569,25 @@ fn events_are_those_of_the_music_block_by_block() {
     for hertz in RATES {
         let mut music = Composition::new(4, Scene::Pulse.controls());
         music.advance(second(200), &mut Vec::new());
-        let mut performer = Performer::resume(music.clone(), rate(hertz));
+        // One change takes effect in the first block, and one while the performer plays.
+        let start = music.time();
+        let changes = [
+            (start, Tempo::MAX),
+            (start + 30 * u64::from(SAMPLE_RATE), Tempo::MIN),
+        ];
+        let direct = |music: &mut Composition| {
+            for (time, tempo) in changes {
+                if time == music.time() {
+                    let applied = music.apply(ControlChange::Tempo(tempo));
+                    applied.expect("a valid change");
+                }
+            }
+        };
+        let mut performer = Performer::resume(music.clone(), rate(hertz), direct);
         for _ in 0..60 * SECOND {
             assert_eq!(performer.time(), music.time());
-            performer.render();
+            performer.render_with(direct);
+            direct(&mut music);
             assert_eq!(performer.events(), music.write().events);
         }
     }
@@ -586,7 +602,7 @@ fn power(block: &StereoBlock) -> f64 {
 fn stems_add_up_to_the_mix() {
     for hertz in RATES {
         let music = Composition::new(5, Scene::Pulse.controls());
-        let mut performer = Performer::with_stems(music, rate(hertz));
+        let mut performer = Performer::with_stems(music, rate(hertz), |_| {});
         let (mut apart, mut loud) = (0.0, 0.0);
         for _ in 0..60 * SECOND {
             performer.render();
@@ -612,7 +628,7 @@ fn mix_has_its_gain_from_the_first_sample_on() {
     let loudest = LevelRange::new(amount(1000), amount(1000)).expect("a valid range");
     let mut controls = unchanging();
     controls.levels = PerElement::from_fn(|_| loudest);
-    let mut performer = Performer::with_stems(Composition::new(5, controls), Rate::CLOCK);
+    let mut performer = Performer::with_stems(Composition::new(5, controls), Rate::CLOCK, |_| {});
     let room = f64::from(room(&controls.levels));
     assert!(room < 0.63, "{room}");
     // The master doubles it.

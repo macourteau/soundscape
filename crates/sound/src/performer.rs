@@ -50,12 +50,20 @@ impl Performer {
     /// instrument goes on turning into another one from where it is. Bells, leads and percussion that
     /// began earlier are left out.
     ///
+    /// The first blocks are written here. `direct` gets the music before each of them, as in
+    /// [`render_with`](Self::render_with).
+    ///
     /// # Panics
     ///
     /// If the graph makes no sense, which is a mistake in this crate.
     #[must_use]
-    pub fn resume(composition: Composition, rate: Rate) -> Self {
-        Self::with_types(composition, rate, &[], graph::types, Profile::render())
+    pub fn resume(
+        composition: Composition,
+        rate: Rate,
+        direct: impl FnMut(&mut Composition),
+    ) -> Self {
+        let profile = Profile::render();
+        Self::with_types(composition, rate, &[], graph::types, profile, direct)
     }
 
     /// The same for somebody who also wants to hear every [`stem`](Self::stem) and the
@@ -65,9 +73,14 @@ impl Performer {
     ///
     /// As above.
     #[must_use]
-    pub fn with_stems(composition: Composition, rate: Rate) -> Self {
+    pub fn with_stems(
+        composition: Composition,
+        rate: Rate,
+        direct: impl FnMut(&mut Composition),
+    ) -> Self {
         let taps: Vec<_> = Tap::stems().map(Tap::Stem).chain([Tap::Mix]).collect();
-        Self::with_types(composition, rate, &taps, graph::types, Profile::render())
+        let profile = Profile::render();
+        Self::with_types(composition, rate, &taps, graph::types, profile, direct)
     }
 
     /// The same with other node types, which know their own instrument by the same description, and
@@ -78,6 +91,7 @@ impl Performer {
         taps: &[Tap],
         types: impl FnOnce(OwnInstrument) -> Registry<f32>,
         profile: Profile,
+        mut direct: impl FnMut(&mut Composition),
     ) -> Self {
         let time = composition.time();
         let clock = Clock::new(time, rate);
@@ -89,6 +103,7 @@ impl Performer {
 
         let mut coming = VecDeque::new();
         while clock.sample(composition.time()) < STEP as u64 {
+            direct(&mut composition);
             let block = composition.write();
             arrangement.follow(&block);
             coming.extend(block.events);
@@ -138,16 +153,18 @@ impl Performer {
         self.composition.apply(change)
     }
 
-    /// Ends the music: the next block that is written releases every note and no more begin, so that
-    /// the sound rings out.
-    pub const fn ring_out(&mut self) {
-        self.composition.ring_out();
-    }
-
     /// Produces the next block. Its parts can be read until the next call.
     pub fn render(&mut self) -> &StereoBlock {
+        self.render_with(|_| {});
+        self.output()
+    }
+
+    /// The same for somebody who changes the music at moments that are known before. `direct` gets it
+    /// before each block that is written, none or several of them.
+    pub fn render_with(&mut self, mut direct: impl FnMut(&mut Composition)) {
         let end = self.time + BLOCK as u64;
         while !self.player.knows_enough(self.composition.time(), end) {
+            direct(&mut self.composition);
             let block = self.composition.write();
             self.player.follow(&block);
             self.coming.extend(block.events);
@@ -159,7 +176,6 @@ impl Performer {
             self.events.push(timed);
         }
         self.time = end;
-        self.output()
     }
 
     /// The block rendered last.
@@ -203,5 +219,43 @@ impl Performer {
     #[must_use = "it is told only once"]
     pub fn take_faults(&mut self) -> Vec<String> {
         self.player.take_faults()
+    }
+}
+
+impl soundscape_engine::Player for Performer {
+    fn render_with(&mut self, direct: impl FnMut(&mut Composition)) {
+        self.render_with(direct);
+    }
+
+    fn time(&self) -> SampleTime {
+        self.time()
+    }
+
+    fn rate(&self) -> Rate {
+        self.rate()
+    }
+
+    fn output(&self) -> &StereoBlock {
+        self.output()
+    }
+
+    fn output_latency(&self) -> usize {
+        self.latency()
+    }
+
+    fn stems(&self) -> impl Iterator<Item = BusId> {
+        self.stems()
+    }
+
+    fn stem(&self, id: BusId) -> &StereoBlock {
+        self.stem(id)
+    }
+
+    fn stem_latency(&self) -> usize {
+        self.latency()
+    }
+
+    fn take_faults(&mut self) -> Vec<String> {
+        self.take_faults()
     }
 }

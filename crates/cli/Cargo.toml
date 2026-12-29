@@ -18,6 +18,7 @@ serde_json.workspace = true
 soundscape-engine.workspace = true
 soundscape-export.workspace = true
 soundscape-session.workspace = true
+soundscape-sound.workspace = true
 thiserror.workspace = true
 
 [lints]

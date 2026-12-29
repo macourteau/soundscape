@@ -12,5 +12,8 @@ midly.workspace = true
 soundscape-engine.workspace = true
 soundscape-session.workspace = true
 
+[dev-dependencies]
+soundscape-sound.workspace = true
+
 [lints]
 workspace = true

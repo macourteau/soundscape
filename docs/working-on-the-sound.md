@@ -109,7 +109,7 @@ Random pieces are searched for the faults listed above. `cargo test` runs a few 
 SOUNDSCAPE_FUZZ_MINUTES=5 cargo test -p soundscape-sound --lib long_fuzz_of_the_engine -- --ignored --nocapture
 ```
 
-`long_fuzz_of_the_graph` does the same for the graph that will take the place of the engine. Nothing can render that graph yet, so its command gives the same music from the engine.
+`long_fuzz_of_the_graph` does the same for the graph that will take the place of the engine. The commands that it prints have the option `--through graph`, with which the command line plays through it.
 
 `cargo test` runs short forms of the longest comparisons, with a few scenes instead of all. After a change to the glue, the levels or the way instruments come and go, run the long ones as well. They take some minutes:
 

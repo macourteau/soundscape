@@ -1,6 +1,8 @@
 //! Exports a stretch in both manners and compares the files with what the engine plays.
 
 mod common;
+#[path = "stretch/graph.rs"]
+mod graph;
 
 use std::{collections::BTreeMap, fs, path::Path, sync::LazyLock};
 
@@ -10,14 +12,14 @@ use common::{
     tools,
 };
 use soundscape_engine::{
-    Engine,
+    Composition, Engine, Player,
     audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
     element::Element,
     event::Event,
     scenes::{ControlChange, Scene},
     time::{SampleTime, Tempo},
 };
-use soundscape_export::{Contents, Export, Manner};
+use soundscape_export::{Contents, Export, Manner, direct};
 use soundscape_session::LoggedChange;
 
 const SECOND: u64 = SAMPLE_RATE as u64;
@@ -25,6 +27,7 @@ const SECOND: u64 = SAMPLE_RATE as u64;
 /// Start and length of the stretch, in seconds. Notes sound across both of its ends.
 const START: u64 = 10;
 const LENGTH: u64 = 12;
+const END: SampleTime = SampleTime((START + LENGTH) * SECOND);
 
 const STEMS: [&str; 12] = [
     "noise.wav",
@@ -83,14 +86,18 @@ fn export_with(
     manner: Manner,
     contents: Contents,
 ) -> Memory {
-    let end = SampleTime((START + LENGTH) * SECOND);
     let storage = Memory::default();
-    let export = Export::new(engine, changes, end, manner, contents, storage);
-    let mut export = export.expect("new files");
+    let export = Export::of_engine(engine, changes, END, manner, contents, storage);
+    finish(export.expect("new files"))
+}
+
+fn finish(mut export: Export<impl Player, Memory>) -> Memory {
     while !export.is_done() {
         export.render().expect("a written block");
     }
-    export.finish().expect("finished files").storage
+    let finished = export.finish().expect("finished files");
+    assert_eq!(finished.faults, [""; 0]);
+    finished.storage
 }
 
 /// The samples of a file, left and right alternating.
@@ -105,19 +112,19 @@ fn samples(files: &Memory, name: &str) -> Vec<f32> {
 
 /// Plays `blocks` blocks and collects one kind of output, left and right alternating. The output
 /// is late by `latency` samples.
-fn play(
-    engine: &mut Engine,
+fn play<P: Player>(
+    player: &mut P,
     blocks: usize,
     latency: usize,
-    output: fn(&Engine) -> &StereoBlock,
+    output: fn(&P) -> &StereoBlock,
 ) -> Vec<f32> {
     let mut samples = Vec::new();
     for _ in 0..latency / BLOCK {
-        engine.render();
+        player.render_with(|_| {});
     }
     for _ in 0..blocks {
-        engine.render();
-        let block = output(engine);
+        player.render_with(|_| {});
+        let block = output(player);
         let frames = block.left.iter().zip(&block.right);
         samples.extend(frames.flat_map(|(left, right)| [*left, *right]));
     }
@@ -232,11 +239,7 @@ fn control_changes_belong_to_the_stretch_only() {
         midi: true,
     };
     let notes = |at: Option<u64>| {
-        let change = at.map(|at| LoggedChange {
-            time: SampleTime(at),
-            change: ControlChange::Tempo(Tempo::MAX).into(),
-        });
-        let changes = change.into_iter().collect();
+        let changes = at.map(|at| tempo(at, Tempo::MAX)).into_iter().collect();
         export_with(usual(), changes, Manner::FinishedPiece, contents).file("notes.mid")
     };
     let (block, end) = (BLOCK as u64, (START + LENGTH) * SECOND);
@@ -245,6 +248,50 @@ fn control_changes_belong_to_the_stretch_only() {
     assert_ne!(notes(Some(START * SECOND)), unchanged);
     assert_ne!(notes(Some(end - block)), unchanged);
     assert_eq!(notes(Some(end)), unchanged);
+}
+
+/// A change of tempo, which is heard in when notes begin.
+fn tempo(at: u64, tempo: Tempo) -> LoggedChange {
+    LoggedChange {
+        time: SampleTime(at),
+        change: ControlChange::Tempo(tempo).into(),
+    }
+}
+
+/// At the first moment of the stretch, and within it.
+fn two_changes() -> Vec<LoggedChange> {
+    let start = START * SECOND;
+    vec![
+        tempo(start, Tempo::MAX),
+        tempo(start + 5 * SECOND, Tempo::MIN),
+    ]
+}
+
+/// Checks that a finished piece sounds like a player that gets these changes, and the end, at their
+/// moments. The player begins at the start of the stretch.
+fn assert_directed(mut player: impl Player, changes: &[LoggedChange], piece: &[f32]) {
+    let mut expected: Vec<f32> = Vec::new();
+    let late = 2 * player.output_latency();
+    while expected.len() < piece.len() + late {
+        player.render_with(|music| direct(changes, END, music));
+        let block = player.output();
+        let frames = block.left.iter().zip(&block.right);
+        expected.extend(frames.flat_map(|(left, right)| [*left, *right]));
+    }
+    // Without the last seconds, in which the file fades out.
+    let heard = piece.len() - 2 * 2 * player.rate().hertz() as usize;
+    assert_close(&piece[..heard], &expected[late..][..heard], 1e-6);
+}
+
+#[test]
+fn sound_follows_the_changes_and_the_end_at_their_moments() {
+    let changes = two_changes();
+    let piece = export_with(usual(), changes.clone(), Manner::FinishedPiece, EVERYTHING);
+    assert_directed(
+        usual().from_silence(),
+        &changes,
+        &samples(&piece, "mix.wav"),
+    );
 }
 
 #[test]
@@ -257,12 +304,8 @@ fn end_is_rounded_up_to_a_whole_block() {
     let (engine, end) = (usual(), SampleTime(START * SECOND + 1));
     let storage = Memory::default();
     let manner = Manner::AsHeard;
-    let export = Export::new(engine, Vec::new(), end, manner, contents, storage);
-    let mut export = export.expect("a new file");
-    while !export.is_done() {
-        export.render().expect("a written block");
-    }
-    let storage = export.finish().expect("a finished file").storage;
+    let export = Export::of_engine(engine, Vec::new(), end, manner, contents, storage);
+    let storage = finish(export.expect("a new file"));
     assert_eq!(storage.names(), ["mix.wav"]);
     assert_eq!(samples(&storage, "mix.wav").len(), 2 * BLOCK);
 }

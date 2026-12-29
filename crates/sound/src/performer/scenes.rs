@@ -31,6 +31,7 @@ fn play<const COUNT: usize>(
         &taps,
         graph::types,
         quality(Rate::CLOCK),
+        |_| {},
     );
     let mut heard = taps.map(|_| Recording::default());
     for _ in 0..SECONDS * SAMPLE_RATE as usize / BLOCK {

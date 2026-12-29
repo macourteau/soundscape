@@ -22,6 +22,7 @@ pub mod harmony;
 pub mod instruments;
 pub mod mixer;
 mod music;
+mod player;
 mod playing;
 pub mod scenes;
 /// Sounds for tests, and measurements of what comes out.
@@ -41,5 +42,6 @@ mod transport;
 pub use composition::{Composition, WrittenBlock};
 pub use engine::Engine;
 pub use music::Music;
+pub use player::Player;
 pub use playing::Playing;
 pub use transport::Transport;

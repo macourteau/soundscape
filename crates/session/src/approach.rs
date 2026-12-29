@@ -53,7 +53,7 @@ impl Approach {
     /// Plays the next block silently, unless the engine has arrived.
     pub fn step(&mut self) {
         if !self.has_arrived() {
-            play(&mut self.engine, &self.log);
+            play(&mut *self.engine, &self.log);
         }
     }
 
