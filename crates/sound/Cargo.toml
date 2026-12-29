@@ -1,0 +1,19 @@
+[package]
+name = "soundscape-sound"
+description = "Plays the music through a graph of audio nodes"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+soundscape-engine.workspace = true
+tonemill.workspace = true
+
+[dev-dependencies]
+allocation-counter.workspace = true
+postcard.workspace = true
+
+[lints]
+workspace = true

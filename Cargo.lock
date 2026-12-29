@@ -375,6 +375,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -517,6 +523,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "rtrb"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
+
+[[package]]
 name = "rustc-demangle"
 version = "0.1.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -657,6 +669,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "soundscape-sound"
+version = "0.1.0"
+dependencies = [
+ "allocation-counter",
+ "postcard",
+ "serde",
+ "soundscape-engine",
+ "tonemill",
+]
+
+[[package]]
 name = "soundscape-wasm"
 version = "0.1.0"
 dependencies = [
@@ -722,6 +745,49 @@ dependencies = [
  "quote",
  "syn 3.0.10",
 ]
+
+[[package]]
+name = "tonemill"
+version = "0.0.1"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=d6742d86c3814df5e60cfa5a2f944422fa3a2b3c#d6742d86c3814df5e60cfa5a2f944422fa3a2b3c"
+dependencies = [
+ "tonemill-core",
+ "tonemill-nodes",
+]
+
+[[package]]
+name = "tonemill-core"
+version = "0.0.1"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=d6742d86c3814df5e60cfa5a2f944422fa3a2b3c#d6742d86c3814df5e60cfa5a2f944422fa3a2b3c"
+dependencies = [
+ "libm",
+ "rtrb",
+ "tracing",
+]
+
+[[package]]
+name = "tonemill-nodes"
+version = "0.0.1"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=d6742d86c3814df5e60cfa5a2f944422fa3a2b3c#d6742d86c3814df5e60cfa5a2f944422fa3a2b3c"
+dependencies = [
+ "tonemill-core",
+]
+
+[[package]]
+name = "tracing"
+version = "0.1.45"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
+dependencies = [
+ "pin-project-lite",
+ "tracing-core",
+]
+
+[[package]]
+name = "tracing-core"
+version = "0.1.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
 name = "tsify"
