@@ -17,5 +17,8 @@ mod graph;
 mod mixer;
 mod own;
 mod performer;
+mod player;
+#[cfg(test)]
+mod stage;
 
 pub use performer::Performer;

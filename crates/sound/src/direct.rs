@@ -11,7 +11,7 @@ use soundscape_engine::{
     time::SampleTime,
 };
 
-use crate::{clock::Clock, performer::STEP};
+use crate::{clock::Clock, player::STEP};
 
 /// One instrument, played block by block as the engine does it, and cut where control steps end as
 /// well, where they cut the sound of a node.

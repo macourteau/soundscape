@@ -19,11 +19,7 @@ use soundscape_engine::{
 
 use tonemill::{
     NoteAction,
-    node::{
-        Activity, AudioOutput, MakeNode, Node, NodeDescription, NodeError, NodeType, Place, Start,
-        Stretch,
-    },
-    parameter::{Descriptions, Values},
+    node::{Activity, AudioOutput, Node, Place, Start, Stretch},
 };
 
 use super::*;
@@ -31,6 +27,8 @@ use crate::{
     arrangement,
     direct::{Direct, difference},
     own::{self, GIVES_WAY},
+    player::MOST_FAULTS,
+    stage::Double,
 };
 
 /// Blocks in a second.
@@ -114,16 +112,6 @@ struct Seen {
     echoes: usize,
 }
 
-/// An own instrument that makes no sound, so that hours take no time. It writes down its notes.
-struct Silent {
-    own: OwnInstrument,
-    /// Nodes that were made.
-    made: AtomicUsize,
-    heard: Arc<Mutex<Vec<Heard>>>,
-    /// Gives something that is no sound instead.
-    is_broken: bool,
-}
-
 /// The start or the end of a note, as a node heard it.
 #[derive(Debug, Clone, Copy)]
 struct Heard {
@@ -135,49 +123,15 @@ struct Heard {
     action: NoteAction,
 }
 
-impl NodeType for Silent {
-    type Settings = InstrumentId;
-
-    fn name(&self) -> &'static str {
-        self.own.name()
-    }
-
-    fn text(&self) -> &'static str {
-        self.own.text()
-    }
-
-    fn settings(&self) -> Result<Descriptions, NodeError> {
-        self.own.settings()
-    }
-
-    fn read(&self, settings: &Values) -> Result<InstrumentId, NodeError> {
-        self.own.read(settings)
-    }
-
-    fn describe(&self, id: &InstrumentId, session: &Session) -> Result<NodeDescription, NodeError> {
-        self.own.describe(id, session)
-    }
-}
-
-impl MakeNode<f32> for Silent {
-    fn make(&self, id: &InstrumentId, start: &Start<'_>) -> Result<impl Node<f32>, NodeError> {
-        Ok(Listens {
-            node: self.made.fetch_add(1, Ordering::Relaxed),
-            instrument: *id,
-            into: start.place(own::INTO)?,
-            output: start.place(own::OUT)?,
-            heard: Arc::clone(&self.heard),
-            is_broken: self.is_broken,
-        })
-    }
-}
-
+/// Takes the place of an instrument and makes no sound, so that hours take no time. It writes down
+/// its notes.
 struct Listens {
     node: usize,
     instrument: InstrumentId,
     into: Place<u32>,
     output: Place<AudioOutput>,
     heard: Arc<Mutex<Vec<Heard>>>,
+    /// Gives something that is no sound instead.
     is_broken: bool,
 }
 
@@ -221,12 +175,18 @@ const RESTLESS: usize = 8;
 fn silent(music: Composition, hertz: u32, is_broken: bool) -> (Performer, Arc<Mutex<Vec<Heard>>>) {
     let heard = Arc::default();
     let types = |own| {
-        graph::types(Silent {
-            own,
-            made: AtomicUsize::new(0),
-            heard: Arc::clone(&heard),
-            is_broken,
-        })
+        let (heard, nodes) = (Arc::clone(&heard), AtomicUsize::new(0));
+        let make = move |instrument, start: &Start<'_>| {
+            Ok(Listens {
+                node: nodes.fetch_add(1, Ordering::Relaxed),
+                instrument,
+                into: start.place(own::INTO)?,
+                output: start.place(own::OUT)?,
+                heard: Arc::clone(&heard),
+                is_broken,
+            })
+        };
+        graph::types(Double { own, make })
     };
     (Performer::with_types(music, rate(hertz), &[], types), heard)
 }

@@ -21,7 +21,7 @@ use super::*;
 use crate::{
     arrangement,
     direct::{Direct, difference},
-    performer::STEP,
+    player::STEP,
 };
 
 const NODE: NodeId = NodeId::from_name("instrument");

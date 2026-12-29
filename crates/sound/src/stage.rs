@@ -1,0 +1,215 @@
+//! Plays music that a test makes up, and lets it put something else in the place of the instruments.
+
+use soundscape_engine::{
+    Transport, WrittenBlock,
+    audio::{BLOCK, Rate, SAMPLE_RATE},
+    chance::Chance,
+    element::Element,
+    event::{Event, TimedEvent},
+    instruments::{InstrumentId, InstrumentSet},
+    scenes::{Amount, Controls, LevelRange},
+    test_sound::Recording,
+    time::SampleTime,
+};
+use tonemill::{
+    node::{
+        Activity, AudioOutput, MakeNode, Node, NodeDescription, NodeError, NodeType, Place,
+        Session, Start, Stretch,
+    },
+    parameter::{Descriptions, Values},
+    registry::Registry,
+};
+
+use crate::{
+    arrangement::Arrangement,
+    clock::Clock,
+    graph::Tap,
+    own::{self, OwnInstrument},
+    player::{Player, STEP},
+};
+
+/// Events of a test, which last from the start of a timeline.
+pub(crate) struct Stage {
+    player: Player,
+    clock: Clock,
+    pub(crate) controls: Controls,
+    /// The start of the block that is rendered next.
+    now: SampleTime,
+    /// The start of the next block that the player is not told of.
+    ahead: Transport,
+    /// Those that it is not told of, in order.
+    events: Vec<TimedEvent>,
+}
+
+impl Stage {
+    pub(crate) fn new(
+        rate: Rate,
+        controls: Controls,
+        events: Vec<TimedEvent>,
+        taps: &[Tap],
+        types: impl FnOnce(OwnInstrument) -> Registry<f32>,
+    ) -> Self {
+        let now = SampleTime(0);
+        let clock = Clock::new(now, rate);
+        let chance = Chance::new(1);
+        let mut ahead = Transport::start(controls.tempo);
+        let mut events = events;
+        let mut arrangement = Arrangement::new(clock, ahead, chance, &controls, &[]);
+        while clock.sample(ahead.time()) < STEP as u64 {
+            let block = take_block(&mut events, ahead);
+            arrangement.follow(&WrittenBlock {
+                start: ahead,
+                controls,
+                events: &block,
+            });
+            ahead = ahead.after_block();
+        }
+        Self {
+            player: Player::new(arrangement, clock, chance, taps, types),
+            clock,
+            controls,
+            now,
+            ahead,
+            events,
+        }
+    }
+
+    /// Goes on for some seconds, and returns what is heard at these places.
+    pub(crate) fn listen<const COUNT: usize>(
+        &mut self,
+        seconds: f64,
+        taps: [Tap; COUNT],
+    ) -> [Recording; COUNT] {
+        let mut heard = taps.map(|_| Recording::default());
+        let end = self.now + (seconds * f64::from(SAMPLE_RATE)) as u64;
+        while self.now < end {
+            let next = self.now + BLOCK as u64;
+            while !self.player.knows_enough(self.ahead.time(), next) {
+                let start = self.ahead.steer(self.controls.tempo);
+                let events = take_block(&mut self.events, start);
+                self.player.follow(&WrittenBlock {
+                    start,
+                    controls: self.controls,
+                    events: &events,
+                });
+                self.ahead = start.after_block();
+            }
+            self.player.render(self.now, next);
+            self.now = next;
+            for (heard, tap) in heard.iter_mut().zip(taps) {
+                heard.push(self.player.heard_at(tap.sink()));
+            }
+        }
+        assert_eq!(self.player.take_faults(), [""; 0], "{:?}", self.clock);
+        heard
+    }
+}
+
+/// The events of the block that begins now.
+fn take_block(events: &mut Vec<TimedEvent>, now: Transport) -> Vec<TimedEvent> {
+    let end = now.time() + BLOCK as u64;
+    events
+        .drain(..events.partition_point(|timed| timed.time < end))
+        .collect()
+}
+
+/// A slider that stays where it is, in thousandths.
+pub(crate) fn fixed(level: u16) -> LevelRange {
+    let level = Amount::try_from(level).expect("a valid amount");
+    LevelRange::new(level, level).expect("a valid range")
+}
+
+/// The first instrument of an element, from the beginning on.
+pub(crate) fn instrument(element: Element) -> TimedEvent {
+    let mut instruments = InstrumentSet::all_for(element).iter();
+    TimedEvent {
+        time: SampleTime(0),
+        event: Event::Instrument {
+            element,
+            instrument: instruments.next().expect("every element has one"),
+            gradual: false,
+        },
+    }
+}
+
+/// Something that takes the place of the own instrument in the graph.
+pub(crate) struct Double<M> {
+    pub(crate) own: OwnInstrument,
+    pub(crate) make: M,
+}
+
+impl<M> NodeType for Double<M>
+where
+    M: Send + Sync + 'static,
+{
+    type Settings = InstrumentId;
+
+    fn name(&self) -> &'static str {
+        self.own.name()
+    }
+
+    fn text(&self) -> &'static str {
+        self.own.text()
+    }
+
+    fn settings(&self) -> Result<Descriptions, NodeError> {
+        self.own.settings()
+    }
+
+    fn read(&self, settings: &Values) -> Result<InstrumentId, NodeError> {
+        self.own.read(settings)
+    }
+
+    fn describe(&self, id: &InstrumentId, session: &Session) -> Result<NodeDescription, NodeError> {
+        self.own.describe(id, session)
+    }
+}
+
+impl<M, N> MakeNode<f32> for Double<M>
+where
+    M: Fn(InstrumentId, &Start<'_>) -> Result<N, NodeError> + Send + Sync + 'static,
+    N: Node<f32>,
+{
+    fn make(&self, id: &InstrumentId, start: &Start<'_>) -> Result<impl Node<f32>, NodeError> {
+        (self.make)(*id, start)
+    }
+}
+
+/// Lets every instrument play a sound that follows from its element and the time in seconds.
+pub(crate) fn playing(
+    sound: fn(Element, f64) -> [f64; 2],
+) -> impl FnOnce(OwnInstrument) -> Registry<f32> {
+    move |own| {
+        let make = move |id: InstrumentId, start: &Start<'_>| {
+            Ok(Sounds {
+                element: id.definition().element,
+                sound,
+                output: start.place(own::OUT)?,
+            })
+        };
+        crate::graph::types(Double { own, make })
+    }
+}
+
+struct Sounds {
+    element: Element,
+    sound: fn(Element, f64) -> [f64; 2],
+    output: Place<AudioOutput>,
+}
+
+impl Node<f32> for Sounds {
+    fn compute(&mut self, stretch: &mut Stretch<'_, f32>) {
+        let rate = f64::from(stretch.session().rate().hz());
+        let first = stretch.sample();
+        let mut output = stretch.output(self.output);
+        let [left, right] = output.channel_array_mut().expect("the output is stereo");
+        for (sample, (left, right)) in (first..).zip(left.iter_mut().zip(right)) {
+            let sound = (self.sound)(self.element, sample as f64 / rate);
+            [*left, *right] = sound.map(|sound| sound as f32);
+        }
+    }
+
+    fn end_step(&mut self) -> Activity {
+        Activity::Sounding
+    }
+}

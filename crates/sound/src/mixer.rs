@@ -1,6 +1,8 @@
 //! What moves in the graph while the instruments play: with the controls, or slowly by itself.
 
 #[cfg(test)]
+mod heard;
+#[cfg(test)]
 mod tests;
 
 use soundscape_engine::{
