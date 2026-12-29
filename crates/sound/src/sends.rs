@@ -13,7 +13,7 @@ const STAYS: u64 = 32 * BLOCK as u64;
 
 /// How much more a track sends to the long echo than to the short ones. The repeats of a phrase come
 /// back among other notes, which would cover them. With 1.0 they are 9 to 13 dB below the phrase.
-const LONG: f32 = 2.5;
+const LONG: f32 = 2.2;
 
 /// The most that goes there, so that no repeat is louder than its note, wherever the control is.
 const MOST_LONG: f32 = 0.85;

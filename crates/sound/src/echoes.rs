@@ -4,6 +4,7 @@
 mod tests;
 
 use soundscape_engine::{
+    chance::Chance,
     echo::{Repeats, ShortEcho},
     mixer::BusId,
     time::{SampleTime, Tempo},
@@ -44,6 +45,20 @@ const WIDTH: Ratio = Ratio(0.3);
 
 /// Level of the first repeat of a phrase, the second and so on.
 const LEVELS: [f64; Repeats::MOST] = [1.0, 0.5, 0.25];
+
+/// Ticks from one drawn level of the long echo to the next. In a lively scene, a phrase comes back
+/// every two or three minutes. So the level mostly moves by a little from one to the next.
+const LEVEL_MOVES: u64 = 300 * SECOND;
+
+/// Decibels by which the faintest phrase is below the loudest one.
+const FAINTEST: f32 = 5.0;
+
+/// How loud a phrase comes back, beside the loudest one. All of its repeats share this, so that it
+/// never swells while it is heard.
+pub(crate) fn level(chance: Chance, opened: SampleTime) -> f32 {
+    let loud = chance.wander_along(0, "long echo level", LEVEL_MOVES, opened);
+    10.0_f32.powf(FAINTEST * (loud - 1.0) / 20.0)
+}
 
 /// Seconds by which a high cut makes tones late that lie well below it. The time of a delay is
 /// shorter by as much. A tone that makes whole cycles from one repeat to the next then meets all of
@@ -139,8 +154,8 @@ impl Phrase {
         }
     }
 
-    /// What adds it.
-    pub(crate) fn added(self, Repeats { delay, count }: Repeats) -> Vec<Change> {
+    /// What adds it, at this [`level`].
+    pub(crate) fn added(self, Repeats { delay, count }: Repeats, level: f32) -> Vec<Change> {
         let late = late(LONG_CUT);
         let time = |number: u32| {
             let ticks = u64::from(number) * u64::from(delay);
@@ -177,7 +192,8 @@ impl Phrase {
             ),
             edge(
                 id("into its delay"),
-                Edge::new((self.mono, convert::OUT), (self.repeats, delay::IN)),
+                Edge::new((self.mono, convert::OUT), (self.repeats, delay::IN))
+                    .with_gain(Ratio(level.into())),
             ),
             edge(
                 self.edge,
