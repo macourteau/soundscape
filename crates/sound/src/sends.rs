@@ -7,7 +7,7 @@ use tonemill::{graph::EdgeId, unit::Ratio};
 
 use crate::{arrangement::Message, dial::Dial, graph::Place};
 
-/// Ticks for which the amount stays as it is. It drifts with the settings of the instrument, which
+/// Ticks for which the amounts stay as they are. They drift with the settings of the instrument, which
 /// hardly move in 85 ms.
 const STAYS: u64 = 32 * BLOCK as u64;
 
@@ -27,22 +27,24 @@ pub(crate) fn to_long_echo(amount: f32) -> f32 {
 #[derive(Debug)]
 pub(crate) struct Sends {
     dials: Vec<(BusId, EdgeId, Dial)>,
-    /// How much the instrument sends to echoes, and the stretch of [`STAYS`] ticks that this is for.
-    amount: Option<(u64, f32)>,
+    /// How much the instrument sends to echoes and to the reverb, and the stretch of [`STAYS`] ticks
+    /// that this is for.
+    amounts: Option<(u64, [f32; 2])>,
 }
 
 impl Sends {
     /// Those of a new track.
     pub(crate) fn new(place: Place, is_in_phrase: bool) -> Self {
         let long = is_in_phrase.then_some(BusId::LongEcho);
-        let ids = [BusId::Echo, BusId::PingPongEcho].into_iter().chain(long);
+        let ids = [BusId::Reverb, BusId::Echo, BusId::PingPongEcho];
+        let ids = ids.into_iter().chain(long);
         let dials = ids.map(|id| {
             let edge = place.send(id);
             (id, edge, Dial::gain(edge))
         });
         Self {
             dials: dials.collect(),
-            amount: None,
+            amounts: None,
         }
     }
 
@@ -57,28 +59,31 @@ impl Sends {
         send: impl FnMut(Message),
     ) {
         let stretch = now.0 / STAYS;
-        let amount = match self.amount {
-            Some((of, amount)) if of == stretch => amount,
+        let amounts = match self.amounts {
+            Some((of, amounts)) if of == stretch => amounts,
             _ => {
                 let time = SampleTime(stretch * STAYS);
-                turn(time).profile(chance, time).echo_send
+                let profile = turn(time).profile(chance, time);
+                [profile.echo_send, profile.reverb_send]
             }
         };
-        self.amount = Some((stretch, amount));
+        self.amounts = Some((stretch, amounts));
+        let [to_echoes, to_reverb] = amounts;
         let dials = self.dials.iter_mut();
         let messages = dials.filter_map(|(id, _, dial)| {
             let amount = match id {
-                BusId::LongEcho => to_long_echo(amount),
-                _ => amount,
+                BusId::Reverb => to_reverb,
+                BusId::LongEcho => to_long_echo(to_echoes),
+                _ => to_echoes,
             };
             dial.set(amount * open(*id))
         });
         messages.for_each(send);
     }
 
-    /// Computes the amount again, because the instrument has changed.
+    /// Computes the amounts again, because the instrument has changed.
     pub(crate) fn instrument_changed(&mut self) {
-        self.amount = None;
+        self.amounts = None;
     }
 
     /// Each with the gain that the core knows.

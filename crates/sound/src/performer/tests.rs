@@ -29,7 +29,7 @@ use crate::{
     direct::{Direct, difference},
     own::{self, GIVES_WAY},
     player::MOST_FAULTS,
-    stage::Double,
+    stage::{Double, quality},
 };
 
 /// Blocks in a second.
@@ -190,7 +190,10 @@ fn silent(music: Composition, hertz: u32, is_broken: bool) -> (Performer, Arc<Mu
         };
         graph::types(Double { own, make })
     };
-    (Performer::with_types(music, rate(hertz), &[], types), heard)
+    (
+        Performer::with_types(music, rate(hertz), &[], types, quality(rate(hertz))),
+        heard,
+    )
 }
 
 /// Plays for some minutes, and checks that the performer keeps its lead. Returns all events.
@@ -383,29 +386,45 @@ fn unchanging() -> Controls {
 /// output of a core fades in.
 fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
     let taps = Element::ALL.map(Tap::Tracks);
-    let mut performer = Performer::with_types(music.clone(), rate(hertz), &taps, graph::types);
+    let mut performer = Performer::with_types(
+        music.clone(),
+        rate(hertz),
+        &taps,
+        graph::types,
+        quality(rate(hertz)),
+    );
     let mut without = Without::resume(music.clone(), rate(hertz));
-    let heard = |render: &mut dyn FnMut() -> StereoBlock| {
+    let heard = |blocks: usize, render: &mut dyn FnMut() -> StereoBlock| {
         let mut heard = [Vec::new(), Vec::new()];
-        for _ in 0..SECOND {
+        for _ in 0..blocks {
             let block = render();
             heard[0].extend_from_slice(&block.left);
             heard[1].extend_from_slice(&block.right);
         }
         heard
     };
-    let each = (0..seconds).map(|_| {
-        let sound = heard(&mut || {
-            let mut sum = StereoBlock::SILENCE;
-            sum.silence(performer.render().left.len());
-            let tracks = taps.iter().map(|&tap| performer.heard_at(tap));
-            tracks.for_each(|track| sum.add(track, Gain::constant(1.0)));
-            sum
-        });
-        assert_eq!(performer.take_faults(), [""; 0]);
-        difference(&sound, &heard(&mut || without.render()))
+    let late = performer.latency();
+    // Another second has room for what is late.
+    let mut sound = heard((seconds + 1) * SECOND, &mut || {
+        let mut sum = StereoBlock::SILENCE;
+        sum.silence(performer.render().left.len());
+        let tracks = taps.iter().map(|&tap| performer.heard_at(tap));
+        tracks.for_each(|track| sum.add(track, Gain::constant(1.0)));
+        sum
     });
-    each.skip(1).collect()
+    assert_eq!(performer.take_faults(), [""; 0]);
+    for side in &mut sound {
+        side.drain(..late);
+    }
+    let expected = heard(seconds * SECOND, &mut || without.render());
+    let each = (1..seconds).map(|second| {
+        let part = |sound: &[Vec<f32>; 2]| {
+            let [start, end] = [second, second + 1].map(|second| second * hertz as usize);
+            sound.each_ref().map(|side| side[start..end].to_vec())
+        };
+        difference(&part(&sound), &part(&expected))
+    });
+    each.collect()
 }
 
 /// Plays music in which every element has one instrument, which may turn into another one.
@@ -580,7 +599,11 @@ fn stems_add_up_to_the_mix() {
         }
         assert_eq!(performer.take_faults(), [""; 0]);
         let apart = 10.0 * (apart / loud).log10();
-        assert!(apart < -120.0, "{hertz} Hz: {apart:.0} dB");
+        println!("{hertz} Hz: stems are {apart:.0} dB apart from the mix");
+        // The glue moves its gain with every sample, and that of a stem goes in a straight line from
+        // one control step to the next, which takes 16 ms at 8 kHz.
+        let most = if hertz == 8_000 { -50.0 } else { -75.0 };
+        assert!(apart < most, "{hertz} Hz: {apart:.0} dB");
     }
 }
 
@@ -590,8 +613,10 @@ fn mix_has_its_gain_from_the_first_sample_on() {
     let mut controls = unchanging();
     controls.levels = PerElement::from_fn(|_| loudest);
     let mut performer = Performer::with_stems(Composition::new(5, controls), Rate::CLOCK);
-    let expected = 20.0 * f64::from(room(&controls.levels)).log10();
-    assert!(expected < -4.0, "{expected:.1} dB");
+    let room = f64::from(room(&controls.levels));
+    assert!(room < 0.63, "{room}");
+    // The master doubles it.
+    let expected = 20.0 * (2.0 * room).log10();
     // The output of a core fades in for longer than that, and this looks at both sides of the gain.
     let (mut before, mut after) = (0.0, 0.0);
     for _ in 0..SECOND / 10 {

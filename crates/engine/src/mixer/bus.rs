@@ -230,7 +230,7 @@ impl Buses {
             .map(|bus| bus.id)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-sound"))]
     pub(super) fn remove_glue(&mut self) {
         self.glue = None;
     }

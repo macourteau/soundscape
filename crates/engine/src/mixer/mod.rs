@@ -13,6 +13,7 @@ mod glue;
 mod level;
 mod routing;
 mod track;
+mod usual;
 mod wiring;
 
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,7 @@ pub use level::{Smooth, room};
 pub use routing::BusId;
 use routing::{PerBus, Routing};
 use track::Track;
+pub use usual::{Usual, UsualLevel};
 use wiring::WIRING;
 
 /// Seconds in which the sends move to another short echo.
@@ -78,12 +80,9 @@ impl Mixer {
 
     /// The same without the shared effects and the master, which take most of the time. For tests
     /// that listen to elements only.
-    #[cfg(test)]
-    pub(crate) fn without_shared_effects(
-        chance: Chance,
-        controls: &Controls,
-        start: SampleTime,
-    ) -> Self {
+    #[cfg(any(test, feature = "test-sound"))]
+    #[must_use]
+    pub fn without_shared_effects(chance: Chance, controls: &Controls, start: SampleTime) -> Self {
         let bus = |id| match id {
             BusId::Element(_) => (WIRING.bus)(id),
             _ => routing::Route {
@@ -138,7 +137,7 @@ impl Mixer {
 
     /// Brings a new mixer to where the music is, ahead of the block that starts now. `events` lead
     /// there, as from [`Playing::events`](crate::Playing::events).
-    pub(crate) fn join(&mut self, now: Transport, events: &[TimedEvent], controls: &Controls) {
+    pub fn join(&mut self, now: Transport, events: &[TimedEvent], controls: &Controls) {
         self.music.transport = now;
         for timed in events {
             self.apply(*timed, controls.brightness.fraction());
@@ -213,8 +212,8 @@ impl Mixer {
     }
 
     /// Takes the glue away, to compare.
-    #[cfg(test)]
-    pub(crate) fn remove_glue(&mut self) {
+    #[cfg(any(test, feature = "test-sound"))]
+    pub fn remove_glue(&mut self) {
         self.buses.remove_glue();
     }
 

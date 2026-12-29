@@ -1,6 +1,6 @@
 //! Notes that pile up where one ends and the next begins.
 
-use crate::{audio::SAMPLE_RATE, test_sound::Recording};
+use soundscape_engine::{audio::SAMPLE_RATE, test_sound::Recording};
 
 /// Levels in one second, and how many of these steps each is measured over: 0.2 seconds, ten cycles
 /// of the lowest bass.

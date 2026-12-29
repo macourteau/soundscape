@@ -20,9 +20,9 @@ permissions:
   contents: read
 
 jobs:
-  # The required check: everything that is quick enough to run on every pull request.
+  # Everything that is quick enough to run on every pull request, in two jobs side by side.
   check:
-    name: CI
+    name: Music and page
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -46,7 +46,7 @@ jobs:
       # Independent readers that the tests compare exported files with.
       - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg midicsv
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --exclude soundscape-sound --locked
       - name: Check the web package
         run: npm run lint && npm run typecheck && npm test && npm run build
         working-directory: web
@@ -58,9 +58,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  sound:
+    name: Sound
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.100
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --package soundscape-sound --locked
+
+  # The required check. It always runs, because a job that is skipped counts as passed.
+  ci:
+    name: CI
+    needs: [check, sound]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$CHECK" = success && test "$SOUND" = success
+        env:
+          CHECK: ${{ needs.check.result }}
+          SOUND: ${{ needs.sound.result }}
+
   browsers:
     name: Browsers
-    needs: check
+    needs: ci
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -87,7 +110,7 @@ jobs:
   # Runs once the repository variable PAGES_ENABLED is set to true.
   deploy:
     name: Deploy
-    needs: [check, browsers]
+    needs: [ci, browsers]
     if: github.ref == 'refs/heads/main' && vars.PAGES_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10

@@ -22,12 +22,12 @@ use crate::{
 };
 
 const ELEMENT: Element = Element::Bells;
-const DRY: Tap = Tap::Stem(BusId::Element(ELEMENT));
+const DRY: Tap = Tap::Bus(BusId::Element(ELEMENT));
 const SHORT: [(ShortEcho, Tap); 2] = [
-    (ShortEcho::Steady, Tap::Stem(BusId::Echo)),
-    (ShortEcho::PingPong, Tap::Stem(BusId::PingPongEcho)),
+    (ShortEcho::Steady, Tap::Bus(BusId::Echo)),
+    (ShortEcho::PingPong, Tap::Bus(BusId::PingPongEcho)),
 ];
-const LONG: Tap = Tap::Stem(BusId::LongEcho);
+const LONG: Tap = Tap::Bus(BusId::LongEcho);
 
 /// Tones, about.
 const TONES: [f64; 4] = [400.0, 800.0, 1_200.0, 2_000.0];
@@ -280,7 +280,13 @@ fn repeats_are_on_time_after_the_tempo_has_glided() {
 
 #[test]
 fn level_of_an_element_goes_for_what_it_sends_as_well() {
-    let cases = [SHORT[0], SHORT[1], (ShortEcho::Steady, LONG)];
+    let reverb = Tap::Bus(BusId::Reverb);
+    let cases = [
+        SHORT[0],
+        SHORT[1],
+        (ShortEcho::Steady, LONG),
+        (ShortEcho::Steady, reverb),
+    ];
     each(at_rates(cases), |(hertz, (echo, tap))| {
         let events = || {
             let phrase = (tap == LONG).then(|| at(0.0, opens(1, 3)));

@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod scenes;
+#[cfg(test)]
 mod tests;
 
 use std::collections::VecDeque;
@@ -11,7 +13,7 @@ use soundscape_engine::{
     scenes::{Change, ControlError},
     time::SampleTime,
 };
-use tonemill::registry::Registry;
+use tonemill::{profile::Profile, registry::Registry};
 
 use crate::{
     arrangement::Arrangement,
@@ -53,7 +55,7 @@ impl Performer {
     /// If the graph makes no sense, which is a mistake in this crate.
     #[must_use]
     pub fn resume(composition: Composition, rate: Rate) -> Self {
-        Self::with_types(composition, rate, &[], graph::types)
+        Self::with_types(composition, rate, &[], graph::types, Profile::render())
     }
 
     /// The same for somebody who also wants to hear every [`stem`](Self::stem) and the
@@ -65,16 +67,17 @@ impl Performer {
     #[must_use]
     pub fn with_stems(composition: Composition, rate: Rate) -> Self {
         let taps: Vec<_> = Tap::stems().map(Tap::Stem).chain([Tap::Mix]).collect();
-        Self::with_types(composition, rate, &taps, graph::types)
+        Self::with_types(composition, rate, &taps, graph::types, Profile::render())
     }
 
     /// The same with other node types, which know their own instrument by the same description, and
-    /// with sound from these places in the graph.
-    fn with_types(
+    /// with sound from these places in the graph, in another quality.
+    pub(crate) fn with_types(
         mut composition: Composition,
         rate: Rate,
         taps: &[Tap],
         types: impl FnOnce(OwnInstrument) -> Registry<f32>,
+        profile: Profile,
     ) -> Self {
         let time = composition.time();
         let clock = Clock::new(time, rate);
@@ -92,7 +95,7 @@ impl Performer {
         }
         Self {
             composition,
-            player: Player::new(arrangement, clock, chance, taps, types),
+            player: Player::new(arrangement, clock, chance, taps, types, profile),
             clock,
             time,
             coming,
@@ -104,6 +107,13 @@ impl Performer {
     #[must_use]
     pub const fn rate(&self) -> Rate {
         self.clock.rate()
+    }
+
+    /// Samples by which everything that is heard is late: it belongs to the time this much earlier
+    /// than the block rendered.
+    #[must_use]
+    pub fn latency(&self) -> usize {
+        self.player.latency()
     }
 
     /// Time of the first sample of the next block.
@@ -170,14 +180,14 @@ impl Performer {
         Tap::stems()
     }
 
-    /// The block before the master. It is silent unless the performer was made
+    /// The block with the glue, before the master. It is silent unless the performer was made
     /// [`with_stems`](Self::with_stems).
     #[must_use]
     pub fn mix(&self) -> &StereoBlock {
         self.heard_at(Tap::Mix)
     }
 
-    fn heard_at(&self, tap: Tap) -> &StereoBlock {
+    pub(crate) fn heard_at(&self, tap: Tap) -> &StereoBlock {
         self.player.heard_at(tap.sink())
     }
 

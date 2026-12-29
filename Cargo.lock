@@ -637,7 +637,6 @@ version = "0.1.0"
 dependencies = [
  "allocation-counter",
  "postcard",
- "proptest",
  "serde",
  "serde_json",
  "thiserror",
@@ -674,7 +673,9 @@ version = "0.1.0"
 dependencies = [
  "allocation-counter",
  "postcard",
+ "proptest",
  "serde",
+ "serde_json",
  "soundscape-engine",
  "tonemill",
 ]

@@ -72,7 +72,7 @@ fn every_element_has_a_low_cut_below_its_lowest_tone() {
         .iter()
         .flat_map(|&hertz| LOWS.map(|case| (hertz, case)));
     each(cases, |(hertz, (element, cut, lowest))| {
-        let taps = [Tap::Tracks(element), Tap::Stem(BusId::Element(element))];
+        let taps = [Tap::Tracks(element), Tap::Bus(BusId::Element(element))];
         let mut stage = sounding(hertz, only(&[(element, 1000)]), &taps, tones);
         // The cut has to settle.
         stage.listen(1.0, taps);
@@ -93,7 +93,7 @@ fn drone_leaves_the_lowest_range_to_a_bass_without_a_click() {
     /// The lowest tone of a drone without a bass, the lowest beside one, and the one above.
     const TONES: [f64; 3] = [65.4, 130.8, 261.6];
     for hertz in RATES {
-        let drone = [Tap::Stem(BusId::Element(Element::Drone))];
+        let drone = [Tap::Bus(BusId::Element(Element::Drone))];
         let mut stage = sounding(hertz, only(&[(Element::Drone, 1000)]), &drone, |_, time| {
             [TONES.map(|hertz| 0.1 * sine(hertz, time)).iter().sum(); 2]
         });
@@ -124,7 +124,7 @@ fn drone_leaves_the_lowest_range_to_a_bass_without_a_click() {
 
 #[test]
 fn nothing_makes_room_for_a_sound_that_is_turned_down() {
-    let pads = [Tap::Stem(BusId::Element(Element::Pads))];
+    let pads = [Tap::Bus(BusId::Element(Element::Pads))];
     for hertz in RATES {
         let [silent, muted, heard] = [None, Some(0), Some(700)].map(|level| {
             let controls = only(&[(Element::Pads, 700), (Element::Leads, level.unwrap_or(700))]);
@@ -203,7 +203,7 @@ fn no_track_rumbles_below_its_low_cut() {
             ]
         });
         let events = [at(0, start)].into_iter().chain(notes).collect();
-        let stem = [Tap::Stem(BusId::Element(element))];
+        let stem = [Tap::Bus(BusId::Element(element))];
         let controls = only(&[(element, 1000)]);
         let mut stage = Stage::new(Rate::CLOCK, controls, events, &stem, graph::types);
         let [heard] = stage.listen(SECONDS, stem);
@@ -249,7 +249,7 @@ fn around_a_change(
         });
         events.extend(change.into_iter().chain(note));
     }
-    let stem = [Tap::Stem(BusId::Element(element))];
+    let stem = [Tap::Bus(BusId::Element(element))];
     let controls = only(&[(element, 1000)]);
     let mut stage = Stage::new(Rate::CLOCK, controls, events, &stem, graph::types);
     // Whole blocks, to just before the second note.

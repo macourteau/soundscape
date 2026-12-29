@@ -1,6 +1,6 @@
 //! A master that pushes everything down when several elements are loud.
 
-use crate::{
+use soundscape_engine::{
     audio::{BLOCK, SAMPLE_RATE},
     test_sound::Recording,
 };

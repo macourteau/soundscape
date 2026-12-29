@@ -33,7 +33,8 @@ impl Sub for SampleTime {
 }
 
 /// A duration in ticks.
-pub(crate) const fn seconds(seconds: u32) -> u64 {
+#[must_use]
+pub const fn seconds(seconds: u32) -> u64 {
     seconds as u64 * SAMPLE_RATE as u64
 }
 

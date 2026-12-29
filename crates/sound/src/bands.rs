@@ -98,13 +98,16 @@ const fn moving(kind: Kind, frequency: f32, path: u16, seconds: f32, gain: f32) 
     })
 }
 
+/// What the room loses.
+const REVERB_CUT: HighCut = (Hertz(4_500.0), Plain(0.6));
+
 /// The low cut of the leads.
 const LEADS_CUT: Band = low_cut_beside_bass(130.0, 200.0);
 
 fn bands(id: BusId) -> Vec<Band> {
     match id {
         BusId::Element(element) => bands_of(element),
-        // Deep bass would blur and pile up in an echo.
+        // Deep bass would blur and pile up in an echo or a room.
         BusId::Echo | BusId::PingPongEcho => {
             vec![low_cut(120.0), low_cut(120.0), Band::HighCut(SHORT_CUT)]
         }
@@ -112,7 +115,12 @@ fn bands(id: BusId) -> Vec<Band> {
         // tones by up to an eighth of a cycle, and a repeat that is not moved as well would weaken a
         // tone that still rings.
         BusId::LongEcho => vec![LEADS_CUT, Band::HighCut(LONG_CUT)],
-        BusId::Reverb => vec![],
+        // Pads and drones reach it with their lows, so it needs a cut like theirs.
+        BusId::Reverb => vec![
+            low_cut_beside_bass(120.0, 250.0),
+            low_cut_beside_bass(120.0, 250.0),
+            Band::HighCut(REVERB_CUT),
+        ],
     }
 }
 
@@ -148,15 +156,16 @@ fn bands_of(element: Element) -> Vec<Band> {
     }
 }
 
-/// The decibels of loudness that the low cut takes from an element when it goes up for a bass.
-pub(crate) const fn taken_by_bass(element: Element) -> f32 {
-    match element {
-        Element::TunedNoise => 1.1,
-        Element::Drone => 1.6,
-        Element::Pads => 2.6,
-        Element::Bells => 0.3,
-        Element::Leads => 0.2,
-        Element::Noise | Element::Bass | Element::Percussion => 0.0,
+/// The decibels of loudness that the low cuts take from a bus when they go up for a bass.
+pub(crate) const fn taken_by_bass(id: BusId) -> f32 {
+    match id {
+        BusId::Element(Element::TunedNoise) => 1.1,
+        BusId::Element(Element::Drone) => 1.6,
+        BusId::Element(Element::Pads) => 2.6,
+        BusId::Element(Element::Bells) => 0.3,
+        BusId::Element(Element::Leads) => 0.2,
+        BusId::Reverb => 2.0,
+        _ => 0.0,
     }
 }
 
