@@ -41,6 +41,8 @@ impl Desk {
             Message::Gain(edge, Ratio(gain)) => {
                 gains.insert(edge, gain);
             }
+            // They belong to the equalizers.
+            Message::Value(..) => {}
             other => panic!("{other:?} does not belong to the mixer"),
         });
         self.now = self.now.after_block();
@@ -60,32 +62,54 @@ fn range(low: u16, high: u16) -> LevelRange {
 #[test]
 fn level_goes_to_its_slider_softly_and_stays_there() {
     let mut controls = Scene::Everyday.controls();
-    controls.levels[Element::Pads] = range(1000, 1000);
+    controls.levels[Element::Noise] = range(1000, 1000);
     let mut desk = Desk::new(controls);
     desk.block();
-    assert!(desk.level(Element::Pads).abs() < 1e-6);
+    assert!(desk.level(Element::Noise).abs() < 1e-6);
     // Half of the way is 12 dB down.
-    desk.controls.levels[Element::Pads] = range(500, 500);
+    desk.controls.levels[Element::Noise] = range(500, 500);
     for _ in 0..2 * SECOND {
-        let before = desk.level(Element::Pads);
+        let before = desk.level(Element::Noise);
         desk.block();
-        let step = before - desk.level(Element::Pads);
+        let step = before - desk.level(Element::Noise);
         assert!((0.0..0.25).contains(&step), "{step} dB in a block");
     }
-    assert!((desk.level(Element::Pads) + 12.04).abs() < 0.01);
+    assert!((desk.level(Element::Noise) + 12.04).abs() < 0.01);
+}
+
+#[test]
+fn level_makes_up_for_what_the_cut_beside_a_bass_takes() {
+    let mut controls = Scene::Everyday.controls();
+    controls.levels[Element::Bass] = range(0, 0);
+    for element in [Element::Pads, Element::Noise] {
+        controls.levels[element] = range(700, 700);
+    }
+    let mut desk = Desk::new(controls);
+    desk.block();
+    let before = [Element::Pads, Element::Noise].map(|element| desk.level(element));
+    desk.controls.levels[Element::Bass] = range(300, 300);
+    for _ in 0..20 * SECOND {
+        desk.block();
+    }
+    let after = [Element::Pads, Element::Noise].map(|element| desk.level(element));
+    assert!(
+        (after[0] - before[0] - 2.6).abs() < 0.01,
+        "{before:?} {after:?}"
+    );
+    assert!((after[1] - before[1]).abs() < 0.01, "{before:?} {after:?}");
 }
 
 #[test]
 fn level_wanders_within_its_range() {
     let mut controls = Scene::Everyday.controls();
-    controls.levels[Element::Drone] = range(400, 800);
+    controls.levels[Element::Noise] = range(400, 800);
     let mut desk = Desk::new(controls);
     let mut levels = Vec::new();
     for _ in 0..1200 {
         for _ in 0..SECOND {
             desk.block();
         }
-        levels.push(desk.level(Element::Drone));
+        levels.push(desk.level(Element::Noise));
     }
     let [low, high] = [0.4_f64, 0.8].map(|slider| 40.0 * slider.log10());
     let is_within = |level: &f64| (low - 0.1..high + 0.1).contains(level);

@@ -7,12 +7,13 @@ use tonemill::{
     node::MakeNode,
     nodes::{
         basic::mix::{self, Mix},
+        equalizer::{self, Equalizer},
         sink,
     },
     registry::Registry,
 };
 
-use crate::own;
+use crate::{bands, own};
 
 /// All buses lead here.
 const MAIN: NodeId = NodeId::from_name("main");
@@ -26,7 +27,15 @@ fn bus(element: Element) -> NodeId {
     NodeId::from_name(&format!("{element:?}"))
 }
 
-/// The bus of an element behind its level.
+/// The equalizer behind the bus of an element.
+pub(crate) fn equalized(element: Element) -> NodeId {
+    NodeId::from_name(&format!("{element:?} equalized"))
+}
+
+/// The sound for which other elements make room.
+const LEADING: NodeId = NodeId::from_name("leading");
+
+/// The bus of an element behind its equalizer and its level.
 fn leveled(element: Element) -> NodeId {
     NodeId::from_name(&format!("{element:?} at its level"))
 }
@@ -42,6 +51,7 @@ pub(crate) fn types(own: impl MakeNode<f32>) -> Registry<f32> {
     types
         .insert(own)
         .and_then(|()| types.insert(Mix))
+        .and_then(|()| types.insert(Equalizer))
         .expect("every type has a name of its own and describes its settings");
     types
 }
@@ -50,20 +60,36 @@ pub(crate) fn types(own: impl MakeNode<f32>) -> Registry<f32> {
 pub(crate) fn without_instruments() -> Graph {
     let mut graph = Graph::default();
     graph.nodes.insert(MAIN, NodeSpec::new(mix::NAME));
+    graph.nodes.insert(LEADING, NodeSpec::new(mix::NAME));
     graph.nodes.insert(OUT, NodeSpec::new(sink::NAME));
     let to_out = Edge::new((MAIN, mix::OUT), (OUT, sink::IN));
     graph.edges.insert(ROOM, to_out);
     for element in Element::ALL {
-        let [bus, leveled] = [bus(element), leveled(element)];
-        for node in [bus, leveled] {
-            graph.nodes.insert(node, NodeSpec::new(mix::NAME));
+        let [bus, equalized, leveled] = [bus(element), equalized(element), leveled(element)];
+        graph.nodes.extend([
+            (bus, NodeSpec::new(mix::NAME)),
+            (equalized, bands::equalizer(element)),
+            (leveled, NodeSpec::new(mix::NAME)),
+        ]);
+        let to_level = Edge::new((equalized, equalizer::OUT), (leveled, mix::IN));
+        graph.edges.insert(level(element), to_level);
+        let mut connect = |to: &str, edge| {
+            let id = EdgeId::from_name(&format!("{element:?} to {to}"));
+            graph.edges.insert(id, edge);
+        };
+        connect(
+            "equalizer",
+            Edge::new((bus, mix::OUT), (equalized, equalizer::IN)),
+        );
+        let place = mix::IN.at(element as u32);
+        connect("main", Edge::new((leveled, mix::OUT), (MAIN, place)));
+        if matches!(element, Element::Leads | Element::Bells) {
+            connect("leading", Edge::new((leveled, mix::OUT), (LEADING, place)));
         }
-        let to_level = Edge::new((bus, mix::OUT), (leveled, mix::IN));
-        let to_main = Edge::new((leveled, mix::OUT), (MAIN, mix::IN.at(element as u32)));
-        let id = EdgeId::from_name(&format!("{element:?} to main"));
-        graph
-            .edges
-            .extend([(level(element), to_level), (id, to_main)]);
+        if bands::makes_room(element) {
+            let to = (equalized, equalizer::SIDECHAIN);
+            connect("sidechain", Edge::new((LEADING, mix::OUT), to));
+        }
     }
     graph
 }

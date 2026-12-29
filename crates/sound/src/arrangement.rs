@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 use soundscape_engine::{
     Transport, WrittenBlock,
-    audio::{BLOCK, SAMPLE_RATE},
+    audio::BLOCK,
     chance::Chance,
     echo::ShortEcho,
     element::{Element, PerElement},
@@ -28,14 +28,11 @@ use tonemill::{
 };
 
 use crate::{
-    clock::Clock,
+    clock::{Clock, SECOND},
     graph::Place,
     mixer::Mixer,
     own::{BRIGHTNESS, FROM, GIVES_WAY, INTO, PING_PONG, PROGRESS, number_of},
 };
-
-/// Ticks in a second.
-const SECOND: u64 = SAMPLE_RATE as u64;
 
 /// Ticks in which a track fades out that still sounds when its element gets a third instrument.
 const FADE: u64 = SECOND / 2;
@@ -52,11 +49,30 @@ const RINGS: u64 = 45 * SECOND;
 pub(crate) enum Message {
     Edit(Vec<Change>),
     Note(NodeId, NoteAction),
-    Value(NodeId, &'static str, Value),
-    Curve(NodeId, &'static str, Curve),
+    Value(Parameter, Value),
+    Curve(Parameter, Curve),
     Gain(EdgeId, Ratio),
     GainCurve(EdgeId, Curve),
     Transport(tonemill::Transport),
+}
+
+/// A parameter of a node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Parameter {
+    pub(crate) node: NodeId,
+    pub(crate) name: &'static str,
+    /// Which one, if it repeats.
+    pub(crate) place: u32,
+}
+
+impl Parameter {
+    pub(crate) const fn new<T>(node: NodeId, key: Key<T>) -> Self {
+        Self {
+            node,
+            name: key.name(),
+            place: key.place(),
+        }
+    }
 }
 
 /// A message and the moment at which it applies.
@@ -241,9 +257,9 @@ impl Arrangement {
         let curve = self.curve(now, progress, until, 1.0);
         for (key, id) in [(FROM, from), (INTO, into)] {
             let value = number_of(id).into();
-            self.send(now, Message::Value(node, key.name(), value));
+            self.send(now, Message::Value(Parameter::new(node, key), value));
         }
-        self.send(now, Message::Curve(node, PROGRESS.name(), curve));
+        self.send(now, Message::Curve(Parameter::new(node, PROGRESS), curve));
     }
 
     /// Gives later notes to this instrument. A track that was still outgoing has to make room for the
@@ -353,7 +369,7 @@ impl Arrangement {
     /// Sends a value to all instruments.
     fn send_value<T: ParameterType>(&mut self, now: SampleTime, key: Key<T>, value: T) {
         for node in self.nodes() {
-            self.send(now, Message::Value(node, key.name(), value.into()));
+            self.send(now, Message::Value(Parameter::new(node, key), value.into()));
         }
     }
 

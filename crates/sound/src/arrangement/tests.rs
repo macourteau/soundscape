@@ -316,8 +316,8 @@ fn nothing_is_sent_to_a_node_that_is_removed() {
                 for timed in &part.messages {
                     let is_for_it = match &timed.message {
                         Message::Note(node, _)
-                        | Message::Value(node, ..)
-                        | Message::Curve(node, ..) => node == id,
+                        | Message::Value(Parameter { node, .. }, _)
+                        | Message::Curve(Parameter { node, .. }, _) => node == id,
                         _ => false,
                     };
                     let is_before = clock.sample(timed.time) < clock.sample(removal.time);
@@ -351,7 +351,7 @@ fn notes_are_tuned_to_another_echo_once_the_sends_are_there() {
     part.block(&[sudden(LEADS, some(LEADS)[0])]);
     part.block(&[Event::ShortEcho(ShortEcho::PingPong)]);
     let moves = |part: &Part| {
-        let is_move = |timed: &&TimedMessage| matches!(timed.message, Message::Value(_, name, _) if name == PING_PONG.name());
+        let is_move = |timed: &&TimedMessage| matches!(timed.message, Message::Value(to, _) if to.name == PING_PONG.name());
         part.messages.iter().filter(is_move).count()
     };
     part.wait(4);

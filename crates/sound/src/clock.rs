@@ -6,6 +6,9 @@ use soundscape_engine::{
 };
 use tonemill::{Flicks, SampleRate};
 
+/// Ticks in a second.
+pub(crate) const SECOND: u64 = SAMPLE_RATE as u64;
+
 /// Tonemill's units of time in a tick.
 const TICK: u64 = Flicks::PER_SECOND / SAMPLE_RATE as u64;
 

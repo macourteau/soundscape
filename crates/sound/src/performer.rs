@@ -23,7 +23,7 @@ use tonemill::{
 };
 
 use crate::{
-    arrangement::{Arrangement, Message, TimedMessage},
+    arrangement::{Arrangement, Message, Parameter, TimedMessage},
     clock::Clock,
     graph::{self, Tap},
     own::OwnInstrument,
@@ -127,10 +127,14 @@ impl Performer {
                         }
                     }
                 }
-                // What the mixer has at the start. The core would go there from other values.
+                // What is so from the start. The core would go there from other values.
                 Message::Gain(edge, gain) if timed.time == time => {
                     let edge = graph.edges.get_mut(&edge).expect("it is in the graph");
                     edge.gain = gain.into();
+                }
+                Message::Value(Parameter { node, name, place }, value) if timed.time == time => {
+                    let node = graph.nodes.get_mut(&node).expect("it is in the graph");
+                    node.values.insert_by_name(name, place, value);
                 }
                 _ => others.push(timed),
             }
@@ -284,11 +288,11 @@ impl Performer {
         let sent = match timed.message {
             Message::Edit(changes) => send_edit(control, Edit::new(changes), time),
             Message::Note(node, action) => told(control.send_note(node, time, action)),
-            Message::Value(node, name, value) => {
-                told(control.send_value_by_name(node, name, 0, time, &value))
+            Message::Value(Parameter { node, name, place }, value) => {
+                told(control.send_value_by_name(node, name, place, time, &value))
             }
-            Message::Curve(node, name, curve) => {
-                told(control.send_curve_by_name(node, name, 0, &curve))
+            Message::Curve(Parameter { node, name, place }, curve) => {
+                told(control.send_curve_by_name(node, name, place, &curve))
             }
             Message::Gain(edge, gain) => told(control.send_gain(edge, time, gain)),
             Message::GainCurve(edge, curve) => told(control.send_gain_curve(edge, &curve)),

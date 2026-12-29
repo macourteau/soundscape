@@ -36,7 +36,7 @@ pub(crate) use curve::{Curve, SlowHighPass};
 pub(crate) use decaying_sines::DecayingSines;
 pub(crate) use envelope::{Adsr, Envelope};
 pub(crate) use fixed_delay::{FixedDelay, StereoDelay};
-pub(crate) use glide::Glide;
+pub use glide::Glide;
 pub(crate) use half_rate::{HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate};
 pub(crate) use ladder::{Ladder, LadderSetting, VOICES};
 pub(crate) use low_pass_response::LowPassResponse;

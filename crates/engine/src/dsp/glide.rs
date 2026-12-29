@@ -13,7 +13,7 @@ const TO_99: f32 = 6.64;
 /// It follows the exact curve of a critically damped spring, so it does not matter how the time is
 /// divided. One exponential for each call.
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
-pub(crate) struct Glide {
+pub struct Glide {
     value: f32,
     /// Change per tick.
     speed: f32,
@@ -21,7 +21,8 @@ pub(crate) struct Glide {
 
 impl Glide {
     /// A value at rest.
-    pub(crate) const fn at(value: f32) -> Self {
+    #[must_use]
+    pub const fn at(value: f32) -> Self {
         Self { value, speed: 0.0 }
     }
 
@@ -46,7 +47,7 @@ impl Glide {
     }
 
     /// Moves on by some ticks, at a pace that covers 99% of any distance in `seconds`.
-    pub(crate) fn towards(&mut self, target: f32, seconds: f32, ticks: usize) -> f32 {
+    pub fn towards(&mut self, target: f32, seconds: f32, ticks: usize) -> f32 {
         let rate = TO_99 / (seconds * SAMPLE_RATE as f32);
         let time = ticks as f32;
         let distance = self.value - target;

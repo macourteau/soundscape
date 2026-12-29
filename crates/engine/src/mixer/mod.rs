@@ -17,10 +17,10 @@ mod wiring;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::dsp::Glide;
 use crate::{
     audio::{BLOCK, Gain, Rate, StereoBlock},
     chance::Chance,
-    dsp::Glide,
     echo::{LongEcho, ShortEcho},
     effects::{EffectChain, SlotSettings, total_latency},
     element::{Element, PerElement},
