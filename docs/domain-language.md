@@ -6,7 +6,7 @@ One line of played time. Changing a control after a seek starts a branch that sh
 
 ## Composition
 
-The music of a timeline without its sound: what the listener has set, where the music is, and what comes next. **Not:** a snapshot, which also holds the sound.
+The music of a timeline without its sound: what the listener has set, where the music is, and what comes next. **Not:** a snapshot, which is a copy of it at one moment.
 
 ## Element
 
@@ -22,7 +22,7 @@ A synthesis method with a profile (envelope, harmonics, motion, effect sends) th
 
 ## Replay file
 
-The recipe of a whole timeline: seed, first settings and every change. The command line computes the music from it again. **Not:** a snapshot, which holds the engine's state at one moment, or a recording, which holds sound.
+The recipe of a whole timeline: seed, first settings and every change. The command line computes the music from it again. **Not:** a snapshot, which holds the composer's state at one moment, or a recording, which holds sound.
 
 ## Scene
 
