@@ -1,15 +1,13 @@
-use std::iter;
-
 use serde::{Deserialize, Serialize};
 use soundscape_engine::{
-    Snapshot, SnapshotError,
+    Composition,
     audio::SAMPLE_RATE,
     scenes::{ControlChange, Controls},
     time::SampleTime,
 };
 
 use crate::{
-    branch::{Branch, Kept},
+    branch::Branch,
     message::SceneMark,
     settings::{Action, Settings},
 };
@@ -45,12 +43,12 @@ pub(crate) struct Beginning {
 /// A saved timeline could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OpenError {
-    /// The history is damaged.
+    /// It is damaged.
     #[error("the saved history is damaged: {0}")]
-    History(#[from] postcard::Error),
-    /// The music at one of its moments is damaged.
-    #[error(transparent)]
-    Snapshot(#[from] SnapshotError),
+    Damaged(#[from] postcard::Error),
+    /// Playback could not begin where it was, or not return to where it came from.
+    #[error("the saved history does not lead to where playback was")]
+    Unreachable,
 }
 
 /// Where the last seek started.
@@ -113,16 +111,15 @@ impl History {
     /// Reads what was saved: the history, and the moment that playback continues from.
     pub(crate) fn read(bytes: &[u8]) -> Result<(Self, SampleTime), OpenError> {
         let (history, position): (Self, _) = postcard::from_bytes(bytes)?;
-        history.branches().try_for_each(Branch::check)?;
-        Ok((history, position))
-    }
-
-    fn branches(&self) -> impl Iterator<Item = &Branch> {
-        let left = self
-            .origin
-            .iter()
-            .filter_map(|origin| origin.branch.as_ref());
-        iter::once(&self.current).chain(left)
+        let returns = |origin: &Origin| {
+            let branch = origin.branch.as_ref().unwrap_or(&history.current);
+            branch.reaches(origin.time)
+        };
+        if history.current.reaches(position) && history.origin.as_ref().is_none_or(returns) {
+            Ok((history, position))
+        } else {
+            Err(OpenError::Unreachable)
+        }
     }
 
     pub(crate) fn branch(&self, place: Place) -> Option<&Branch> {
@@ -176,9 +173,9 @@ impl History {
     /// Adds the music at the end of the current branch, and forgets what is too old. `target` is
     /// where a seek under way goes to. It stays within reach, however long the listener takes to
     /// answer.
-    pub(crate) fn keep(&mut self, snapshot: Snapshot, target: Option<SampleTime>) {
+    pub(crate) fn keep(&mut self, music: Composition, target: Option<SampleTime>) {
         let time = self.current.end;
-        self.current.snapshots.push(Kept { time, snapshot });
+        self.current.snapshots.push(music);
         let earliest = SampleTime(time.0.saturating_sub(REACH));
         let earliest = target.map_or(earliest, |target| target.min(earliest));
         self.current.forget_before(earliest);
@@ -210,7 +207,7 @@ mod tests {
         let (seed, controls) = (1, Scene::Everyday.controls());
         let mut history = History::new(Beginning { seed, controls }, None);
         let music = Composition::new(seed, controls);
-        history.keep(music.snapshot(), None);
+        history.keep(music.clone(), None);
         (history, music)
     }
 
@@ -219,7 +216,7 @@ mod tests {
             let end = history.current.end + SNAPSHOT_EVERY;
             music.advance(end, &mut history.current.events);
             history.current.end = end;
-            history.keep(music.snapshot(), None);
+            history.keep(music.clone(), None);
         }
     }
 
@@ -235,12 +232,19 @@ mod tests {
         };
         history.go_to(Place::Current, from, settings);
         assert!(history.depart(to));
-        history.current.music_before(to)
+        history.current.music_before(to).clone()
     }
 
-    fn kept(history: &History) -> Vec<usize> {
-        let branches = history.branches();
-        branches.map(|branch| branch.snapshots.len()).collect()
+    fn left(history: &mut History) -> &mut Branch {
+        let origin = history.origin.as_mut().expect("a seek");
+        origin.branch.as_mut().expect("another branch")
+    }
+
+    fn kept(history: &mut History) -> [usize; 2] {
+        [
+            history.current.snapshots.len(),
+            left(history).snapshots.len(),
+        ]
     }
 
     #[test]
@@ -252,14 +256,14 @@ mod tests {
         assert_eq!(history.current.start(), SampleTime(0));
         play(&mut history, &mut music, 40);
         assert_eq!(history.current.start().0, 40 * MINUTE);
-        assert_eq!(kept(&history), [MOST]);
+        assert_eq!(history.current.snapshots.len(), MOST);
 
         // The oldest moment there is. What came before it is reached no more.
         let start = history.current.start();
         let mut music = seek(&mut history, start);
         play(&mut history, &mut music, 59);
         assert_eq!(history.current.start(), start);
-        assert_eq!(kept(&history), [MOST - 6, MOST]);
+        assert_eq!(kept(&mut history), [MOST - 6, MOST]);
         let size = history.save(start, Vec::new()).history.len();
         println!("two branches take {size} bytes");
         assert!(size < 2_000_000, "{size} bytes");
@@ -268,7 +272,7 @@ mod tests {
         let back = SampleTime(history.current.end.0 - 2 * MINUTE);
         let mut music = seek(&mut history, back);
         play(&mut history, &mut music, 1);
-        assert_eq!(kept(&history), [MOST - 12, MOST - 6]);
+        assert_eq!(kept(&mut history), [MOST - 12, MOST - 6]);
     }
 
     #[test]
@@ -290,18 +294,29 @@ mod tests {
     }
 
     #[test]
-    fn a_history_with_a_damaged_moment_is_refused() {
+    fn a_history_that_does_not_lead_to_both_ends_is_refused() {
         let (mut history, mut music) = history();
-        play(&mut history, &mut music, 2);
+        play(&mut history, &mut music, 3);
+        let mut music = seek(&mut history, SampleTime(MINUTE));
+        play(&mut history, &mut music, 1);
         let read = |history: &History| {
             let position = history.current.end;
             let read = History::read(&history.save(position, Vec::new()).history);
-            read.map(|(history, position)| (history.current.end, position))
+            read.map(|(_, position)| position)
         };
-        let end = history.current.end;
-        assert_eq!(read(&history), Ok((end, end)));
-        let nothing = postcard::from_bytes(&[0]).expect("an empty snapshot");
-        history.current.snapshots[3].snapshot = nothing;
-        assert!(matches!(read(&history), Err(OpenError::Snapshot(_))));
+        assert_eq!(read(&history), Ok(history.current.end));
+
+        let branches: [fn(&mut History) -> &mut Branch; 2] = [|history| &mut history.current, left];
+        for branch in branches {
+            let mut damaged = history.clone();
+            branch(&mut damaged).snapshots.clear();
+            assert_eq!(read(&damaged), Err(OpenError::Unreachable));
+
+            // What is left begins too late to prepare the sound for the end.
+            let mut damaged = history.clone();
+            let snapshots = &mut branch(&mut damaged).snapshots;
+            snapshots.drain(..snapshots.len() - 2);
+            assert_eq!(read(&damaged), Err(OpenError::Unreachable));
+        }
     }
 }

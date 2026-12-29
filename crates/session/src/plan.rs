@@ -98,7 +98,7 @@ impl Plan {
 }
 
 /// Writes the music from one moment to another, with the changes logged for that time.
-pub(crate) fn write(
+fn write(
     music: &mut Composition,
     log: &[LoggedChange],
     from: SampleTime,

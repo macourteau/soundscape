@@ -120,7 +120,7 @@ impl Session {
         let (history, position) = History::read(history)?;
         let opening = Approach::new(&history.current, position);
         // It plays nothing, but knows the music at this moment.
-        let silent = Engine::resume(history.current.music_before(position), Rate::CLOCK);
+        let silent = Engine::resume(history.current.music_before(position).clone(), Rate::CLOCK);
         let mut session = Self::with(silent, history, true);
         session.opening = Some(opening);
         session.tell();
@@ -318,10 +318,10 @@ impl Session {
         let time = self.time();
         let kept = &self.history.current.snapshots;
         let is_new =
-            time == self.history.current.end && kept.last().map(|kept| kept.time) != Some(time);
+            time == self.history.current.end && kept.last().map(Composition::time) != Some(time);
         if is_new && time.0.is_multiple_of(SNAPSHOT_EVERY) {
             let target = self.seek.as_ref().map(|seek| seek.approach.target());
-            let music = self.engine.composition().snapshot();
+            let music = self.engine.composition().clone();
             self.history.keep(music, target);
         }
         if self.saving && time.0.is_multiple_of(SAVE_EVERY) {

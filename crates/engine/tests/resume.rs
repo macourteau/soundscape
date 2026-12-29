@@ -107,13 +107,12 @@ fn every_stem_soon_is_as_loud_as_without_a_seek() {
         (746, LEAD, &[morphs]),
     ] {
         while original.time().0 < moment * SECOND {
-            states.push(original.composition().snapshot());
+            states.push(original.composition().clone());
             let next = original.time().0 / SECOND + 1;
             play(&mut original, next, next);
         }
         assert!(what.iter().all(|&is| has(original.composition(), is)));
-        let state = &states[(moment - lead - begins) as usize];
-        let state = Composition::restore(state).expect("a readable snapshot");
+        let state = states[(moment - lead - begins) as usize].clone();
         let mut resumed = Engine::resume(state, original.rate());
 
         let (from, to) = (moment, moment + COMPARED);

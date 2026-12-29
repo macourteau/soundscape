@@ -147,6 +147,18 @@ fn damaged_save_is_refused() {
 }
 
 #[test]
+fn nothing_is_saved_once_that_has_failed() {
+    let mut host = PLAYED.reopen();
+    host.session.stop_saving();
+    host.play(61);
+    assert!(host.saved.is_none());
+    assert!(!host.last(|update| match update {
+        Update::Reach(reach) => Some(reach.saved),
+        _ => None,
+    }));
+}
+
+#[test]
 fn settings_are_saved_as_changes_that_another_build_can_apply() {
     let mut other = Host::new(sparse());
     let save = PLAYED.saved.clone().expect("a save");
@@ -252,6 +264,11 @@ fn engine_for_an_export_follows_the_timeline_as_shown() {
     host.seek(15);
     host.choose(SeekChoice::RestoreEarlier);
     host.play(20);
+
+    // An export that begins with a change has it too.
+    let (_, changes) = host.session.approach(seconds(12)).finish();
+    let times: Vec<_> = changes.iter().map(|logged| logged.time).collect();
+    assert_eq!(times, [seconds(12)]);
 
     let (mut engine, changes) = host.session.approach(seconds(5)).finish();
     let changes: Vec<_> = changes.iter().map(|c| (c.time, c.change)).collect();

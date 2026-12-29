@@ -2,7 +2,7 @@ use std::mem::discriminant;
 
 use serde::{Deserialize, Serialize};
 use soundscape_engine::{
-    Composition, Engine, Snapshot, SnapshotError,
+    Composition, Engine,
     event::{Event, TimedEvent},
     scenes::Change,
     time::SampleTime,
@@ -15,13 +15,6 @@ use crate::{
     settings::same_target,
 };
 
-/// The music at one moment, before the control changes logged for that moment.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct Kept {
-    pub(crate) time: SampleTime,
-    pub(crate) snapshot: Snapshot,
-}
-
 /// One line of played time, with everything needed to show it and to play it again.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub(crate) struct Branch {
@@ -31,7 +24,8 @@ pub(crate) struct Branch {
     /// The scene that the timeline began in, and then those that the listener went to. Like
     /// changes, they can wait to be replayed. There are few enough to show them all.
     pub(crate) scenes: Vec<SceneMark>,
-    pub(crate) snapshots: Vec<Kept>,
+    /// The music at some moments, each before the control changes logged for it.
+    pub(crate) snapshots: Vec<Composition>,
     pub(crate) events: Vec<TimedEvent>,
     pub(crate) levels: Vec<Levels>,
     /// How far it has been played.
@@ -80,7 +74,7 @@ impl Branch {
     pub(crate) fn cut(&mut self, time: SampleTime) {
         self.events.retain(|timed| timed.time < time);
         self.levels.retain(|levels| levels.time < time);
-        self.snapshots.retain(|kept| kept.time <= time);
+        self.snapshots.retain(|music| music.time() <= time);
         self.end = time;
     }
 
@@ -88,23 +82,21 @@ impl Branch {
     /// prepared before it.
     pub(crate) fn start(&self) -> SampleTime {
         match self.snapshots.first() {
-            Some(kept) if kept.time > SampleTime(0) => kept.time + LONGEST_LEAD,
-            Some(kept) => kept.time,
+            Some(music) if music.time() > SampleTime(0) => music.time() + LONGEST_LEAD,
+            Some(music) => music.time(),
             None => self.end,
         }
     }
 
-    /// The music at the last snapshot up to a moment that is not before the first one.
-    pub(crate) fn music_before(&self, time: SampleTime) -> Composition {
-        let next = self.snapshots.partition_point(|kept| kept.time <= time);
-        let last = &self.snapshots[next - 1];
-        Composition::restore(&last.snapshot).expect("a history that was read has been checked")
+    /// Whether playback can move to this moment.
+    pub(crate) fn reaches(&self, time: SampleTime) -> bool {
+        !self.snapshots.is_empty() && (self.start()..=self.end).contains(&time)
     }
 
-    /// Finds out whether every snapshot can be read.
-    pub(crate) fn check(&self) -> Result<(), SnapshotError> {
-        let restore = |kept: &Kept| Composition::restore(&kept.snapshot).map(drop);
-        self.snapshots.iter().try_for_each(restore)
+    /// The music at the last snapshot up to a moment that is not before the first one.
+    pub(crate) fn music_before(&self, time: SampleTime) -> &Composition {
+        let next = self.snapshots.partition_point(|music| music.time() <= time);
+        &self.snapshots[next - 1]
     }
 
     /// Forgets what nobody needs to reach this moment or a later one. Events that were still in force
@@ -112,7 +104,7 @@ impl Branch {
     pub(crate) fn forget_before(&mut self, time: SampleTime) {
         // The sound may begin at the last snapshot before its longest lead.
         self.snapshots
-            .retain(|kept| kept.time + (LONGEST_LEAD + SNAPSHOT_EVERY) > time);
+            .retain(|music| music.time() + (LONGEST_LEAD + SNAPSHOT_EVERY) > time);
         let start = self.start();
         self.levels.retain(|levels| levels.time >= start);
 

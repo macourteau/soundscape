@@ -226,9 +226,8 @@ impl Host {
         let mut engine = engine_at(controls, changes, now);
         let mut powers = [0.0; 2];
         for second in 0..for_seconds {
-            let music = [self.session.composition(), engine.composition()];
-            let [played, expected] = music.map(Composition::snapshot);
-            assert!(played == expected, "music {second} s after {now:?}");
+            let music = [self.session.composition(), engine.composition()].map(stored);
+            assert!(music[0] == music[1], "music {second} s after {now:?}");
             let expected = (0..SECOND).map(|_| play_block(&mut engine, changes).0);
             powers[0] += power(&self.play(1));
             powers[1] += power(&expected.collect::<Vec<_>>());
@@ -250,6 +249,11 @@ impl Host {
             "{logged:?}"
         );
     }
+}
+
+/// The whole state of the music, to compare it.
+pub(crate) fn stored(music: &Composition) -> Vec<u8> {
+    postcard::to_allocvec(music).expect("music can be stored")
 }
 
 pub(crate) fn power(blocks: &[StereoBlock]) -> f64 {

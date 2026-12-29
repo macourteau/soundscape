@@ -9,7 +9,6 @@ use soundscape_engine::{
 use crate::{
     branch::{Branch, play},
     message::LoggedChange,
-    plan::write,
 };
 
 const SECOND: u64 = SAMPLE_RATE as u64;
@@ -37,12 +36,12 @@ pub struct Approach {
 impl Approach {
     /// Sets out to a moment that the branch [reaches](Branch::start).
     pub(crate) fn new(branch: &Branch, target: SampleTime) -> Self {
-        let mut music = branch.music_before(target);
-        let from = music.time();
-        write(&mut music, &branch.log, from, target, &mut Vec::new());
-        let lead = if repeats(&music) { LONGEST_LEAD } else { LEAD };
+        // A phrase that begins between this moment and the target needs no more than the usual lead,
+        // which begins even earlier.
+        let is_repeating = repeats(branch.music_before(target));
+        let lead = if is_repeating { LONGEST_LEAD } else { LEAD };
         let start = SampleTime(target.0.saturating_sub(lead));
-        let engine = Engine::resume(branch.music_before(start), Rate::CLOCK);
+        let engine = Engine::resume(branch.music_before(start).clone(), Rate::CLOCK);
         Self {
             from: engine.time(),
             target,

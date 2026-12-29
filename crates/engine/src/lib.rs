@@ -31,7 +31,7 @@ mod test_sound;
 pub mod time;
 mod transport;
 
-pub use composition::{Composition, Snapshot, SnapshotError, WrittenBlock};
+pub use composition::{Composition, WrittenBlock};
 pub use engine::Engine;
 pub use music::Music;
 pub use playing::Playing;

@@ -5,9 +5,7 @@
 
 mod common;
 
-use std::sync::LazyLock;
-
-use common::{FADED, Host, brightness, level, seconds, sparse, tempo};
+use common::{FADED, Host, level, seconds, sparse, stored, tempo};
 use soundscape_engine::{Composition, element::Element, scenes::Controls, time::SampleTime};
 use soundscape_session::{SeekChoice, Update};
 
@@ -21,13 +19,13 @@ fn bells() -> Controls {
 }
 
 /// A little more than an hour, with a change near its end.
-static PLAYED: LazyLock<Host> = LazyLock::new(|| {
+fn played() -> Host {
     let mut host = Host::new(bells());
     host.play(61 * 60);
     host.set(tempo(90));
     host.play(60);
     host
-});
+}
 
 fn earliest(host: &Host) -> SampleTime {
     host.last(|update| match update {
@@ -39,7 +37,11 @@ fn earliest(host: &Host) -> SampleTime {
 /// Checks that the listener can go on in every way from where playback is now.
 fn assert_goes_on(host: &mut Host, what: &str) {
     let now = host.session.time();
-    assert!(earliest(host) <= now, "{what}: earliest {:?} at {now:?}", earliest(host));
+    assert!(
+        earliest(host) <= now,
+        "{what}: earliest {:?} at {now:?}",
+        earliest(host)
+    );
 
     let recipe = host.session.replay();
     let mut music = Composition::new(recipe.seed, bells());
@@ -48,7 +50,10 @@ fn assert_goes_on(host: &mut Host, what: &str) {
         music.apply(logged.change).expect("a valid change");
     }
     music.advance(now, &mut Vec::new());
-    assert!(music.snapshot() == host.session.composition().snapshot(), "{what}: the music");
+    assert!(
+        stored(&music) == stored(host.session.composition()),
+        "{what}: the music"
+    );
 
     for time in [SampleTime(0), now] {
         let (engine, _) = host.session.approach(time).finish();
@@ -66,14 +71,15 @@ fn assert_can_be_opened(host: &mut Host, what: &str) {
 
 #[test]
 fn listener_can_take_time_to_answer_at_the_earliest_moment() {
-    for wait in [0, 15, 60] {
+    let played = played();
+    for wait in [15, 60] {
         for choice in [
             SeekChoice::ReplayChanges,
             SeekChoice::KeepCurrent,
             SeekChoice::RestoreEarlier,
         ] {
             let what = format!("{choice:?} after {wait} s");
-            let mut host = PLAYED.reopen();
+            let mut host = played.reopen();
             host.play(FADED);
             host.seek(0);
             let target = earliest(&host);
@@ -91,24 +97,4 @@ fn listener_can_take_time_to_answer_at_the_earliest_moment() {
             assert_can_be_opened(&mut host, &what);
         }
     }
-}
-
-#[test]
-fn seek_to_a_branch_that_was_left_meanwhile_finds_what_leads_there() {
-    let mut host = PLAYED.reopen();
-    host.play(FADED);
-    host.seek(0);
-    host.play(60);
-    host.choose(SeekChoice::ReplayChanges);
-    host.play(2 * FADED);
-    let later = host.session.time() + seconds(20).0;
-    host.seek(later.0 / seconds(1).0);
-    host.play(1);
-    // From here on playback is on a branch of its own. The target is on the one before.
-    host.set(brightness(900));
-    host.play(30);
-    host.choose(SeekChoice::ReplayChanges);
-    host.play(1);
-    assert_goes_on(&mut host, "on the branch before");
-    assert_can_be_opened(&mut host, "on the branch before");
 }

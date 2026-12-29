@@ -11,7 +11,6 @@ publish.workspace = true
 typescript = ["dep:tsify", "dep:wasm-bindgen"]
 
 [dependencies]
-postcard.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tsify = { workspace = true, optional = true }
@@ -19,6 +18,7 @@ wasm-bindgen = { workspace = true, optional = true }
 
 [dev-dependencies]
 allocation-counter.workspace = true
+postcard.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
 

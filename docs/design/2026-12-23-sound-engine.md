@@ -104,11 +104,11 @@ The master makes the mix 6 dB louder just before its limiter. The built-in scene
 
 ### History
 
-A snapshot holds the state of the composer, not of the sound: about 1 KB, from which the same music goes on. One is taken every 10 seconds and kept for an hour, for the current branch and the one before it. Together with the events of both that is about half a megabyte, in memory. Once a minute all of it is saved in browser storage, in place of what was there. If storage is unavailable, seeking reaches back an hour as well, but the timeline is gone once the page is closed, and the page says so.
+A snapshot holds the state of the composer, not of the sound: from which the same music goes on. It takes about 3 KB in memory and 1 KB in storage. One is taken every 10 seconds and kept for an hour, for the current branch and the one before it. With two full branches, everything in the memory of the engine's Worker takes about 20 MB. Once a minute the history is saved in browser storage, in place of what was there, which is up to 0.6 MB. If storage is unavailable, seeking reaches back an hour as well, but the timeline is gone once the page is closed, and the page says so.
 
 The size of a snapshot limits nothing. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 32, four bars, in mono at a low sample rate.
 
-Reopening the page is a seek to the moment that was saved last. Its silent run happens while the page is already there. If the listener presses play before it is over, the sound fades in as soon as it is. If the engine has been updated since, it could not read the history: the page keeps the scene and settings and starts a new timeline.
+Reopening the page is a seek to the moment that was saved last. Its silent run happens while the page is already there. If the listener presses play before it is over, the page says that the sound is being prepared, and it fades in as soon as it is. If the engine has been updated since, it could not read the history: the page keeps the scene and settings and starts a new timeline.
 
 ## Critical procedures
 
@@ -120,9 +120,9 @@ Reopening the page is a seek to the moment that was saved last. Its silent run h
 
 **Seeking** (protects the promise that each choice sounds as labelled).
 
-1. Fix the target when the listener asks, and keep playing.
+1. Fix the target when the listener asks, and keep playing. What leads there is kept until playback has moved, even if the answer takes longer than the hour reaches back.
 2. If a control changed between the target and now, or a logged change is still waiting to be replayed, obtain a choice: from the listener, or "Replay my changes" when the tab is hidden.
-3. Take the last snapshot at least 10 seconds before the target, or 40 while the long echo still repeats at the target. If the music is younger than that, start at its beginning. An engine goes on from there out of silence: held notes start again, and an instrument that was turning into another one goes on with it.
+3. Take the last snapshot at least 10 seconds before the target, or 40 if the long echo was still repeating at the last one before the target. If the music is younger than that, start at its beginning. An engine goes on from there out of silence: held notes start again, and an instrument that was turning into another one goes on with it.
 4. Run silently to the target, with the logged changes, then fade over at most 4 seconds. For "Keep current settings", controls glide to today's values during that fade, and the instruments they exclude are released. The silent run lasts 10 to 20 seconds, or up to 50 for the long echo. At the target speed that takes up to 2.5 seconds, or 6.3. Drone, pads and tuned noise swell in their own way afterwards. Everything else sounds as before.
 5. If playback is paused, do all of this but stay paused at the target.
 6. After a hidden-tab seek, offer the other two choices until playback catches up with the point the seek started from. A late choice takes effect where playback is, without another jump. It uses the settings saved at the seek or at the target, except for controls changed since.
