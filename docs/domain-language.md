@@ -34,7 +34,7 @@ Moving playback to an earlier moment.
 
 ## Snapshot
 
-A complete copy of the engine's state at one moment, from which it continues exactly.
+The composer's state at one moment, from which the same music continues.
 
 ## Stem
 
