@@ -4,13 +4,16 @@
 //! the audio engine [Tonemill](https://github.com/tonemill-dev/tonemill) understands: notes, chords,
 //! a transport, values of parameters and edits of the graph. Every instrument that plays is a node.
 //!
-//! The graph leads all instruments to one mix. It has no levels, sends or effects.
+//! The graph has a bus for each element, with its level behind it, and one main mix. It has no sends
+//! and no effects.
 
 mod arrangement;
 mod clock;
+mod dial;
 #[cfg(test)]
 mod direct;
 mod graph;
+mod mixer;
 mod own;
 mod performer;
 

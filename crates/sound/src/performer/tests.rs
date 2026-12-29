@@ -12,8 +12,8 @@ use soundscape_engine::{
     element::{Element, PerElement},
     event::Event,
     instruments::{InstrumentId, InstrumentSet},
-    mixer::Smooth,
-    scenes::{Amount, ControlChange, Controls, Scene},
+    mixer::{Smooth, room},
+    scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
     time::Tempo,
 };
 
@@ -228,7 +228,7 @@ fn silent(music: Composition, hertz: u32, is_broken: bool) -> (Performer, Arc<Mu
             is_broken,
         })
     };
-    (Performer::with_types(music, rate(hertz), types), heard)
+    (Performer::with_types(music, rate(hertz), &[], types), heard)
 }
 
 /// Plays for some minutes, and checks that the performer keeps its lead. Returns all events.
@@ -401,10 +401,11 @@ fn unchanging() -> Controls {
 }
 
 /// Goes on with music from where it is, once with a performer and once without a graph, and returns
-/// how far the sounds are apart in each second. The first one is left out, as the output of a core
-/// fades in.
+/// how far the sounds of all tracks are apart in each second. The first one is left out, as the
+/// output of a core fades in.
 fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
-    let mut performer = Performer::resume(music.clone(), rate(hertz));
+    let taps = Element::ALL.map(Tap::Tracks);
+    let mut performer = Performer::with_types(music.clone(), rate(hertz), &taps, graph::types);
     let mut without = Without::resume(music.clone(), rate(hertz));
     let heard = |render: &mut dyn FnMut() -> StereoBlock| {
         let mut heard = [Vec::new(), Vec::new()];
@@ -416,7 +417,13 @@ fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
         heard
     };
     let each = (0..seconds).map(|_| {
-        let sound = heard(&mut || performer.render().clone());
+        let sound = heard(&mut || {
+            let mut sum = StereoBlock::SILENCE;
+            sum.silence(performer.render().left.len());
+            let tracks = taps.iter().map(|&tap| performer.heard_at(tap));
+            tracks.for_each(|track| sum.add(track, Gain::constant(1.0)));
+            sum
+        });
         assert_eq!(performer.take_faults(), [""; 0]);
         difference(&sound, &heard(&mut || without.render()))
     });
@@ -571,4 +578,52 @@ fn events_are_those_of_the_music_block_by_block() {
             assert_eq!(performer.events(), music.write().events);
         }
     }
+}
+
+fn power(block: &StereoBlock) -> f64 {
+    let samples = block.left.iter().chain(block.right.iter());
+    samples.map(|&sample| f64::from(sample).powi(2)).sum()
+}
+
+#[test]
+fn stems_add_up_to_the_mix() {
+    for hertz in RATES {
+        let music = Composition::new(5, Scene::Pulse.controls());
+        let mut performer = Performer::with_stems(music, rate(hertz));
+        let (mut apart, mut loud) = (0.0, 0.0);
+        for _ in 0..60 * SECOND {
+            performer.render();
+            let mut sum = performer.mix().clone();
+            loud += power(&sum);
+            for id in performer.stems() {
+                sum.add(performer.stem(id), Gain::constant(-1.0));
+            }
+            apart += power(&sum);
+        }
+        assert_eq!(performer.take_faults(), [""; 0]);
+        let apart = 10.0 * (apart / loud).log10();
+        assert!(apart < -120.0, "{hertz} Hz: {apart:.0} dB");
+    }
+}
+
+#[test]
+fn mix_has_its_gain_from_the_first_sample_on() {
+    let loudest = LevelRange::new(amount(1000), amount(1000)).expect("a valid range");
+    let mut controls = unchanging();
+    controls.levels = PerElement::from_fn(|_| loudest);
+    let mut performer = Performer::with_stems(Composition::new(5, controls), Rate::CLOCK);
+    let expected = 20.0 * f64::from(room(&controls.levels)).log10();
+    assert!(expected < -4.0, "{expected:.1} dB");
+    // The output of a core fades in for longer than that, and this looks at both sides of the gain.
+    let (mut before, mut after) = (0.0, 0.0);
+    for _ in 0..SECOND / 10 {
+        performer.render();
+        before += power(performer.mix());
+        after += power(performer.output());
+    }
+    let gain = 10.0 * (after / before).log10();
+    assert!(
+        (gain - expected).abs() < 0.1,
+        "{gain:.2} dB, not {expected:.2}"
+    );
 }

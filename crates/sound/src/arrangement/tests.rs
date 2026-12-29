@@ -28,9 +28,9 @@ impl Part {
         let controls = Scene::Everyday.controls();
         let now = Transport::start(controls.tempo);
         let clock = Clock::new(SampleTime(0), rate);
-        let brightness = controls.brightness.fraction();
+        let chance = Chance::new(1);
         Self {
-            arrangement: Arrangement::new(clock, now, brightness, &[]),
+            arrangement: Arrangement::new(clock, now, chance, &controls, &[]),
             now,
             controls,
             messages: Vec::new(),
@@ -106,7 +106,7 @@ impl Part {
             .messages
             .iter()
             .filter_map(|timed| match &timed.message {
-                Message::Gain(_, curve) => {
+                Message::GainCurve(_, curve) => {
                     let points = curve.points();
                     Some((points.first()?.value, points.last()?.value))
                 }

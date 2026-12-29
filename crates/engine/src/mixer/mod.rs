@@ -33,9 +33,9 @@ use crate::{
     transport::Transport,
 };
 use bus::Buses;
-pub use level::Smooth;
+use level::gain;
 pub(crate) use level::wander;
-use level::{gain, room};
+pub use level::{Smooth, room};
 pub use routing::BusId;
 use routing::{PerBus, Routing};
 use track::Track;
@@ -372,7 +372,8 @@ fn has_bass(controls: &Controls) -> f32 {
 }
 
 /// Gain of a bus at one moment.
-fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) -> f32 {
+#[must_use]
+pub fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) -> f32 {
     match id {
         BusId::Element(element) => gain(wander(controls.levels[element], element, chance, time)),
         BusId::Reverb => controls.reverb.fraction(),

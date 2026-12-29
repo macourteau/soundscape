@@ -7,6 +7,7 @@ use soundscape_engine::{
     Composition,
     audio::{Rate, StereoBlock},
     event::TimedEvent,
+    mixer::BusId,
     scenes::{Change, ControlError},
     time::SampleTime,
 };
@@ -24,7 +25,7 @@ use tonemill::{
 use crate::{
     arrangement::{Arrangement, Message, TimedMessage},
     clock::Clock,
-    graph,
+    graph::{self, Tap},
     own::OwnInstrument,
 };
 
@@ -53,7 +54,7 @@ pub struct Performer {
     coming: VecDeque<TimedEvent>,
     /// Those of the block rendered last.
     events: Vec<TimedEvent>,
-    output: StereoBlock,
+    sinks: Sinks,
     faults: Vec<String>,
 }
 
@@ -70,21 +71,36 @@ impl Performer {
     /// If the graph makes no sense, which is a mistake in this crate.
     #[must_use]
     pub fn resume(composition: Composition, rate: Rate) -> Self {
-        Self::with_types(composition, rate, graph::types)
+        Self::with_types(composition, rate, &[], graph::types)
     }
 
-    /// The same with other node types, which know their own instrument by the same description.
+    /// The same for somebody who also wants to hear every [`stem`](Self::stem) and the
+    /// [`mix`](Self::mix).
+    ///
+    /// # Panics
+    ///
+    /// As above.
+    #[must_use]
+    pub fn with_stems(composition: Composition, rate: Rate) -> Self {
+        let taps: Vec<_> = Tap::stems().map(Tap::Stem).chain([Tap::Mix]).collect();
+        Self::with_types(composition, rate, &taps, graph::types)
+    }
+
+    /// The same with other node types, which know their own instrument by the same description, and
+    /// with sound from these places in the graph.
     fn with_types(
         mut composition: Composition,
         rate: Rate,
+        taps: &[Tap],
         types: impl FnOnce(OwnInstrument) -> Registry<f32>,
     ) -> Self {
         let time = composition.time();
         let clock = Clock::new(time, rate);
-        let brightness = composition.steering().current(time).brightness.fraction();
+        let controls = composition.steering().current(time);
+        let chance = composition.chance();
         let playing = composition.playing().without_short_notes().events(time);
         let now = composition.transport();
-        let mut arrangement = Arrangement::new(clock, now, brightness, &playing);
+        let mut arrangement = Arrangement::new(clock, now, chance, &controls, &playing);
 
         // An edit comes too late for the first step, so what begins there is in the graph already.
         let mut coming = VecDeque::new();
@@ -92,6 +108,9 @@ impl Performer {
             write(&mut composition, &mut arrangement, &mut coming);
         }
         let mut graph = graph::without_instruments();
+        for tap in taps {
+            tap.add_to(&mut graph);
+        }
         let mut others = Vec::new();
         while let Some(timed) = arrangement.next_before(STEP as u64) {
             match timed.message {
@@ -108,16 +127,23 @@ impl Performer {
                         }
                     }
                 }
+                // What the mixer has at the start. The core would go there from other values.
+                Message::Gain(edge, gain) if timed.time == time => {
+                    let edge = graph.edges.get_mut(&edge).expect("it is in the graph");
+                    edge.gain = gain.into();
+                }
                 _ => others.push(timed),
             }
         }
 
         let step = ControlStep::new(STEP).expect("a power of two");
         let session = Session::new(clock.sample_rate()).with_step(step);
-        let chance = composition.chance();
         let types = types(OwnInstrument { clock, chance });
         let core = Core::new(session, types).start(&graph);
         let (control, audio) = core.expect("a graph of known types");
+        let sinks = [graph::OUT]
+            .into_iter()
+            .chain(taps.iter().map(|tap| tap.sink()));
         let mut performer = Self {
             composition,
             arrangement,
@@ -127,7 +153,7 @@ impl Performer {
             time,
             coming,
             events: Vec::new(),
-            output: StereoBlock::SILENCE,
+            sinks: Sinks(sinks.map(|sink| (sink, StereoBlock::SILENCE)).collect()),
             faults: Vec::new(),
         };
         for timed in others {
@@ -175,9 +201,13 @@ impl Performer {
         let end = SampleTime(self.time.0 + soundscape_engine::audio::BLOCK as u64);
         let [first, last] = [self.time, end].map(|time| self.clock.sample(time));
         self.keep_ahead(last);
-        self.output.silence((last - first) as usize);
-        self.audio
-            .compute((last - first) as usize, &mut Output(&mut self.output));
+        let samples = (last - first) as usize;
+        let sinks = &mut self.sinks;
+        sinks
+            .0
+            .iter_mut()
+            .for_each(|(_, block)| block.silence(samples));
+        self.audio.compute(samples, sinks);
         self.find_faults();
 
         self.events.clear();
@@ -185,13 +215,36 @@ impl Performer {
             self.events.push(timed);
         }
         self.time = end;
-        &self.output
+        self.output()
     }
 
     /// The block rendered last.
     #[must_use]
-    pub const fn output(&self) -> &StereoBlock {
-        &self.output
+    pub fn output(&self) -> &StereoBlock {
+        self.sinks.heard_at(graph::OUT)
+    }
+
+    /// What one bus gave to the [`mix`](Self::mix) in the block rendered last. It is silent unless
+    /// the performer was made [`with_stems`](Self::with_stems).
+    #[must_use]
+    pub fn stem(&self, id: BusId) -> &StereoBlock {
+        self.heard_at(Tap::Stem(id))
+    }
+
+    /// The buses that have a [`stem`](Self::stem). Together they are the mix.
+    pub fn stems(&self) -> impl Iterator<Item = BusId> {
+        Tap::stems()
+    }
+
+    /// The block before the master. It is silent unless the performer was made
+    /// [`with_stems`](Self::with_stems).
+    #[must_use]
+    pub fn mix(&self) -> &StereoBlock {
+        self.heard_at(Tap::Mix)
+    }
+
+    fn heard_at(&self, tap: Tap) -> &StereoBlock {
+        self.sinks.heard_at(tap.sink())
     }
 
     /// The events of the block rendered last, in order.
@@ -237,7 +290,8 @@ impl Performer {
             Message::Curve(node, name, curve) => {
                 told(control.send_curve_by_name(node, name, 0, &curve))
             }
-            Message::Gain(edge, curve) => told(control.send_gain_curve(edge, &curve)),
+            Message::Gain(edge, gain) => told(control.send_gain(edge, time, gain)),
+            Message::GainCurve(edge, curve) => told(control.send_gain_curve(edge, &curve)),
             Message::Transport(transport) => told(control.send_transport(transport)),
         };
         if let Err(reason) = sent {
@@ -289,13 +343,25 @@ fn told<T>(sent: Result<T, impl std::fmt::Display>) -> Result<T, String> {
     sent.map_err(|error| error.to_string())
 }
 
-/// Where the core puts the sound.
-struct Output<'a>(&'a mut StereoBlock);
+/// The block that every sink of the graph gave last.
+#[derive(Debug)]
+struct Sinks(Vec<(NodeId, StereoBlock)>);
 
-impl AudioIo<f32> for Output<'_> {
-    fn write(&mut self, _: NodeId, first: usize, sound: Audio<'_, f32>) {
+impl Sinks {
+    /// Silence if there is no such sink.
+    fn heard_at(&self, sink: NodeId) -> &StereoBlock {
+        let block = self.0.iter().find(|(id, _)| *id == sink);
+        block.map_or(&StereoBlock::SILENCE, |(_, block)| block)
+    }
+}
+
+impl AudioIo<f32> for Sinks {
+    fn write(&mut self, sink: NodeId, first: usize, sound: Audio<'_, f32>) {
+        let mut blocks = self.0.iter_mut();
+        let block = blocks.find(|(id, _)| *id == sink);
+        let (_, block) = block.expect("every sink has a place");
         let [left, right] = sound.channel_array().expect("the sink is in stereo");
-        for (channel, sound) in [(&mut self.0.left, left), (&mut self.0.right, right)] {
+        for (channel, sound) in [(&mut block.left, left), (&mut block.right, right)] {
             channel[first..first + sound.len()].copy_from_slice(sound);
         }
     }

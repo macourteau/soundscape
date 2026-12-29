@@ -8,12 +8,14 @@ use std::collections::VecDeque;
 use soundscape_engine::{
     Transport, WrittenBlock,
     audio::{BLOCK, SAMPLE_RATE},
+    chance::Chance,
     echo::ShortEcho,
     element::{Element, PerElement},
     event::{Event, Note, NoteId, TimedEvent},
     harmony::{self, HarmonicPlan, PitchClass},
     instruments::{InstrumentId, MORPH},
     mixer::Smooth,
+    scenes::Controls,
     time::SampleTime,
 };
 use tonemill::{
@@ -28,6 +30,7 @@ use tonemill::{
 use crate::{
     clock::Clock,
     graph::Place,
+    mixer::Mixer,
     own::{BRIGHTNESS, FROM, GIVES_WAY, INTO, PING_PONG, PROGRESS, number_of},
 };
 
@@ -51,7 +54,8 @@ pub(crate) enum Message {
     Note(NodeId, NoteAction),
     Value(NodeId, &'static str, Value),
     Curve(NodeId, &'static str, Curve),
-    Gain(EdgeId, Curve),
+    Gain(EdgeId, Ratio),
+    GainCurve(EdgeId, Curve),
     Transport(tonemill::Transport),
 }
 
@@ -67,6 +71,7 @@ pub(crate) struct TimedMessage {
 #[derive(Debug)]
 pub(crate) struct Arrangement {
     clock: Clock,
+    mixer: Mixer,
     tracks: PerElement<Tracks>,
     harmony: Option<HarmonicPlan>,
     brightness: Smooth,
@@ -117,9 +122,11 @@ impl Arrangement {
     pub(crate) fn new(
         clock: Clock,
         now: Transport,
-        brightness: f32,
+        chance: Chance,
+        controls: &Controls,
         events: &[TimedEvent],
     ) -> Self {
+        let brightness = controls.brightness.fraction();
         let bars = Bars::from(Meter::new(4, 4).expect("a common meter"));
         let position = i64::try_from(now.position()).ok().and_then(|position| {
             Position::from_ticks(
@@ -133,6 +140,7 @@ impl Arrangement {
             .started(start);
         let mut arrangement = Self {
             clock,
+            mixer: Mixer::new(chance, controls, now.time()),
             tracks: PerElement::from_fn(|_| Tracks::default()),
             harmony: None,
             brightness: Smooth::new(brightness),
@@ -162,6 +170,10 @@ impl Arrangement {
             self.send(now, Message::Transport(self.transport));
         }
         let removed = self.take_removed(now);
+        let messages = &mut self.messages;
+        self.mixer.follow(block, |message| {
+            messages.push_back(TimedMessage { time: now, message });
+        });
         self.move_brightness(now, block.controls.brightness.fraction());
         if let Some((echo, _)) = self.echo.next.take_if(|(_, time)| *time <= now) {
             self.echo.in_use = echo;
@@ -268,7 +280,7 @@ impl Arrangement {
         });
         for edge in faded {
             let curve = self.curve(now, 1.0, now + FADE, 0.0);
-            self.send(now, Message::Gain(edge, curve));
+            self.send(now, Message::GainCurve(edge, curve));
         }
         let added = place.added(instrument, |node| {
             node.with_value(BRIGHTNESS, Ratio(bright.into()))
