@@ -39,6 +39,16 @@ impl Transport {
         }
     }
 
+    /// The beat at a moment, from its [parts](Self::position).
+    #[must_use]
+    pub const fn new(time: SampleTime, position: u64, tempo: Tempo) -> Self {
+        Self {
+            time,
+            position,
+            tempo,
+        }
+    }
+
     /// The moment.
     #[must_use]
     pub const fn time(self) -> SampleTime {

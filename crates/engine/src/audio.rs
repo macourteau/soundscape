@@ -94,7 +94,8 @@ impl Rate {
 
     /// Samples in the block that holds a moment. Where they do not come out even, some blocks have
     /// one more than others.
-    pub(crate) const fn block(self, time: SampleTime) -> usize {
+    #[must_use]
+    pub const fn block(self, time: SampleTime) -> usize {
         let start = time.0 - time.0 % BLOCK as u64;
         let [start, end] = [
             self.sample(SampleTime(start)),
@@ -249,7 +250,7 @@ impl StereoBlock {
     };
 
     /// Turns the block into silence of some length.
-    pub(crate) fn silence(&mut self, len: usize) {
+    pub fn silence(&mut self, len: usize) {
         self.left.silence(len);
         self.right.silence(len);
     }

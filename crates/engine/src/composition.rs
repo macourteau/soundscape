@@ -66,12 +66,13 @@ impl Composition {
     }
 
     /// Ends the music: the next block releases every note and no more begin.
-    pub(crate) const fn ring_out(&mut self) {
+    pub const fn ring_out(&mut self) {
         self.ringing_out = true;
     }
 
     /// What all chance in this music follows from.
-    pub(crate) const fn chance(&self) -> Chance {
+    #[must_use]
+    pub const fn chance(&self) -> Chance {
         self.chance
     }
 
@@ -109,7 +110,8 @@ impl Composition {
     }
 
     /// The events of the block written last.
-    pub(crate) fn events(&self) -> &[TimedEvent] {
+    #[must_use]
+    pub fn events(&self) -> &[TimedEvent] {
         &self.events
     }
 

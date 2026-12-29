@@ -53,15 +53,17 @@ pub(crate) fn wander(range: LevelRange, element: Element, chance: Chance, time: 
 
 /// A value that glides to where a control was set, so that no change clicks.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub(super) struct Smooth(f32);
+pub struct Smooth(f32);
 
 impl Smooth {
-    pub(super) const fn new(value: f32) -> Self {
+    /// A value at rest.
+    #[must_use]
+    pub const fn new(value: f32) -> Self {
         Self(value)
     }
 
     /// Moves one block closer to `target` and returns the line it follows during that block.
-    pub(super) fn towards(&mut self, target: f32) -> Gain {
+    pub fn towards(&mut self, target: f32) -> Gain {
         let from = self.0;
         let distance = target - from;
         self.0 = if distance.abs() < 1e-5 {

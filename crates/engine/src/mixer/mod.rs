@@ -33,8 +33,9 @@ use crate::{
     transport::Transport,
 };
 use bus::Buses;
+pub use level::Smooth;
 pub(crate) use level::wander;
-use level::{Smooth, gain, room};
+use level::{gain, room};
 pub use routing::BusId;
 use routing::{PerBus, Routing};
 use track::Track;
@@ -322,15 +323,15 @@ impl Mixer {
                     tracks.give_way(note.pitch);
                 }
                 if let Some(track) = tracks.for_note(self.music.rate) {
-                    track.note_on(note, brightness, &self.music);
+                    track.instrument.note_on(note, brightness, &self.music);
                     if is_one_player {
-                        track.accent();
+                        track.instrument.accent();
                     }
                 }
             }
             Event::NoteOff { element, id } => {
                 for track in &mut self.tracks[element].list {
-                    track.note_off(id);
+                    track.instrument.note_off(id);
                 }
             }
             Event::ShortEcho(echo) => self.short_echo = echo,
@@ -405,15 +406,6 @@ impl Tracks {
     /// two that fade out quickly. More need several changes within half a second.
     const ROOM: usize = 5;
 
-    /// Seconds in which a note gives way for each second of the attack of the next one. It is gone
-    /// before that has risen, which leaves a short dip between them, as where a finger comes back to
-    /// a string.
-    const GIVES_WAY: f32 = 0.6;
-
-    /// The same for a note at the pitch of the one before. Both are in step and add up more, so it
-    /// takes a quicker fall for a dip. Without one, they would be heard as a single long note.
-    const GIVES_WAY_TO_A_REPEAT: f32 = 0.3;
-
     /// The track for a note that starts now. None before the element has an instrument.
     ///
     /// A phrase for the long echo gets a track of its own, whose send is open, and so does what
@@ -434,18 +426,14 @@ impl Tracks {
 
     /// Lets all that sounds give way to a note at this pitch that starts now.
     fn give_way(&mut self, pitch: Pitch) {
-        let Some(attack) = self.list.last().map(|track| track.profile().attack) else {
+        let Some(track) = self.list.last() else {
             return;
         };
         let is_repeated = self.last.replace(pitch) == Some(pitch);
-        let share = if is_repeated {
-            Self::GIVES_WAY_TO_A_REPEAT
-        } else {
-            Self::GIVES_WAY
-        };
-        self.list
-            .iter_mut()
-            .for_each(|track| track.give_way(share * attack));
+        let seconds = track.instrument.room_for_note(is_repeated);
+        for track in &mut self.list {
+            track.instrument.give_way(seconds);
+        }
     }
 
     /// Gives later notes to this instrument. The previous track becomes the outgoing one, and a
@@ -756,7 +744,10 @@ mod tests {
             }
         }
         let [strike, echoes] = heard;
-        let sent = desk.mixer.tracks[element].list[0].profile().echo_send;
+        let sent = desk.mixer.tracks[element].list[0]
+            .instrument
+            .profile()
+            .echo_send;
         let most = definition.profile.echo_send * definition.drift.echo_send.exp2();
         let repeat = echoes.between(apart, 2.0 * apart).loudness();
         repeat - strike.between(0.0, apart).loudness() + 20.0 * (most / sent).log10()
@@ -1068,7 +1059,7 @@ mod tests {
         let second_partial = |desk: &Desk| {
             let tracks = &desk.mixer.tracks[Element::Drone].list;
             assert_eq!(tracks.len(), 1);
-            tracks[0].profile().partials[1].level
+            tracks[0].instrument.profile().partials[1].level
         };
         let [from, to] = [SlowOrgan, SoftReed].map(|id| id.definition().profile.partials[1].level);
         assert_eq!(second_partial(&desk), from);
@@ -1116,7 +1107,7 @@ mod tests {
                     panic!("one track");
                 };
                 assert_eq!(track.instruments().1.is_none(), is_there);
-                *track.profile()
+                *track.instrument.profile()
             });
             assert_eq!(profiles[0], profiles[1]);
             assert!(joined.listen(5, DRONE) > 1e-3, "the held note starts again");

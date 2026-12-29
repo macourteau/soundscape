@@ -42,7 +42,8 @@ impl Element {
 
     /// Whether one player plays it, on whom every note ends the one before. The others let theirs
     /// overlap.
-    pub(crate) const fn is_one_player(self) -> bool {
+    #[must_use]
+    pub const fn is_one_player(self) -> bool {
         matches!(self, Self::Bass)
     }
 }
