@@ -749,7 +749,7 @@ dependencies = [
 [[package]]
 name = "tonemill"
 version = "0.0.1"
-source = "git+https://github.com/tonemill-dev/tonemill?rev=d6742d86c3814df5e60cfa5a2f944422fa3a2b3c#d6742d86c3814df5e60cfa5a2f944422fa3a2b3c"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=0c97100aecbc4200075eeb069bb526a024ce6922#0c97100aecbc4200075eeb069bb526a024ce6922"
 dependencies = [
  "tonemill-core",
  "tonemill-nodes",
@@ -758,7 +758,7 @@ dependencies = [
 [[package]]
 name = "tonemill-core"
 version = "0.0.1"
-source = "git+https://github.com/tonemill-dev/tonemill?rev=d6742d86c3814df5e60cfa5a2f944422fa3a2b3c#d6742d86c3814df5e60cfa5a2f944422fa3a2b3c"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=0c97100aecbc4200075eeb069bb526a024ce6922#0c97100aecbc4200075eeb069bb526a024ce6922"
 dependencies = [
  "libm",
  "rtrb",
@@ -768,7 +768,7 @@ dependencies = [
 [[package]]
 name = "tonemill-nodes"
 version = "0.0.1"
-source = "git+https://github.com/tonemill-dev/tonemill?rev=d6742d86c3814df5e60cfa5a2f944422fa3a2b3c#d6742d86c3814df5e60cfa5a2f944422fa3a2b3c"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=0c97100aecbc4200075eeb069bb526a024ce6922#0c97100aecbc4200075eeb069bb526a024ce6922"
 dependencies = [
  "tonemill-core",
 ]

@@ -57,7 +57,9 @@ pub enum NoteValue {
 impl NoteValue {
     const ALL: [Self; 4] = [Self::Half, Self::Quarter, Self::DottedEighth, Self::Eighth];
 
-    pub(crate) const fn beats(self) -> f64 {
+    /// How many beats it lasts.
+    #[must_use]
+    pub const fn beats(self) -> f64 {
         match self {
             Self::Half => 2.0,
             Self::Quarter => 1.0,

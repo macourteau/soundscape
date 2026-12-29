@@ -55,13 +55,8 @@ impl Chance {
 
     /// The same for something that belongs to no element. Values with other numbers for `path` go
     /// other ways.
-    pub(crate) fn wander_along(
-        self,
-        path: u16,
-        purpose: &str,
-        period: u64,
-        time: SampleTime,
-    ) -> f32 {
+    #[must_use]
+    pub fn wander_along(self, path: u16, purpose: &str, period: u64, time: SampleTime) -> f32 {
         self.wander_for(path.into(), purpose, period, time)
     }
 

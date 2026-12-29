@@ -17,10 +17,10 @@ mod wiring;
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::dsp::Glide;
 use crate::{
     audio::{BLOCK, Gain, Rate, StereoBlock},
     chance::Chance,
-    dsp::Glide,
     echo::{LongEcho, ShortEcho},
     effects::{EffectChain, SlotSettings, total_latency},
     element::{Element, PerElement},
@@ -33,16 +33,16 @@ use crate::{
     transport::Transport,
 };
 use bus::Buses;
-pub use level::Smooth;
+use level::gain;
 pub(crate) use level::wander;
-use level::{gain, room};
+pub use level::{Smooth, room};
 pub use routing::BusId;
 use routing::{PerBus, Routing};
 use track::Track;
 use wiring::WIRING;
 
 /// Seconds in which the sends move to another short echo.
-const ECHO_FADE: f32 = 20.0;
+pub const ECHO_FADE: f32 = 20.0;
 
 /// Seconds in which the others give the lows to the bass when it is switched on, or take them back.
 const BASS_CHANGE: f32 = 10.0;
@@ -359,7 +359,8 @@ impl Mixer {
 }
 
 /// How much of what tracks send goes to the ping-pong echo once this one is in use.
-const fn ping_pong(echo: ShortEcho) -> f32 {
+#[must_use]
+pub const fn ping_pong(echo: ShortEcho) -> f32 {
     match echo {
         ShortEcho::Steady => 0.0,
         ShortEcho::PingPong => 1.0,
@@ -372,7 +373,8 @@ fn has_bass(controls: &Controls) -> f32 {
 }
 
 /// Gain of a bus at one moment.
-fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) -> f32 {
+#[must_use]
+pub fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) -> f32 {
     match id {
         BusId::Element(element) => gain(wander(controls.levels[element], element, chance, time)),
         BusId::Reverb => controls.reverb.fraction(),
@@ -1941,6 +1943,10 @@ mod tests {
 
     #[test]
     fn no_track_rumbles_below_its_low_cut() {
+        /// What is measured has a power of two of samples, and the notes are in the middle, because
+        /// the window hides what is at the ends.
+        const LENGTH: usize = 1 << 20;
+        const BEFORE: usize = 3 * SAMPLE_RATE as usize;
         // The lows of these are meant to be heard.
         let has_lows = |element| {
             matches!(
@@ -1962,8 +1968,16 @@ mod tests {
                 instrument,
                 gradual: false,
             };
-            desk.block(&[(0, start)]);
-            let mut heard = Recording::default();
+            let mut heard = Vec::with_capacity(LENGTH);
+            let mut listen = |event: Option<Event>, until: usize| {
+                let mut event = event.map(|event| (0, event));
+                while heard.len() < until {
+                    desk.block(event.take().as_slice());
+                    heard.extend(&desk.mixer.stem(BusId::Element(element)).left);
+                }
+            };
+            listen(Some(start), BEFORE);
+            let mut end = BEFORE;
             // The composer leaves the range of the held notes to them.
             let lowest = match element {
                 Element::Bells => 67,
@@ -1979,16 +1993,15 @@ mod tests {
                     velocity: Velocity(100),
                 });
                 for event in [note, Event::NoteOff { element, id }] {
-                    for block in 0..2 * 375 {
-                        let events = [(0, event)];
-                        desk.block(if block == 0 { &events } else { &[] });
-                        let stem = desk.mixer.stem(BusId::Element(element));
-                        heard.left.extend(&stem.left);
-                        heard.right.extend(&stem.right);
-                    }
+                    end += 2 * SAMPLE_RATE as usize;
+                    listen(Some(event), end);
                 }
             }
-            let below = heard.share(1.0, cut);
+            listen(None, LENGTH);
+            let powers = spectrum(&heard);
+            let bin = |hertz: f64| (hertz * LENGTH as f64 / f64::from(SAMPLE_RATE)) as usize;
+            let lows = powers[bin(1.0)..bin(cut)].iter().sum::<f64>();
+            let below = 10.0 * (lows / powers.iter().sum::<f64>()).log10();
             println!("{instrument:?}: {below:.1} dB below {cut} Hz");
             // The loudest is the hammer of Felt upright, whose knock is meant to be heard.
             assert!(below < -29.0, "{instrument:?}: {below} dB");

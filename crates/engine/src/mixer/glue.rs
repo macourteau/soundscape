@@ -263,10 +263,10 @@ mod tests {
         (2.0 * sum / 1.5).sqrt() / length as f64
     }
 
-    #[test]
-    fn mean_reduction_is_2_to_3_db_in_every_scene_however_loud() {
+    /// The glue takes 2 to 3 dB on average in these scenes, however loud they are.
+    fn check_mean_reduction(scenes: &[Scene]) {
         const LENGTH: usize = 180;
-        each(Scene::ALL, |scene| {
+        each(scenes.iter().copied(), |scene| {
             let controls = scene.controls();
             let mean_at = |controls| {
                 let heard = reductions(&mut Engine::new(1, controls), LENGTH);
@@ -284,6 +284,18 @@ mod tests {
                 assert!((other - usual).abs() < 0.3, "{scene:?}: {other}, {usual}");
             }
         });
+    }
+
+    #[test]
+    fn mean_reduction_is_2_to_3_db_however_loud_the_music_is() {
+        // One with much bass, and one with a beat.
+        check_mean_reduction(&[Scene::Deep, Scene::Pulse]);
+    }
+
+    #[test]
+    #[ignore = "computes 72 minutes of music, for when the glue changes"]
+    fn mean_reduction_is_2_to_3_db_in_every_scene_however_loud() {
+        check_mean_reduction(&Scene::ALL);
     }
 
     #[test]
@@ -313,18 +325,10 @@ mod tests {
         });
     }
 
-    #[test]
-    fn a_slider_hardly_moves_the_other_elements() {
+    /// Turning an element down in its scene hardly changes what the glue does to the others.
+    fn check_sliders(cases: impl IntoIterator<Item = (Scene, Element)>) {
         const START: usize = 60;
         const LENGTH: usize = 30;
-        let cases = Scene::ALL.into_iter().flat_map(|scene| {
-            let playing = move |element: &Element| {
-                let is_member = (settings().members)(BusId::Element(*element));
-                is_member && scene.controls().levels[*element].high().thousandths() > 0
-            };
-            let elements = Element::ALL.into_iter().filter(playing);
-            elements.map(move |element| (scene, element))
-        });
         let all = std::sync::Mutex::new(Vec::new());
         each(cases, |(scene, element)| {
             let mut engine = Engine::new(1, scene.controls());
@@ -349,6 +353,29 @@ mod tests {
         let share = within as f32 / all.len() as f32;
         println!("within 1 dB: {share:.3} of the time");
         assert!(share > 0.95, "{share}");
+    }
+
+    #[test]
+    fn a_slider_hardly_moves_the_other_elements() {
+        // Those that are most of their scene.
+        check_sliders([
+            (Scene::Deep, Element::Bass),
+            (Scene::Pulse, Element::Percussion),
+            (Scene::Still, Element::Pads),
+        ]);
+    }
+
+    #[test]
+    #[ignore = "computes more than an hour of music, for when the glue changes"]
+    fn no_slider_moves_the_other_elements_in_any_scene() {
+        check_sliders(Scene::ALL.into_iter().flat_map(|scene| {
+            let playing = move |element: &Element| {
+                let is_member = (settings().members)(BusId::Element(*element));
+                is_member && scene.controls().levels[*element].high().thousandths() > 0
+            };
+            let elements = Element::ALL.into_iter().filter(playing);
+            elements.map(move |element| (scene, element))
+        }));
     }
 
     /// While an element is at 0, its bus plays nothing, and nothing is known of how loud it will be.
@@ -391,13 +418,12 @@ mod tests {
 
     /// Where one slider moves the gain that makes room the most: seven elements take up all that fits,
     /// and the last one comes in at its maximum.
-    #[test]
-    fn one_slider_moves_the_others_little_through_both_gains() {
+    fn check_both_gains(scenes: &[Scene]) {
         const LENGTH: usize = 40;
         const FITTING: u16 = 730;
-        let scenes = [Scene::Everyday, Scene::Glass, Scene::Cover];
-        let cases = scenes.map(|scene| Element::ALL.map(|element| (scene, element)));
-        each(cases.into_iter().flatten(), |(scene, element)| {
+        let cases = scenes.iter();
+        let cases = cases.flat_map(|&scene| Element::ALL.map(|element| (scene, element)));
+        each(cases, |(scene, element)| {
             let mut controls = scene.controls();
             controls.levels = PerElement::from_fn(|_| level_range(FITTING, FITTING));
             controls.levels[element] = level_range(0, 0);
@@ -428,6 +454,17 @@ mod tests {
                 "{scene:?}, {element:?}: {least} {most}"
             );
         });
+    }
+
+    #[test]
+    fn one_slider_moves_the_others_little_through_both_gains() {
+        check_both_gains(&[Scene::Everyday]);
+    }
+
+    #[test]
+    #[ignore = "computes an hour of music, for when a gain on the mix changes"]
+    fn one_slider_moves_the_others_little_in_other_scenes_as_well() {
+        check_both_gains(&[Scene::Glass, Scene::Cover]);
     }
 
     #[test]

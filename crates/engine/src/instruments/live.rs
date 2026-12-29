@@ -71,6 +71,24 @@ impl Turn {
             progress: 1.0,
         }
     }
+
+    /// The settings at a moment of their drift.
+    #[must_use]
+    pub fn profile(self, chance: Chance, time: SampleTime) -> Profile {
+        let profile_of = |id: InstrumentId| {
+            let definition = id.definition();
+            let place = |name: &str, period| {
+                2.0 * chance.wander(definition.element, name, seconds(period), time) - 1.0
+            };
+            definition.profile.drifted(&definition.drift, place)
+        };
+        let profile = profile_of(self.into);
+        if self.progress < 1.0 {
+            profile_of(self.from).blend(&profile, ease(self.progress))
+        } else {
+            profile
+        }
+    }
 }
 
 /// A profile and the stretch of [`TUNED_FOR`] ticks that it is for.
@@ -112,21 +130,9 @@ impl LiveInstrument {
             return;
         }
         let time = SampleTime(stretch * TUNED_FOR);
-        let profile_of = |id: InstrumentId| {
-            let definition = id.definition();
-            let place = |name: &str, period| {
-                2.0 * chance.wander(definition.element, name, seconds(period), time) - 1.0
-            };
-            definition.profile.drifted(&definition.drift, place)
-        };
-        let turn = turn(time);
-        let mut profile = profile_of(turn.into);
-        if turn.progress < 1.0 {
-            profile = profile_of(turn.from).blend(&profile, ease(turn.progress));
-        }
         self.tuned = Tuned {
             stretch: Some(stretch),
-            profile,
+            profile: turn(time).profile(chance, time),
         };
     }
 

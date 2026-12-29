@@ -269,7 +269,7 @@ fn place(key: u8, index: usize, which: usize, width: f32) -> Place {
 }
 
 /// The frequencies of all partials of a note, from the lowest.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-sound"))]
 pub(crate) fn partials(pitch: Pitch, profile: &Profile, music: &Music) -> Vec<f64> {
     let (main, strings) = strung(pitch, profile, music);
     let partials = 1..=PARTIALS;

@@ -8,22 +8,19 @@ use std::{
 
 use soundscape_engine::{
     audio::{BLOCK, Gain, SAMPLE_RATE},
-    echo::ShortEcho,
+    echo::{LongEcho, ShortEcho},
     element::{Element, PerElement},
     event::Event,
     instruments::{InstrumentId, InstrumentSet},
-    mixer::Smooth,
-    scenes::{Amount, ControlChange, Controls, Scene},
+    mixer::{Smooth, room},
+    scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
+    test_sound::each,
     time::Tempo,
 };
 
 use tonemill::{
     NoteAction,
-    node::{
-        Activity, AudioOutput, MakeNode, Node, NodeDescription, NodeError, NodeType, Place, Start,
-        Stretch,
-    },
-    parameter::{Descriptions, Values},
+    node::{Activity, AudioOutput, Node, Place, Start, Stretch},
 };
 
 use super::*;
@@ -31,6 +28,8 @@ use crate::{
     arrangement,
     direct::{Direct, difference},
     own::{self, GIVES_WAY},
+    player::MOST_FAULTS,
+    stage::Double,
 };
 
 /// Blocks in a second.
@@ -112,16 +111,7 @@ struct Seen {
     gradual: usize,
     sudden: usize,
     echoes: usize,
-}
-
-/// An own instrument that makes no sound, so that hours take no time. It writes down its notes.
-struct Silent {
-    own: OwnInstrument,
-    /// Nodes that were made.
-    made: AtomicUsize,
-    heard: Arc<Mutex<Vec<Heard>>>,
-    /// Gives something that is no sound instead.
-    is_broken: bool,
+    phrases: usize,
 }
 
 /// The start or the end of a note, as a node heard it.
@@ -135,49 +125,15 @@ struct Heard {
     action: NoteAction,
 }
 
-impl NodeType for Silent {
-    type Settings = InstrumentId;
-
-    fn name(&self) -> &'static str {
-        self.own.name()
-    }
-
-    fn text(&self) -> &'static str {
-        self.own.text()
-    }
-
-    fn settings(&self) -> Result<Descriptions, NodeError> {
-        self.own.settings()
-    }
-
-    fn read(&self, settings: &Values) -> Result<InstrumentId, NodeError> {
-        self.own.read(settings)
-    }
-
-    fn describe(&self, id: &InstrumentId, session: &Session) -> Result<NodeDescription, NodeError> {
-        self.own.describe(id, session)
-    }
-}
-
-impl MakeNode<f32> for Silent {
-    fn make(&self, id: &InstrumentId, start: &Start<'_>) -> Result<impl Node<f32>, NodeError> {
-        Ok(Listens {
-            node: self.made.fetch_add(1, Ordering::Relaxed),
-            instrument: *id,
-            into: start.place(own::INTO)?,
-            output: start.place(own::OUT)?,
-            heard: Arc::clone(&self.heard),
-            is_broken: self.is_broken,
-        })
-    }
-}
-
+/// Takes the place of an instrument and makes no sound, so that hours take no time. It writes down
+/// its notes.
 struct Listens {
     node: usize,
     instrument: InstrumentId,
     into: Place<u32>,
     output: Place<AudioOutput>,
     heard: Arc<Mutex<Vec<Heard>>>,
+    /// Gives something that is no sound instead.
     is_broken: bool,
 }
 
@@ -221,14 +177,20 @@ const RESTLESS: usize = 8;
 fn silent(music: Composition, hertz: u32, is_broken: bool) -> (Performer, Arc<Mutex<Vec<Heard>>>) {
     let heard = Arc::default();
     let types = |own| {
-        graph::types(Silent {
-            own,
-            made: AtomicUsize::new(0),
-            heard: Arc::clone(&heard),
-            is_broken,
-        })
+        let (heard, nodes) = (Arc::clone(&heard), AtomicUsize::new(0));
+        let make = move |instrument, start: &Start<'_>| {
+            Ok(Listens {
+                node: nodes.fetch_add(1, Ordering::Relaxed),
+                instrument,
+                into: start.place(own::INTO)?,
+                output: start.place(own::OUT)?,
+                heard: Arc::clone(&heard),
+                is_broken,
+            })
+        };
+        graph::types(Double { own, make })
     };
-    (Performer::with_types(music, rate(hertz), types), heard)
+    (Performer::with_types(music, rate(hertz), &[], types), heard)
 }
 
 /// Plays for some minutes, and checks that the performer keeps its lead. Returns all events.
@@ -259,6 +221,7 @@ impl Seen {
                 Event::Instrument { gradual: true, .. } => seen.gradual += 1,
                 Event::Instrument { .. } => seen.sudden += 1,
                 Event::ShortEcho(_) => seen.echoes += 1,
+                Event::LongEcho(LongEcho::Opens { .. }) => seen.phrases += 1,
                 _ => {}
             }
         }
@@ -340,32 +303,47 @@ fn assert_heard(events: &[TimedEvent], heard: &[Heard], clock: Clock) {
     assert_eq!(starts.len(), played, "{clock:?}");
 }
 
+/// Plays an hour. Everything that the music does happens on its sample, and nothing else does.
+fn check_an_hour(hertz: u32, scene: Scene) {
+    let music = Composition::new(scene as u32 + 1, scene.controls());
+    let (mut performer, heard) = silent(music, hertz, false);
+    let events = listen(&mut performer, 60);
+    let seen = Seen::of(&events);
+    assert!(
+        seen.notes > 1000 && seen.gradual > 0 && seen.sudden > 100,
+        "{scene:?} at {hertz} Hz: {seen:?}"
+    );
+    assert!(
+        seen.echoes > 5 && seen.phrases > 10,
+        "{scene:?} at {hertz} Hz: {seen:?}"
+    );
+    // The sample of the last tick can be one that was not computed.
+    let rendered = performer.clock.sample(performer.time());
+    let is_rendered = |timed: &TimedEvent| performer.clock.sample(timed.time) < rendered;
+    let count = events.partition_point(is_rendered);
+    // The core computes whole steps, and so a little more.
+    let heard = heard.lock().expect("nobody else uses it");
+    let heard: Vec<_> = heard
+        .iter()
+        .filter(|note| note.sample < rendered)
+        .copied()
+        .collect();
+    assert_heard(&events[..count], &heard, performer.clock);
+}
+
 #[test]
-fn nothing_is_late_or_refused_in_an_hour_of_every_scene() {
-    for hertz in RATES {
-        for scene in Scene::ALL {
-            let music = Composition::new(scene as u32 + 1, scene.controls());
-            let (mut performer, heard) = silent(music, hertz, false);
-            let events = listen(&mut performer, 60);
-            let seen = Seen::of(&events);
-            assert!(
-                seen.notes > 1000 && seen.gradual > 0 && seen.sudden > 100 && seen.echoes > 5,
-                "{scene:?} at {hertz} Hz: {seen:?}"
-            );
-            // The sample of the last tick can be one that was not computed.
-            let rendered = performer.clock.sample(performer.time());
-            let is_rendered = |timed: &TimedEvent| performer.clock.sample(timed.time) < rendered;
-            let count = events.partition_point(is_rendered);
-            // The core computes whole steps, and so a little more.
-            let heard = heard.lock().expect("nobody else uses it");
-            let heard: Vec<_> = heard
-                .iter()
-                .filter(|note| note.sample < rendered)
-                .copied()
-                .collect();
-            assert_heard(&events[..count], &heard, performer.clock);
-        }
-    }
+fn nothing_is_late_or_refused_in_an_hour() {
+    let scenes = [Scene::Everyday, Scene::Deep, Scene::Pulse];
+    each(RATES.into_iter().zip(scenes), |(hertz, scene)| {
+        check_an_hour(hertz, scene);
+    });
+}
+
+#[test]
+#[ignore = "computes 18 hours of music, for when the arrangement changes"]
+fn nothing_is_late_or_refused_in_an_hour_of_every_scene_at_every_rate() {
+    let cases = RATES.map(|hertz| Scene::ALL.map(|scene| (hertz, scene)));
+    each(cases.concat(), |(hertz, scene)| check_an_hour(hertz, scene));
 }
 
 #[test]
@@ -401,10 +379,11 @@ fn unchanging() -> Controls {
 }
 
 /// Goes on with music from where it is, once with a performer and once without a graph, and returns
-/// how far the sounds are apart in each second. The first one is left out, as the output of a core
-/// fades in.
+/// how far the sounds of all tracks are apart in each second. The first one is left out, as the
+/// output of a core fades in.
 fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
-    let mut performer = Performer::resume(music.clone(), rate(hertz));
+    let taps = Element::ALL.map(Tap::Tracks);
+    let mut performer = Performer::with_types(music.clone(), rate(hertz), &taps, graph::types);
     let mut without = Without::resume(music.clone(), rate(hertz));
     let heard = |render: &mut dyn FnMut() -> StereoBlock| {
         let mut heard = [Vec::new(), Vec::new()];
@@ -416,7 +395,13 @@ fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
         heard
     };
     let each = (0..seconds).map(|_| {
-        let sound = heard(&mut || performer.render().clone());
+        let sound = heard(&mut || {
+            let mut sum = StereoBlock::SILENCE;
+            sum.silence(performer.render().left.len());
+            let tracks = taps.iter().map(|&tap| performer.heard_at(tap));
+            tracks.for_each(|track| sum.add(track, Gain::constant(1.0)));
+            sum
+        });
         assert_eq!(performer.take_faults(), [""; 0]);
         difference(&sound, &heard(&mut || without.render()))
     });
@@ -571,4 +556,52 @@ fn events_are_those_of_the_music_block_by_block() {
             assert_eq!(performer.events(), music.write().events);
         }
     }
+}
+
+fn power(block: &StereoBlock) -> f64 {
+    let samples = block.left.iter().chain(block.right.iter());
+    samples.map(|&sample| f64::from(sample).powi(2)).sum()
+}
+
+#[test]
+fn stems_add_up_to_the_mix() {
+    for hertz in RATES {
+        let music = Composition::new(5, Scene::Pulse.controls());
+        let mut performer = Performer::with_stems(music, rate(hertz));
+        let (mut apart, mut loud) = (0.0, 0.0);
+        for _ in 0..60 * SECOND {
+            performer.render();
+            let mut sum = performer.mix().clone();
+            loud += power(&sum);
+            for id in performer.stems() {
+                sum.add(performer.stem(id), Gain::constant(-1.0));
+            }
+            apart += power(&sum);
+        }
+        assert_eq!(performer.take_faults(), [""; 0]);
+        let apart = 10.0 * (apart / loud).log10();
+        assert!(apart < -120.0, "{hertz} Hz: {apart:.0} dB");
+    }
+}
+
+#[test]
+fn mix_has_its_gain_from_the_first_sample_on() {
+    let loudest = LevelRange::new(amount(1000), amount(1000)).expect("a valid range");
+    let mut controls = unchanging();
+    controls.levels = PerElement::from_fn(|_| loudest);
+    let mut performer = Performer::with_stems(Composition::new(5, controls), Rate::CLOCK);
+    let expected = 20.0 * f64::from(room(&controls.levels)).log10();
+    assert!(expected < -4.0, "{expected:.1} dB");
+    // The output of a core fades in for longer than that, and this looks at both sides of the gain.
+    let (mut before, mut after) = (0.0, 0.0);
+    for _ in 0..SECOND / 10 {
+        performer.render();
+        before += power(performer.mix());
+        after += power(performer.output());
+    }
+    let gain = 10.0 * (after / before).log10();
+    assert!(
+        (gain - expected).abs() < 0.1,
+        "{gain:.2} dB, not {expected:.2}"
+    );
 }

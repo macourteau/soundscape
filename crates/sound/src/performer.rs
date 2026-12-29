@@ -5,34 +5,21 @@ use std::collections::VecDeque;
 
 use soundscape_engine::{
     Composition,
-    audio::{Rate, StereoBlock},
+    audio::{BLOCK, Rate, StereoBlock},
     event::TimedEvent,
+    mixer::BusId,
     scenes::{Change, ControlError},
     time::SampleTime,
 };
-use tonemill::{
-    Audio, ControlStep,
-    audio::{AudioIo, AudioSide},
-    condition::Condition,
-    control::{ControlSide, Core},
-    edit::{self, Edit},
-    graph::NodeId,
-    node::Session,
-    registry::Registry,
-};
+use tonemill::registry::Registry;
 
 use crate::{
-    arrangement::{Arrangement, Message, TimedMessage},
+    arrangement::Arrangement,
     clock::Clock,
-    graph,
+    graph::{self, Tap},
     own::OwnInstrument,
+    player::{Player, STEP},
 };
-
-/// Samples in a control step, at every rate.
-pub(crate) const STEP: usize = 128;
-
-/// Faults that are kept until somebody asks. One is often followed by many like it.
-const MOST_FAULTS: usize = 16;
 
 /// Plays a timeline block by block: a [`Composition`] writes the music, and a graph of nodes plays
 /// it.
@@ -43,9 +30,7 @@ const MOST_FAULTS: usize = 16;
 #[derive(Debug)]
 pub struct Performer {
     composition: Composition,
-    arrangement: Arrangement,
-    control: ControlSide<f32>,
-    audio: AudioSide<f32>,
+    player: Player,
     clock: Clock,
     /// The start of the block that is rendered next.
     time: SampleTime,
@@ -53,8 +38,6 @@ pub struct Performer {
     coming: VecDeque<TimedEvent>,
     /// Those of the block rendered last.
     events: Vec<TimedEvent>,
-    output: StereoBlock,
-    faults: Vec<String>,
 }
 
 impl Performer {
@@ -70,70 +53,51 @@ impl Performer {
     /// If the graph makes no sense, which is a mistake in this crate.
     #[must_use]
     pub fn resume(composition: Composition, rate: Rate) -> Self {
-        Self::with_types(composition, rate, graph::types)
+        Self::with_types(composition, rate, &[], graph::types)
     }
 
-    /// The same with other node types, which know their own instrument by the same description.
+    /// The same for somebody who also wants to hear every [`stem`](Self::stem) and the
+    /// [`mix`](Self::mix).
+    ///
+    /// # Panics
+    ///
+    /// As above.
+    #[must_use]
+    pub fn with_stems(composition: Composition, rate: Rate) -> Self {
+        let taps: Vec<_> = Tap::stems().map(Tap::Stem).chain([Tap::Mix]).collect();
+        Self::with_types(composition, rate, &taps, graph::types)
+    }
+
+    /// The same with other node types, which know their own instrument by the same description, and
+    /// with sound from these places in the graph.
     fn with_types(
         mut composition: Composition,
         rate: Rate,
+        taps: &[Tap],
         types: impl FnOnce(OwnInstrument) -> Registry<f32>,
     ) -> Self {
         let time = composition.time();
         let clock = Clock::new(time, rate);
-        let brightness = composition.steering().current(time).brightness.fraction();
+        let controls = composition.steering().current(time);
+        let chance = composition.chance();
         let playing = composition.playing().without_short_notes().events(time);
         let now = composition.transport();
-        let mut arrangement = Arrangement::new(clock, now, brightness, &playing);
+        let mut arrangement = Arrangement::new(clock, now, chance, &controls, &playing);
 
-        // An edit comes too late for the first step, so what begins there is in the graph already.
         let mut coming = VecDeque::new();
         while clock.sample(composition.time()) < STEP as u64 {
-            write(&mut composition, &mut arrangement, &mut coming);
+            let block = composition.write();
+            arrangement.follow(&block);
+            coming.extend(block.events);
         }
-        let mut graph = graph::without_instruments();
-        let mut others = Vec::new();
-        while let Some(timed) = arrangement.next_before(STEP as u64) {
-            match timed.message {
-                Message::Edit(changes) => {
-                    for change in changes {
-                        match change {
-                            edit::Change::AddNode { id, node, .. } => {
-                                graph.nodes.insert(id, node);
-                            }
-                            edit::Change::AddEdge { id, edge, .. } => {
-                                graph.edges.insert(id, edge);
-                            }
-                            _ => unreachable!("no track is over within a step"),
-                        }
-                    }
-                }
-                _ => others.push(timed),
-            }
-        }
-
-        let step = ControlStep::new(STEP).expect("a power of two");
-        let session = Session::new(clock.sample_rate()).with_step(step);
-        let chance = composition.chance();
-        let types = types(OwnInstrument { clock, chance });
-        let core = Core::new(session, types).start(&graph);
-        let (control, audio) = core.expect("a graph of known types");
-        let mut performer = Self {
+        Self {
             composition,
-            arrangement,
-            control,
-            audio,
+            player: Player::new(arrangement, clock, chance, taps, types),
             clock,
             time,
             coming,
             events: Vec::new(),
-            output: StereoBlock::SILENCE,
-            faults: Vec::new(),
-        };
-        for timed in others {
-            performer.send(timed);
         }
-        performer
     }
 
     /// Samples per second of the sound.
@@ -172,26 +136,49 @@ impl Performer {
 
     /// Produces the next block. Its parts can be read until the next call.
     pub fn render(&mut self) -> &StereoBlock {
-        let end = SampleTime(self.time.0 + soundscape_engine::audio::BLOCK as u64);
-        let [first, last] = [self.time, end].map(|time| self.clock.sample(time));
-        self.keep_ahead(last);
-        self.output.silence((last - first) as usize);
-        self.audio
-            .compute((last - first) as usize, &mut Output(&mut self.output));
-        self.find_faults();
+        let end = self.time + BLOCK as u64;
+        while !self.player.knows_enough(self.composition.time(), end) {
+            let block = self.composition.write();
+            self.player.follow(&block);
+            self.coming.extend(block.events);
+        }
+        self.player.render(self.time, end);
 
         self.events.clear();
         while let Some(timed) = self.coming.pop_front_if(|timed| timed.time < end) {
             self.events.push(timed);
         }
         self.time = end;
-        &self.output
+        self.output()
     }
 
     /// The block rendered last.
     #[must_use]
-    pub const fn output(&self) -> &StereoBlock {
-        &self.output
+    pub fn output(&self) -> &StereoBlock {
+        self.player.heard_at(graph::OUT)
+    }
+
+    /// What one bus gave to the [`mix`](Self::mix) in the block rendered last. It is silent unless
+    /// the performer was made [`with_stems`](Self::with_stems).
+    #[must_use]
+    pub fn stem(&self, id: BusId) -> &StereoBlock {
+        self.heard_at(Tap::Stem(id))
+    }
+
+    /// The buses that have a [`stem`](Self::stem). Together they are the mix.
+    pub fn stems(&self) -> impl Iterator<Item = BusId> {
+        Tap::stems()
+    }
+
+    /// The block before the master. It is silent unless the performer was made
+    /// [`with_stems`](Self::with_stems).
+    #[must_use]
+    pub fn mix(&self) -> &StereoBlock {
+        self.heard_at(Tap::Mix)
+    }
+
+    fn heard_at(&self, tap: Tap) -> &StereoBlock {
+        self.player.heard_at(tap.sink())
     }
 
     /// The events of the block rendered last, in order.
@@ -205,98 +192,6 @@ impl Performer {
     /// gave something that is no sound.
     #[must_use = "it is told only once"]
     pub fn take_faults(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.faults)
-    }
-
-    /// Lets the music be written and sent as far as the core has to know it to compute every sample
-    /// before `last`: up to the end of that control step, and for edits one step more.
-    fn keep_ahead(&mut self, last: u64) {
-        let step = STEP as u64;
-        let needed = last.next_multiple_of(step) + step;
-        while self.clock.sample(self.composition.time()) < needed {
-            write(
-                &mut self.composition,
-                &mut self.arrangement,
-                &mut self.coming,
-            );
-        }
-        while let Some(timed) = self.arrangement.next_before(u64::MAX) {
-            self.send(timed);
-        }
-    }
-
-    fn send(&mut self, timed: TimedMessage) {
-        let time = self.clock.time(timed.time);
-        let control = &mut self.control;
-        let sent = match timed.message {
-            Message::Edit(changes) => send_edit(control, Edit::new(changes), time),
-            Message::Note(node, action) => told(control.send_note(node, time, action)),
-            Message::Value(node, name, value) => {
-                told(control.send_value_by_name(node, name, 0, time, &value))
-            }
-            Message::Curve(node, name, curve) => {
-                told(control.send_curve_by_name(node, name, 0, &curve))
-            }
-            Message::Gain(edge, curve) => told(control.send_gain_curve(edge, &curve)),
-            Message::Transport(transport) => told(control.send_transport(transport)),
-        };
-        if let Err(reason) = sent {
-            self.add_fault(format!("At tick {}: {reason}", timed.time.0));
-        }
-    }
-
-    fn find_faults(&mut self) {
-        for condition in self.control.take_conditions() {
-            if !matches!(
-                condition,
-                Condition::EditApplied { .. } | Condition::EditOver { .. }
-            ) {
-                self.add_fault(format!("Before tick {}: {condition:?}", self.time.0));
-            }
-        }
-    }
-
-    fn add_fault(&mut self, fault: String) {
-        if self.faults.len() < MOST_FAULTS {
-            self.faults.push(fault);
-        }
-    }
-}
-
-/// Writes the next block of the music.
-fn write(
-    composition: &mut Composition,
-    arrangement: &mut Arrangement,
-    coming: &mut VecDeque<TimedEvent>,
-) {
-    let block = composition.write();
-    arrangement.follow(&block);
-    coming.extend(block.events);
-}
-
-fn send_edit(
-    control: &mut ControlSide<f32>,
-    edit: Edit,
-    time: tonemill::Flicks,
-) -> Result<(), String> {
-    let preparer = told(control.preparer())?;
-    let ready = told(preparer.prepare(edit))?;
-    told(control.send_edit(ready, time).map(|_| ()))
-}
-
-/// The reason in words, if something was not sent.
-fn told<T>(sent: Result<T, impl std::fmt::Display>) -> Result<T, String> {
-    sent.map_err(|error| error.to_string())
-}
-
-/// Where the core puts the sound.
-struct Output<'a>(&'a mut StereoBlock);
-
-impl AudioIo<f32> for Output<'_> {
-    fn write(&mut self, _: NodeId, first: usize, sound: Audio<'_, f32>) {
-        let [left, right] = sound.channel_array().expect("the sink is in stereo");
-        for (channel, sound) in [(&mut self.0.left, left), (&mut self.0.right, right)] {
-            channel[first..first + sound.len()].copy_from_slice(sound);
-        }
+        self.player.take_faults()
     }
 }

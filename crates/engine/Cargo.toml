@@ -9,6 +9,8 @@ publish.workspace = true
 [features]
 # TypeScript declarations for the types that reach the page.
 typescript = ["dep:tsify", "dep:wasm-bindgen"]
+# Sounds and measurements for the tests of other crates.
+test-sound = []
 
 [dependencies]
 serde.workspace = true

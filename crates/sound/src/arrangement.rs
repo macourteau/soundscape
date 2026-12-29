@@ -7,13 +7,15 @@ use std::collections::VecDeque;
 
 use soundscape_engine::{
     Transport, WrittenBlock,
-    audio::{BLOCK, SAMPLE_RATE},
-    echo::ShortEcho,
+    audio::BLOCK,
+    chance::Chance,
+    echo::{LongEcho, Repeats, ShortEcho},
     element::{Element, PerElement},
     event::{Event, Note, NoteId, TimedEvent},
     harmony::{self, HarmonicPlan, PitchClass},
-    instruments::{InstrumentId, MORPH},
-    mixer::Smooth,
+    instruments::{InstrumentId, MORPH, Turn, short_echoes},
+    mixer::{BusId, Smooth},
+    scenes::Controls,
     time::SampleTime,
 };
 use tonemill::{
@@ -26,20 +28,16 @@ use tonemill::{
 };
 
 use crate::{
-    clock::Clock,
+    clock::{Clock, SECOND},
+    echoes::Phrase,
     graph::Place,
+    mixer::Mixer,
     own::{BRIGHTNESS, FROM, GIVES_WAY, INTO, PING_PONG, PROGRESS, number_of},
+    sends::Sends,
 };
-
-/// Ticks in a second.
-const SECOND: u64 = SAMPLE_RATE as u64;
 
 /// Ticks in which a track fades out that still sounds when its element gets a third instrument.
 const FADE: u64 = SECOND / 2;
-
-/// Ticks from another short echo being chosen until most sends have moved there, from which on
-/// notes are tuned to it.
-const ECHO_MOVES: u64 = 5 * SECOND;
 
 /// Ticks for which a note is still heard once it counts as [faded](InstrumentId::faded).
 const RINGS: u64 = 45 * SECOND;
@@ -49,10 +47,30 @@ const RINGS: u64 = 45 * SECOND;
 pub(crate) enum Message {
     Edit(Vec<Change>),
     Note(NodeId, NoteAction),
-    Value(NodeId, &'static str, Value),
-    Curve(NodeId, &'static str, Curve),
-    Gain(EdgeId, Curve),
+    Value(Parameter, Value),
+    Curve(Parameter, Curve),
+    Gain(EdgeId, Ratio),
+    GainCurve(EdgeId, Curve),
     Transport(tonemill::Transport),
+}
+
+/// A parameter of a node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Parameter {
+    pub(crate) node: NodeId,
+    pub(crate) name: &'static str,
+    /// Which one, if it repeats.
+    pub(crate) place: u32,
+}
+
+impl Parameter {
+    pub(crate) const fn new<T>(node: NodeId, key: Key<T>) -> Self {
+        Self {
+            node,
+            name: key.name(),
+            place: key.place(),
+        }
+    }
 }
 
 /// A message and the moment at which it applies.
@@ -67,22 +85,28 @@ pub(crate) struct TimedMessage {
 #[derive(Debug)]
 pub(crate) struct Arrangement {
     clock: Clock,
+    mixer: Mixer,
     tracks: PerElement<Tracks>,
     harmony: Option<HarmonicPlan>,
     brightness: Smooth,
     /// The value of the last block.
     bright: f32,
-    echo: Echo,
+    /// The short echo to which notes are tuned.
+    echo: ShortEcho,
+    phrases: Phrases,
     transport: tonemill::Transport,
     messages: VecDeque<TimedMessage>,
 }
 
-/// The short echo to which notes are tuned.
+/// Those that the long echo repeats.
 #[derive(Debug, Default)]
-struct Echo {
-    in_use: ShortEcho,
-    /// The other one and when it comes into use, while the sends are on their way there.
-    next: Option<(ShortEcho, SampleTime)>,
+struct Phrases {
+    /// Those that are in the graph, and when each has faded out, once it does.
+    list: Vec<(Phrase, Option<SampleTime>)>,
+    /// How many there have been.
+    count: u32,
+    /// The one that goes on, and the element that plays it.
+    open: Option<(Element, Phrase)>,
 }
 
 /// The tracks of one element, each of which is a node with an instrument.
@@ -94,6 +118,8 @@ struct Tracks {
     list: Vec<Track>,
     /// How many there have been.
     count: u32,
+    /// How far notes have opened the sends to the short echoes.
+    opened: [f32; 2],
 }
 
 #[derive(Debug)]
@@ -109,6 +135,9 @@ struct Track {
     rings_until: SampleTime,
     /// When it has faded out, once it does.
     fades_until: Option<SampleTime>,
+    sends: Sends,
+    /// The phrase to which its notes belong.
+    phrase: Option<Phrase>,
 }
 
 impl Arrangement {
@@ -117,9 +146,11 @@ impl Arrangement {
     pub(crate) fn new(
         clock: Clock,
         now: Transport,
-        brightness: f32,
+        chance: Chance,
+        controls: &Controls,
         events: &[TimedEvent],
     ) -> Self {
+        let brightness = controls.brightness.fraction();
         let bars = Bars::from(Meter::new(4, 4).expect("a common meter"));
         let position = i64::try_from(now.position()).ok().and_then(|position| {
             Position::from_ticks(
@@ -133,19 +164,23 @@ impl Arrangement {
             .started(start);
         let mut arrangement = Self {
             clock,
+            mixer: Mixer::new(chance, controls, now.time()),
             tracks: PerElement::from_fn(|_| Tracks::default()),
             harmony: None,
             brightness: Smooth::new(brightness),
             bright: brightness,
-            echo: Echo::default(),
+            echo: ShortEcho::default(),
+            phrases: Phrases::default(),
             transport,
             messages: VecDeque::new(),
         };
         arrangement.send(now.time(), Message::Transport(transport));
+        arrangement.open_sends(events);
         for timed in events {
             // Nothing sounds yet that would have to move there.
             if let Event::ShortEcho(echo) = timed.event {
-                arrangement.echo.in_use = echo;
+                arrangement.mixer.begin_with(echo);
+                arrangement.echo = echo;
             } else {
                 arrangement.follow_event(timed, now.time());
             }
@@ -162,11 +197,19 @@ impl Arrangement {
             self.send(now, Message::Transport(self.transport));
         }
         let removed = self.take_removed(now);
+        let messages = &mut self.messages;
+        self.mixer.follow(block, |message| {
+            messages.push_back(TimedMessage { time: now, message });
+        });
         self.move_brightness(now, block.controls.brightness.fraction());
-        if let Some((echo, _)) = self.echo.next.take_if(|(_, time)| *time <= now) {
-            self.echo.in_use = echo;
+        let echo = self.mixer.stronger_echo();
+        if echo != self.echo {
+            self.echo = echo;
             self.send_value(now, PING_PONG, echo == ShortEcho::PingPong);
         }
+        // They are open when a note begins.
+        self.open_sends(block.events);
+        self.move_sends(now);
         for timed in block.events {
             self.follow_event(timed, timed.time);
         }
@@ -207,12 +250,10 @@ impl Arrangement {
             }
             Event::NoteOn(note) => self.start_note(note, now),
             Event::NoteOff { element, id } => self.end_note(element, id, now),
-            Event::ShortEcho(echo) => {
-                let is_other = echo != self.echo.in_use;
-                self.echo.next = is_other.then_some((echo, now + ECHO_MOVES));
-            }
-            // The transport of the block has the tempo. No instrument asks for the long echo.
-            Event::Tempo(_) | Event::LongEcho(_) => {}
+            Event::ShortEcho(echo) => self.mixer.choose(echo),
+            Event::LongEcho(change) => self.change_long_echo(change, now),
+            // The transport of the block has it.
+            Event::Tempo(_) => {}
         }
     }
 
@@ -224,23 +265,22 @@ impl Arrangement {
         let from = std::mem::replace(&mut track.instrument, into);
         let until = since + MORPH;
         track.turns = Some((from, until));
+        track.sends.instrument_changed();
         let node = track.place.node;
         let progress = (now - since) as f64 / MORPH as f64;
         let curve = self.curve(now, progress, until, 1.0);
         for (key, id) in [(FROM, from), (INTO, into)] {
             let value = number_of(id).into();
-            self.send(now, Message::Value(node, key.name(), value));
+            self.send(now, Message::Value(Parameter::new(node, key), value));
         }
-        self.send(now, Message::Curve(node, PROGRESS.name(), curve));
+        self.send(now, Message::Curve(Parameter::new(node, PROGRESS), curve));
     }
 
     /// Gives later notes to this instrument. A track that was still outgoing has to make room for the
     /// one that is outgoing from here on. If that one has this instrument, it comes back instead, with
     /// the notes it still plays.
     fn start_track(&mut self, element: Element, instrument: InstrumentId, now: SampleTime) {
-        let (bright, echo) = (self.bright, self.echo.in_use);
         let tracks = &mut self.tracks[element];
-        let mut faded = Vec::new();
         if let Some((_, outgoing)) = tracks.list.split_last_mut() {
             let returns =
                 |track: &Track| track.instrument == instrument && track.fades_until.is_none();
@@ -248,39 +288,149 @@ impl Arrangement {
                 tracks.list[index..].rotate_left(1);
                 return;
             }
-            for track in outgoing {
-                if track.fades_until.is_none() {
-                    track.fades_until = Some(now + FADE);
-                    faded.push(track.place.edge);
-                }
-            }
         }
+        self.fade_out_before(element, 1, now);
+        self.add_track(element, instrument, None, None, now);
+    }
+
+    /// Lets a track of its own play the notes from here on, on the same instrument. The long echo so
+    /// hears those of a phrase to their end, and nothing of older ones that still ring.
+    fn succeed_track(&mut self, element: Element, phrase: Option<Phrase>, now: SampleTime) {
+        let Some(last) = self.tracks[element].list.last() else {
+            return;
+        };
+        let (instrument, turns) = (last.instrument, last.turns);
+        // Two may ring out at the same time, as before and after a phrase.
+        self.fade_out_before(element, 2, now);
+        self.add_track(element, instrument, turns, phrase, now);
+    }
+
+    /// Fades out every track of an element but the latest ones.
+    fn fade_out_before(&mut self, element: Element, latest: usize, now: SampleTime) {
+        let until = now + FADE;
+        let mut faded = Vec::new();
+        let list = self.tracks[element].list.iter_mut().rev();
+        let staying = list.filter(|track| track.fades_until.is_none());
+        for track in staying.skip(latest) {
+            track.fades_until = Some(until);
+            faded.push((track.place.edge, 1.0));
+            faded.extend(
+                track
+                    .sends
+                    .known()
+                    .map(|(_, edge, Ratio(gain))| (edge, gain)),
+            );
+            track.sends.let_go();
+        }
+        for (edge, gain) in faded {
+            let curve = self.curve(now, gain, until, 0.0);
+            self.send(now, Message::GainCurve(edge, curve));
+        }
+    }
+
+    /// Lets a new track play the notes from here on. `turns` are those of [`Track::turns`].
+    fn add_track(
+        &mut self,
+        element: Element,
+        instrument: InstrumentId,
+        turns: Option<(InstrumentId, SampleTime)>,
+        phrase: Option<Phrase>,
+        now: SampleTime,
+    ) {
+        let turns = turns.filter(|(_, until)| now < *until);
+        let tracks = &mut self.tracks[element];
         let place = Place::of(element, tracks.count);
         tracks.count += 1;
-        tracks.list.push(Track {
+        let mut track = Track {
             place,
             instrument,
-            turns: None,
+            turns,
             held: Vec::new(),
             last: None,
             rings_until: now + RINGS,
             fades_until: None,
-        });
-        for edge in faded {
-            let curve = self.curve(now, 1.0, now + FADE, 0.0);
-            self.send(now, Message::Gain(edge, curve));
+            sends: Sends::new(place, phrase.is_some()),
+            phrase,
+        };
+        track.follow_sends(&self.mixer, element, tracks.opened, now, |_| {});
+        let turn = turn(turns, instrument, now);
+        let sends = track.sends.known().map(|(id, _, gain)| (id, gain));
+        let added = place.added(
+            instrument,
+            |node| {
+                node.with_value(BRIGHTNESS, Ratio(self.bright.into()))
+                    .with_value(PING_PONG, self.echo == ShortEcho::PingPong)
+                    .with_value(FROM, number_of(turn.from))
+                    .with_value(INTO, number_of(turn.into))
+                    .with_value(PROGRESS, Ratio(turn.progress.into()))
+            },
+            sends,
+            phrase,
+        );
+        tracks.list.push(track);
+        self.send(now, Message::Edit(added));
+        if let Some((_, until)) = turns {
+            let curve = self.curve(now, turn.progress.into(), until, 1.0);
+            let progress = Parameter::new(place.node, PROGRESS);
+            self.send(now, Message::Curve(progress, curve));
         }
-        let added = place.added(instrument, |node| {
-            node.with_value(BRIGHTNESS, Ratio(bright.into()))
-                .with_value(PING_PONG, echo == ShortEcho::PingPong)
-        });
-        self.send(now, Message::Edit(added.into()));
         if let Some(plan) = self.harmony {
             self.send(now, Message::Note(place.node, harmony(&plan, self.clock)));
         }
     }
 
-    /// Forgets the outgoing tracks that are over, and returns what removes their nodes.
+    /// Lets the notes among these events say how far the sends to the short echoes are open.
+    fn open_sends(&mut self, events: &[TimedEvent]) {
+        for timed in events {
+            if let Event::NoteOn(note) = timed.event
+                && let Some(opened) = short_echoes(&note)
+            {
+                self.tracks[note.element].opened = opened;
+            }
+        }
+    }
+
+    /// Moves the sends of all tracks to where they are in the block that starts now.
+    fn move_sends(&mut self, now: SampleTime) {
+        let messages = &mut self.messages;
+        for (element, tracks) in self.tracks.iter_mut() {
+            for track in &mut tracks.list {
+                track.follow_sends(&self.mixer, element, tracks.opened, now, |message| {
+                    messages.push_back(TimedMessage { time: now, message });
+                });
+            }
+        }
+    }
+
+    fn change_long_echo(&mut self, change: LongEcho, now: SampleTime) {
+        self.phrases.open = None;
+        match change {
+            LongEcho::Opens { element, repeats } => {
+                let phrase = Phrase::of(self.phrases.count);
+                self.phrases.count += 1;
+                self.phrases.list.push((phrase, None));
+                self.phrases.open = Some((element, phrase));
+                self.send(now, Message::Edit(phrase.added(repeats)));
+            }
+            LongEcho::Closes => {}
+            LongEcho::Ends => {
+                let until = now + u64::from(Repeats::FADE);
+                let mut faded = Vec::new();
+                for (phrase, fades_until) in &mut self.phrases.list {
+                    if fades_until.is_none() {
+                        *fades_until = Some(until);
+                        faded.push(phrase.edge);
+                    }
+                }
+                for edge in faded {
+                    let curve = self.curve(now, 1.0, until, 0.0);
+                    self.send(now, Message::GainCurve(edge, curve));
+                }
+            }
+        }
+    }
+
+    /// Forgets the outgoing tracks and the phrases that are over, and returns what removes their nodes.
     fn take_removed(&mut self, now: SampleTime) -> Vec<Change> {
         let mut removed = Vec::new();
         for (_, tracks) in self.tracks.iter_mut() {
@@ -294,10 +444,30 @@ impl Arrangement {
                 !is_over
             });
         }
+        let is_over = |(_, until): &(Phrase, Option<SampleTime>)| until.is_some_and(|it| it <= now);
+        for (phrase, _) in self.phrases.list.extract_if(.., |phrase| is_over(phrase)) {
+            removed.extend(phrase.removed());
+            let tracks = self.tracks.iter_mut();
+            for track in tracks.flat_map(|(_, tracks)| &mut tracks.list) {
+                if track.phrase == Some(phrase) {
+                    track.phrase = None;
+                    track.sends.forget(BusId::LongEcho);
+                }
+            }
+        }
         removed
     }
 
     fn start_note(&mut self, note: Note, now: SampleTime) {
+        let open = self
+            .phrases
+            .open
+            .filter(|(element, _)| *element == note.element);
+        let phrase = open.map(|(_, phrase)| phrase);
+        let last = self.tracks[note.element].list.last();
+        if last.is_some_and(|track| track.phrase != phrase) {
+            self.succeed_track(note.element, phrase, now);
+        }
         let Some((track, others)) = self.tracks[note.element].list.split_last_mut() else {
             return;
         };
@@ -341,7 +511,7 @@ impl Arrangement {
     /// Sends a value to all instruments.
     fn send_value<T: ParameterType>(&mut self, now: SampleTime, key: Key<T>, value: T) {
         for node in self.nodes() {
-            self.send(now, Message::Value(node, key.name(), value.into()));
+            self.send(now, Message::Value(Parameter::new(node, key), value.into()));
         }
     }
 
@@ -364,6 +534,20 @@ impl Arrangement {
 }
 
 impl Track {
+    /// Moves its sends to where they are in the block that starts now.
+    fn follow_sends(
+        &mut self,
+        mixer: &Mixer,
+        element: Element,
+        opened: [f32; 2],
+        now: SampleTime,
+        send: impl FnMut(Message),
+    ) {
+        let turn = |time| turn(self.turns, self.instrument, time);
+        let open = |to| mixer.open(element, to, opened);
+        self.sends.follow(mixer.chance(), now, turn, open, send);
+    }
+
     /// Notes when a note is over that ends here.
     fn release(&mut self, start: SampleTime, end: SampleTime) {
         let mut faded = self.instrument.faded(start, end);
@@ -382,6 +566,18 @@ impl Track {
         let is_turning = self.turns.is_some_and(|(_, until)| now < until);
         self.fades_until.is_some_and(|until| until <= now)
             || self.held.is_empty() && self.rings_until <= now && !is_turning
+    }
+}
+
+/// What the instrument of a track is at a moment. `turns` are those of [`Track::turns`].
+fn turn(turns: Option<(InstrumentId, SampleTime)>, into: InstrumentId, time: SampleTime) -> Turn {
+    match turns {
+        Some((from, until)) if time < until => Turn {
+            from,
+            into,
+            progress: 1.0 - ((until - time) as f32 / MORPH as f32).min(1.0),
+        },
+        _ => Turn::none(into),
     }
 }
 

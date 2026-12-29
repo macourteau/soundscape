@@ -109,6 +109,12 @@ Random pieces are searched for the faults listed above. `cargo test` runs a few 
 SOUNDSCAPE_FUZZ_MINUTES=5 cargo test -p soundscape-engine --lib long_fuzz -- --ignored --nocapture
 ```
 
+`cargo test` runs short forms of the longest comparisons, with a few scenes instead of all. After a change to the glue, the levels or the way instruments come and go, run the long ones as well. They take some minutes:
+
+```sh
+cargo test --workspace --lib -- --ignored --skip long_fuzz
+```
+
 Measurements miss things. A piano block was heard as trilling while every number was fine, because the search ended at 17 tremors a second and this one had 21. Treat a verdict by ear as the result, and a measurement that disagrees with it as a measurement to improve.
 
 ## Propose a change

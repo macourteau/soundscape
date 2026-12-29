@@ -476,8 +476,13 @@ impl Drum {
         })
     }
 
-    const fn is_cymbal(self) -> bool {
-        matches!(self, Self::Crash | Self::ReverseCrash)
+    /// Whether it is meant to echo. Cymbals leave that as it is: they ring under the others.
+    const fn echoes(self) -> Option<bool> {
+        match self {
+            Self::EchoingHat => Some(true),
+            Self::Crash | Self::ReverseCrash => None,
+            _ => Some(false),
+        }
     }
 
     /// What a note plays. A note that is not in the kit plays the nearest one.
@@ -497,7 +502,7 @@ pub struct Drums {
     /// One for each of [`Kit::noises`].
     noises: [NoiseDrum; NOISES],
     reverse: ReverseCrash,
-    /// Whether the last stroke was meant to echo. Cymbals do not count: they ring under the others.
+    /// Whether the last stroke was meant to echo.
     echoes: bool,
 }
 
@@ -555,8 +560,8 @@ impl Instrument for Drums {
             Drum::Brush => self.sweep(BRUSH, note, profile),
             Drum::ReverseCrash => self.reverse.start(note, profile),
         }
-        if !drum.is_cymbal() {
-            self.echoes = drum == Drum::EchoingHat;
+        if let Some(echoes) = drum.echoes() {
+            self.echoes = echoes;
         }
     }
 
@@ -581,9 +586,19 @@ impl Instrument for Drums {
     }
 
     fn short_echoes(&self) -> [f32; 2] {
-        // Repeats between the beats make more of a rhythm than those on it.
-        if self.echoes { [0.5, 1.0] } else { [HARDLY; 2] }
+        short_echoes(self.echoes)
     }
+}
+
+/// How far the sends to the short echoes are open for a stroke.
+const fn short_echoes(echoes: bool) -> [f32; 2] {
+    // Repeats between the beats make more of a rhythm than those on it.
+    if echoes { [0.5, 1.0] } else { [HARDLY; 2] }
+}
+
+/// The same for the stroke of a note, if it changes that.
+pub(super) fn short_echoes_of(pitch: Pitch) -> Option<[f32; 2]> {
+    Drum::of(pitch).echoes().map(short_echoes)
 }
 
 /// The level of a stroke: a short rise and a fall at an even pace, so that it is loudest where it

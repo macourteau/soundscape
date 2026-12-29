@@ -34,7 +34,8 @@ const FITTING: f32 = 2.0;
 /// decibels above what fits: a slider that goes up always makes the mix louder, and changes the
 /// other elements by 1.3 dB at most. Together with the glue it is 1.6 dB, or up to 2.4 dB for a few
 /// seconds.
-pub(super) fn room(levels: &PerElement<LevelRange>) -> f32 {
+#[must_use]
+pub fn room(levels: &PerElement<LevelRange>) -> f32 {
     const SHARE: f32 = 0.75;
     // The highest that a wandering level gets, so that this gain does not wander as well.
     let power = |(_, range): (_, &LevelRange)| gain(range.high().fraction()).powi(2);
