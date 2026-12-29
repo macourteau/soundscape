@@ -14,6 +14,8 @@ tonemill.workspace = true
 [dev-dependencies]
 allocation-counter.workspace = true
 postcard.workspace = true
+proptest.workspace = true
+serde_json.workspace = true
 soundscape-engine = { workspace = true, features = ["test-sound"] }
 
 [lints]

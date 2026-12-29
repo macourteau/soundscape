@@ -1,6 +1,6 @@
 //! Clicks: a sound that breaks off or bends within a sample.
 
-use crate::{audio::SAMPLE_RATE, test_sound::Recording};
+use soundscape_engine::{audio::SAMPLE_RATE, test_sound::Recording};
 
 /// The most obvious click.
 #[derive(Debug, Clone, Copy, Default)]

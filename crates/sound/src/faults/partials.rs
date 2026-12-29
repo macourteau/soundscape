@@ -2,7 +2,7 @@
 
 use std::f64::consts::{LN_2, TAU};
 
-use crate::{
+use soundscape_engine::{
     audio::SAMPLE_RATE,
     test_sound::{Recording, ear, stereo_spectrum},
 };

@@ -88,7 +88,8 @@ impl Repeats {
     /// Tones make whole cycles in the interval of the short echo, which is rounded to its samples.
     /// Bars that were not made of the same intervals would be up to 0.4 ms away from them, a third
     /// of a cycle at 800 Hz, and a repeat could take the tone away that it meets.
-    pub(crate) fn every(bars: u32, tempo: Tempo, short: ShortEcho) -> Self {
+    #[must_use]
+    pub fn every(bars: u32, tempo: Tempo, short: ShortEcho) -> Self {
         let interval = short.interval();
         let intervals = f64::from(4 * bars) / interval.beats();
         let ticks = interval.seconds(tempo) * f64::from(SAMPLE_RATE);

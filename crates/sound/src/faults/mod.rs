@@ -25,15 +25,15 @@ use std::{
     thread,
 };
 
-use crate::{
+use drop::Drop;
+use partials::{Tone, Tones};
+use scenario::{Part, Stretch};
+use soundscape_engine::{
     element::Element,
     harmony::{PitchClass, Tuning},
     instruments::InstrumentId,
     test_sound::{Recording, ear},
 };
-use drop::Drop;
-use partials::{Tone, Tones};
-use scenario::{Part, Stretch};
 
 /// What can be wrong with a sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

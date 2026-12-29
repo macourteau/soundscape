@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod scenes;
+#[cfg(test)]
 mod tests;
 
 use std::collections::VecDeque;

@@ -4,9 +4,9 @@ use std::{f64::consts::TAU, sync::LazyLock};
 
 use super::{
     Finding, Kind, faults, measure,
-    scenario::{Part, Passage, Scenario, Stretch},
+    scenario::{By, Part, Passage, Scenario, Stretch},
 };
-use crate::{
+use soundscape_engine::{
     audio::SAMPLE_RATE,
     effects::{EffectSettings, LimiterSettings},
     element::Element,
@@ -20,7 +20,7 @@ use crate::{
 
 /// Real sound of every element.
 static SOUND: LazyLock<Stretch> =
-    LazyLock::new(|| Passage::of_everything(InstrumentId::Sub, 600).play());
+    LazyLock::new(|| Passage::of_everything(InstrumentId::Sub, 600).play(By::Engine));
 
 /// Some seconds of sound, which can differ between the sides.
 fn sound(seconds: f64, mut sample: impl FnMut(f64) -> [f64; 2]) -> Recording {
@@ -257,7 +257,7 @@ fn a_piano_may_be_damped_when_the_chord_changes() {
         Passage::new(Scene::Everyday, with, 8)
             .with(InstrumentId::FeltUpright, 600, notes)
             .and(4.0, Event::Harmony(plan))
-            .play()
+            .play(By::Engine)
     };
     assert_passes(Kind::Dropped, &change_to(without));
 
@@ -467,7 +467,7 @@ fn a_tone_that_pulses_only_on_one_speaker_is_found() {
 #[test]
 fn swells_strokes_and_attacks_are_not_faults() {
     let notes = |stretch: &Stretch, element| stretch.onsets(element).len();
-    let rhythm = Scenario::new(Scene::Pulse, 6, 500, 20).play();
+    let rhythm = Scenario::new(Scene::Pulse, 6, 500, 20).play(By::Engine);
     assert!(notes(&rhythm, Element::Bass) > 10);
     let is_stroke =
         |event: &Event| matches!(event, Event::NoteOn(note) if note.element == Element::Percussion);
@@ -479,7 +479,7 @@ fn swells_strokes_and_attacks_are_not_faults() {
             .count()
             > 10
     );
-    let slow = Scenario::new(Scene::Still, 3, 1040, 20).play();
+    let slow = Scenario::new(Scene::Still, 3, 1040, 20).play(By::Engine);
     assert_eq!(
         [Element::Pads, Element::Drone].map(|element| notes(&slow, element)),
         [1, 1]

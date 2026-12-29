@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use super::partials::{FRAMES, Tone, mean};
-use crate::{
+use soundscape_engine::{
     audio::SAMPLE_RATE,
     test_sound::{Recording, ear, stereo_spectrum},
 };

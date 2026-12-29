@@ -15,6 +15,8 @@ mod dial;
 #[cfg(test)]
 mod direct;
 mod echoes;
+#[cfg(test)]
+mod faults;
 mod graph;
 mod master;
 mod mixer;

@@ -4,9 +4,9 @@
 
 use super::{
     Finding, Kind, measure,
-    scenario::{Passage, Stretch},
+    scenario::{By, Passage, Stretch},
 };
-use crate::{
+use soundscape_engine::{
     echo::{LongEcho, Repeats, ShortEcho},
     element::Element,
     event::Event,
@@ -20,15 +20,17 @@ use crate::{
 /// Fails with the strongest fault of this kind, if there is one. None is the whole mix.
 fn assert_has_no(kind: Kind, element: Option<Element>, passage: &Passage) {
     let is_it = |finding: &Finding| (finding.kind, finding.element) == (kind, element);
-    assert_none(&passage.play(), is_it);
+    for by in By::ALL {
+        assert_none(by, &passage.play(by), is_it);
+    }
 }
 
-fn assert_none(stretch: &Stretch, is_it: impl Fn(&Finding) -> bool) {
+fn assert_none(by: By, stretch: &Stretch, is_it: impl Fn(&Finding) -> bool) {
     let found = measure(stretch).into_iter().filter(is_it);
     let strongest = found.max_by(|a, b| a.amount.total_cmp(&b.amount));
     let strongest = strongest.expect("something is measured");
-    println!("{strongest}");
-    assert!(!strongest.is_fault(), "{strongest}");
+    println!("{by:?}: {strongest}");
+    assert!(!strongest.is_fault(), "{by:?}: {strongest}");
 }
 
 /// D major as it was heard in Still, held for half a minute.
@@ -112,9 +114,13 @@ fn an_echo_does_not_cancel_the_bell_that_it_repeats() {
     let chord = Chord::new(PitchClass::D, &[3, 7]);
     let bell = [(1.0, 4.0, 86)];
     let passage = Passage::new(Scene::Everyday, chord, 14).with(InstrumentId::Bronze, 600, bell);
-    let stretch = passage.play();
-    for tone in [587.3, 1174.7] {
-        assert_none(&stretch, |finding| {
+    let cases = By::ALL.map(|by| (by, passage.play(by)));
+    let tones = [587.3, 1174.7];
+    for (tone, (by, stretch)) in tones
+        .into_iter()
+        .flat_map(|tone| cases.iter().map(move |case| (tone, case)))
+    {
+        assert_none(*by, stretch, |finding| {
             let is_tone = finding
                 .hertz
                 .is_some_and(|hertz| (hertz / tone - 1.0).abs() < 0.01);
@@ -198,10 +204,12 @@ fn a_repeated_bass_note_is_heard_as_another_one() {
     /// Seconds between notes.
     const EVERY: f64 = 3.0;
     let chord = Chord::new(PitchClass::D, &[3, 7]);
-    each(InstrumentSet::all_for(Element::Bass).iter(), |id| {
+    let basses = InstrumentSet::all_for(Element::Bass).iter();
+    let cases = basses.flat_map(|id| By::ALL.map(|by| (by, id)));
+    each(cases, |(by, id)| {
         let notes = (0..5).map(|i| (EVERY * f64::from(i), EVERY * f64::from(i + 1), 38));
         let passage = Passage::new(Scene::Everyday, chord, 15).with(id, 600, notes);
-        let stretch = passage.play();
+        let stretch = passage.play(by);
         let bass = &stretch.parts[0].dry;
         for note in 1..5 {
             // Decibels of two cycles of the note, every 5 ms from the last ones before it.
@@ -217,8 +225,8 @@ fn a_repeated_bass_note_is_heard_as_another_one() {
                 rise = rise.max(level - lowest);
             }
             let dip = level(0) - lowest;
-            println!("{id:?} {note}: {dip:.1} dB down and {rise:.1} dB up");
-            assert!(rise > 5.0, "{id:?} {note}: {rise:.1} dB");
+            println!("{by:?}, {id:?} {note}: {dip:.1} dB down and {rise:.1} dB up");
+            assert!(rise > 5.0, "{by:?}, {id:?} {note}: {rise:.1} dB");
         }
     });
 }
