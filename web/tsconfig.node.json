@@ -11,6 +11,7 @@
     "audio/*.test.ts",
     "audio/memory-folder.ts",
     "listen/start.ts",
+    "listen/engine-folder.ts",
     "listen/*.test.ts",
     "speed"
   ]
