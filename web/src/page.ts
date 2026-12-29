@@ -8,6 +8,9 @@ import { OwnScenes } from './state/own-scenes';
 import { Seeking } from './state/seeking';
 import { SoundModel } from './state/sound-model';
 
+/** Milliseconds until the page says that the sound is being prepared. It usually takes less. */
+export const PREPARING_SHOWS_AFTER = 400;
+
 /** Everything behind the page. It lives as long as the page does. */
 export interface Page {
   model: SoundModel;
@@ -31,14 +34,8 @@ export function createPage(start: StartSound): Page {
   model.playing.subscribe(() => {
     heartbeat.beat();
   });
-  let preparing: Notice | undefined;
   const sayGoingOn = () => {
-    if (model.playing.value && model.isPreparing.value) {
-      said.say('Preparing the sound, to go on from where your last visit ended.', [], true);
-      preparing = said.current.value;
-    } else {
-      said.say('Going on from where your last visit ended.');
-    }
+    said.say('Going on from where your last visit ended.');
   };
   model.opening.subscribe(() => {
     const { value: opening } = model.opening;
@@ -47,12 +44,22 @@ export function createPage(start: StartSound): Page {
       said.say('The saved timeline could not go on, so a new one begins with your settings.');
     }
   });
-  model.playing.subscribe(() => {
-    if (model.playing.value && model.isPreparing.value) sayGoingOn();
-  });
-  model.isPreparing.subscribe(() => {
-    if (!model.isPreparing.value && preparing && said.current.value === preparing) sayGoingOn();
-  });
+  let preparing: Notice | undefined;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  const followPreparing = () => {
+    clearTimeout(waiting);
+    const isSaid = preparing !== undefined && said.current.value === preparing;
+    if (!model.isPreparing.value) {
+      if (isSaid) sayGoingOn();
+    } else if (model.playing.value && !isSaid) {
+      waiting = setTimeout(() => {
+        said.say('Preparing the sound, to go on from where your last visit ended.', [], true);
+        preparing = said.current.value;
+      }, PREPARING_SHOWS_AFTER);
+    }
+  };
+  model.playing.subscribe(followPreparing);
+  model.isPreparing.subscribe(followPreparing);
   model.notSaving.subscribe(() => {
     const reason = model.notSaving.value;
     said.say(

@@ -108,7 +108,7 @@ A snapshot is the composer's state at one moment, from which the same music cont
 
 The size of a snapshot limits nothing. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 32, four bars, in mono at a low sample rate.
 
-Reopening the page is a seek to the moment that was saved last. Its silent run happens while the page is already there. If the listener presses play before it is over, the page says that the sound is being prepared, and it fades in as soon as it is. If the engine has been updated since, it could not read the history: the page keeps the scene and settings and starts a new timeline.
+Reopening the page is a seek to the moment that was saved last. Its silent run happens while the page is already there. If the listener presses play before it is over, the sound fades in as soon as it is. The page says that it is being prepared if that takes longer than 0.4 seconds. If the engine has been updated since, it could not read the history: the page keeps the scene and settings and starts a new timeline.
 
 ## Critical procedures
 
