@@ -14,6 +14,7 @@ mod gliding;
 mod harmonic;
 mod held_note;
 mod leads;
+mod live;
 mod noise;
 mod pads;
 mod piano;
@@ -41,6 +42,7 @@ pub(crate) use drums::Drum;
 use drums::Drums;
 use gliding::Gliding;
 use harmonic::Harmonic;
+pub use live::{LiveInstrument, Turn};
 use noise::Noise;
 use piano::Piano;
 use profile::same_ratio;
@@ -58,7 +60,7 @@ const BRIDGES: [[InstrumentId; 2]; 2] = [
 ];
 
 /// Time in which one instrument turns into another that it resembles.
-pub(crate) const MORPH: u64 = seconds(3 * 60);
+pub const MORPH: u64 = seconds(3 * 60);
 
 /// A synthesis method that is playing.
 ///
@@ -375,7 +377,8 @@ impl InstrumentId {
 
     /// When a note that is held from `start` to `end` has faded, as far as other notes and the
     /// harmony are concerned. A struck one rings on whatever its end.
-    pub(crate) fn faded(self, start: SampleTime, end: SampleTime) -> SampleTime {
+    #[must_use]
+    pub fn faded(self, start: SampleTime, end: SampleTime) -> SampleTime {
         let profile = &self.definition().profile;
         let after = |time: SampleTime, seconds: f32| time + (seconds * SAMPLE_RATE as f32) as u64;
         match self.build() {

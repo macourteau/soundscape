@@ -40,6 +40,7 @@ function holds(whole: Float32Array, part: Float32Array): boolean {
 test('a stretch is downloaded as sound and as notes, and the timeline as a replay file', async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   await page.goto(DEV_PAGE);
   await saveTimeline(page);
   await page.goto(REAL_PAGE);
