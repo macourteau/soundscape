@@ -4,13 +4,13 @@ Reports of bugs and of music that sounds wrong are welcome, and so are pull requ
 
 ## Build and test
 
-[`README.md`](README.md) says what to install, how to run the page and the command-line program, and what each folder holds. [`CLAUDE.md`](CLAUDE.md) lists the checks, under "Checks before a pull request". Run them before you open a pull request. `script/format` formats every file, and `script/format --check` says which ones are not formatted. It needs Python 3 with pip, and `npm ci` in `web` first.
+[`README.md`](README.md) says what to install, how to run the page and the command-line program, and what each folder holds. [`AGENTS.md`](AGENTS.md) lists the checks, under "Checks before a pull request". Run them before you open a pull request. `script/format` formats every file, and `script/format --check` says which ones are not formatted. It needs Python 3 with pip, and `npm ci` in `web` first.
 
 A fix comes with a test that fails without it, a feature with a test of what it does.
 
 ## Before you change something
 
-`CLAUDE.md` also says which document decides what, and lists the rules that are easy to break. If your change departs from one of those documents, change the document in the same pull request and say why. The words in [`docs/domain-language.md`](docs/domain-language.md) have fixed meanings in code and text.
+`AGENTS.md` also says which document decides what, and lists the rules that are easy to break. If your change departs from one of those documents, change the document in the same pull request and say why. The words in [`docs/domain-language.md`](docs/domain-language.md) have fixed meanings in code and text.
 
 After a change to the engine, listen to it. Tests do not hear whether something sounds good. [`docs/working-on-the-sound.md`](docs/working-on-the-sound.md) shows how to compare versions, and is written for people who know sound and not this code.
 

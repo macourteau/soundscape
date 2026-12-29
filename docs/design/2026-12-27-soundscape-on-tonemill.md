@@ -104,13 +104,13 @@ Bass and percussion get patterns of their own for 3/4, which the owner judges by
 
 ## Statements that stop being true
 
-These files stay as they are until the step named, which corrects them in the same pull request. `CLAUDE.md` and `docs/domain-language.md`, which it loads, change only with the owner's agreement.
+These files stay as they are until the step named, which corrects them in the same pull request. `AGENTS.md` and `docs/domain-language.md`, which it loads, change only with the owner's agreement.
 
 | File | Statement | What becomes of it | Step |
 | --- | --- | --- | --- |
-| `CLAUDE.md` | "All state that affects sound is in the snapshot." | All state that decides notes is in the composer's state | 2 |
-| `CLAUDE.md` | "Nothing allocates while playing." | No node allocates while it computes. The performer may, when it prepares an edit | 6 |
-| `CLAUDE.md` | The sound engine's design describes "the engine" | This design describes the sound; that one keeps music, session and hosts | 6 |
+| `AGENTS.md` | "All state that affects sound is in the snapshot." | All state that decides notes is in the composer's state | 2 |
+| `AGENTS.md` | "Nothing allocates while playing." | No node allocates while it computes. The performer may, when it prepares an edit | 6 |
+| `AGENTS.md` | The sound engine's design describes "the engine" | This design describes the sound; that one keeps music, session and hosts | 6 |
 | `docs/domain-language.md` | Snapshot: "A complete copy of the engine's state at one moment, from which it continues exactly." | The composer's state, from which the same music continues | 2 |
 | `docs/domain-language.md` | Track: "One running instrument with its own effects." | A node and the gain behind it. Terms to add: node, graph, performer | 6 |
 | Sound engine, done when | "Playback continued from any snapshot is identical to uninterrupted playback" | The same notes, in a sound that may swell differently | 2 |
