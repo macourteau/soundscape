@@ -29,7 +29,7 @@ use tonemill::{
 
 use crate::{
     clock::{Clock, SECOND},
-    echoes::Phrase,
+    echoes::{self, Phrase},
     graph::Place,
     mixer::Mixer,
     own::{BRIGHTNESS, FROM, GIVES_WAY, INTO, PING_PONG, PROGRESS, number_of},
@@ -251,7 +251,7 @@ impl Arrangement {
             Event::NoteOn(note) => self.start_note(note, now),
             Event::NoteOff { element, id } => self.end_note(element, id, now),
             Event::ShortEcho(echo) => self.mixer.choose(echo),
-            Event::LongEcho(change) => self.change_long_echo(change, now),
+            Event::LongEcho(change) => self.change_long_echo(change, timed.time, now),
             // The transport of the block has it.
             Event::Tempo(_) => {}
         }
@@ -402,15 +402,17 @@ impl Arrangement {
         }
     }
 
-    fn change_long_echo(&mut self, change: LongEcho, now: SampleTime) {
+    /// The change may be `since` a time before the clock.
+    fn change_long_echo(&mut self, change: LongEcho, since: SampleTime, now: SampleTime) {
         self.phrases.open = None;
         match change {
             LongEcho::Opens { element, repeats } => {
                 let phrase = Phrase::of(self.phrases.count);
+                let level = echoes::level(self.mixer.chance(), since);
                 self.phrases.count += 1;
                 self.phrases.list.push((phrase, None));
                 self.phrases.open = Some((element, phrase));
-                self.send(now, Message::Edit(phrase.added(repeats)));
+                self.send(now, Message::Edit(phrase.added(repeats, level)));
             }
             LongEcho::Closes => {}
             LongEcho::Ends => {

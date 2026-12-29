@@ -477,6 +477,37 @@ fn phrase_comes_back_as_often_as_asked_and_then_there_is_silence() {
 }
 
 #[test]
+fn level_of_the_long_echo_moves_slowly() {
+    let level = |seed, seconds| {
+        let opened = SampleTime(seconds * SECOND);
+        20.0 * level(Chance::new(seed), opened).log10()
+    };
+    let mut all = Vec::new();
+    for seed in 1..=100 {
+        // An hour with a phrase every two minutes.
+        let hour: Vec<_> = (0..30).map(|phrase| level(seed, 120 * phrase)).collect();
+        let loudest = hour.iter().copied().fold(f32::MIN, f32::max);
+        let faintest = hour.iter().copied().fold(f32::MAX, f32::min);
+        assert!(loudest - faintest > 2.0, "seed {seed}: {hour:?}");
+        all.push(hour);
+    }
+    let middle = |mut values: Vec<f32>| {
+        values.sort_by(f32::total_cmp);
+        values[values.len() / 2]
+    };
+    let steps = all.iter().flat_map(|hour| hour.windows(2));
+    let step = middle(steps.map(|pair| (pair[1] - pair[0]).abs()).collect());
+    let apart = all.iter().flat_map(|hour| hour.iter().zip(&hour[15..]));
+    let apart = middle(apart.map(|(a, b)| (a - b).abs()).collect());
+    println!("{step} dB from phrase to phrase, {apart} dB half an hour apart");
+    assert!(2.0 * step < apart, "{step} {apart}");
+    let all = all.concat();
+    assert!(all.iter().all(|level| (-5.0..=0.0).contains(level)));
+    let usual = middle(all);
+    assert!((usual + 2.5).abs() < 0.3, "{usual} dB in the middle");
+}
+
+#[test]
 fn long_echo_falls_silent_without_a_click_and_forgets_the_phrase() {
     for hertz in RATES {
         let events = vec![

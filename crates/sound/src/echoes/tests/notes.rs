@@ -59,7 +59,7 @@ impl Case {
 }
 
 /// How loud the first repeat of a short note is beside it, in decibels, if the send of the instrument
-/// were as far open as its drift can make it.
+/// were as far open as its drift can make it, and the phrase one of the loudest.
 fn loudest_first_repeat(instrument: InstrumentId, tap: Tap, control: Amount) -> f32 {
     let definition = instrument.definition();
     let echo = if tap == SHORT[1].1 {
@@ -87,7 +87,11 @@ fn loudest_first_repeat(instrument: InstrumentId, tap: Tap, control: Amount) -> 
         LONG => to_long_echo(amount),
         _ => amount,
     });
-    let drifts = 20.0 * (most / sent).log10();
+    let level = match tap {
+        LONG => level(Chance::new(1), at(FIRST, opens(1, 1)).time),
+        _ => 1.0,
+    };
+    let drifts = 20.0 * (most / (level * sent)).log10();
     let apart = echo.interval().beats() as f32;
     let repeat = repeats.between(apart, 2.0 * apart).loudness();
     repeat - note.between(0.0, apart).loudness() + drifts
@@ -110,7 +114,8 @@ fn echoes_are_heard_and_no_first_repeat_is_louder_than_its_note() {
             // The owner found the grand piano synthetic with an echo as loud as others have.
             let is_grand = id == InstrumentId::GrandPiano;
             let faintest = if is_grand { -16.0 } else { -8.0 };
-            // A phrase that comes back is an answer, and more of it has to be heard.
+            // A phrase that comes back is an answer, and more of it has to be heard. That goes
+            // for the loudest ones. Others may be faint.
             let faintest = if tap == LONG {
                 faintest / 2.0
             } else {

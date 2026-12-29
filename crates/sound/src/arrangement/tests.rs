@@ -26,15 +26,22 @@ impl Part {
     }
 
     fn at_rate(rate: Rate) -> Self {
+        Self::after(0, &[], rate)
+    }
+
+    /// Begins so many blocks after the start of the music, where these events are in force.
+    fn after(blocks: u64, events: &[TimedEvent], rate: Rate) -> Self {
         let controls = Scene::Everyday.controls();
-        let now = Transport::start(controls.tempo);
-        let clock = Clock::new(SampleTime(0), rate);
-        let chance = Chance::new(1);
+        let start = Transport::start(controls.tempo);
+        let now = (0..blocks).fold(start, |now, _| now.after_block());
+        let clock = Clock::new(now.time(), rate);
+        let mut arrangement = Arrangement::new(clock, now, Chance::new(1), &controls, events);
+        let messages = std::iter::from_fn(|| arrangement.next_before(u64::MAX)).collect();
         Self {
-            arrangement: Arrangement::new(clock, now, chance, &controls, &[]),
+            arrangement,
             now,
             controls,
-            messages: Vec::new(),
+            messages,
         }
     }
 
@@ -101,6 +108,19 @@ impl Part {
             _ => None,
         });
         edges.collect()
+    }
+
+    /// The gains with which edges were added that are not the usual 1.
+    fn gains(&self) -> Vec<Value> {
+        let changes = self.messages.iter().flat_map(|timed| match &timed.message {
+            Message::Edit(changes) => &changes[..],
+            _ => &[],
+        });
+        let gains = changes.filter_map(|change| match change {
+            Change::AddEdge { edge, .. } => Some(edge.gain.clone()),
+            _ => None,
+        });
+        gains.filter(|gain| *gain != Ratio(1.0).into()).collect()
     }
 
     /// The nodes that get the start of this note, and those that are told of its end.
@@ -287,6 +307,23 @@ fn many_phrases_one_after_the_other_find_room() {
         let phrase = if id % 2 == 0 { 3 } else { 0 };
         assert_eq!(part.nodes().len(), 3.min(id as usize) + phrase);
     }
+}
+
+#[test]
+fn phrase_comes_back_as_loud_after_a_seek() {
+    let before = 100 * SECOND / BLOCK as u64;
+    let mut part = Part::after(before, &[], Rate::CLOCK);
+    let time = part.now.time();
+    part.block(&[opens(LEADS)]);
+    let gains = part.gains();
+    let level = echoes::level(Chance::new(1), time);
+    assert!(level < 0.9, "{level} would prove little");
+    assert_eq!(gains, [Ratio(level.into()).into()], "one for all repeats");
+    // Long enough for another level, if it did not follow from the moment at which it opened.
+    let event = opens(LEADS);
+    let after = 60 * SECOND / BLOCK as u64;
+    let again = Part::after(before + after, &[TimedEvent { time, event }], Rate::CLOCK);
+    assert_eq!(again.gains(), gains);
 }
 
 #[test]
