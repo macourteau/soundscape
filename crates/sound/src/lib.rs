@@ -28,5 +28,6 @@ mod sends;
 #[cfg(test)]
 mod stage;
 mod usual;
+mod yielding;
 
 pub use performer::Performer;

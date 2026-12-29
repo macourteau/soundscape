@@ -41,6 +41,7 @@ pub use routing::BusId;
 use routing::{PerBus, Routing};
 use track::Track;
 pub use usual::{Usual, UsualLevel};
+pub use wiring::ROOM_FOR_LEADS;
 use wiring::WIRING;
 
 /// Seconds in which the sends move to another short echo.

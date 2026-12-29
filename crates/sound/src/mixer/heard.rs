@@ -153,6 +153,116 @@ fn nothing_makes_room_for_a_sound_that_is_turned_down() {
     }
 }
 
+/// How far one element yields at 700 Hz to another that plays a tone, in decibels, from the start of
+/// the tone on in stretches of a twentieth of a second. The tone begins after 3 seconds.
+fn yielded(
+    [yields, leads]: [Element; 2],
+    rate: u32,
+    hertz: f64,
+    level: f64,
+    lead_plays: f64,
+    seconds: f64,
+) -> Vec<f64> {
+    let heard = [Tap::Bus(BusId::Element(yields))];
+    let peak = 10.0_f64.powf(level / 20.0);
+    let [alone, beside] = [0.0, peak].map(|peak| {
+        let sound = move |element, time: f64| {
+            if element == yields {
+                [0.1 * sine(700.0, time); 2]
+            } else if element == leads && (3.0..3.0 + lead_plays).contains(&time) {
+                [peak * sine(hertz, time); 2]
+            } else {
+                [0.0; 2]
+            }
+        };
+        let controls = only(&[(yields, 700), (leads, 1000)]);
+        let events = Element::ALL.map(instrument).into();
+        let mut stage = Stage::new(self::rate(rate), controls, events, &heard, playing(sound));
+        stage.listen(3.0, heard);
+        let [sound] = stage.listen(seconds, heard);
+        sound
+    });
+    let stretch = rate as usize / 20;
+    let [alone, beside] = [&alone, &beside].map(|heard| heard.left.chunks_exact(stretch));
+    let level = |part| level_at(part, 700.0 * f64::from(SAMPLE_RATE) / f64::from(rate));
+    alone
+        .zip(beside)
+        .map(|(a, b)| level(a) - level(b))
+        .collect()
+}
+
+#[test]
+fn others_yield_only_to_what_is_loud_around_the_middle() {
+    let cases = [
+        (700.0, -20.0, [2.9, 3.05]),
+        // Halfway in decibels, and 3 decibels on.
+        (700.0, -39.0, [1.4, 1.6]),
+        (700.0, -36.0, [2.4, 2.7]),
+        (700.0, -60.0, [-0.05, 0.05]),
+        (60.0, -30.0, [-0.05, 0.5]),
+        (9_000.0, -30.0, [-0.05, 0.5]),
+    ];
+    each(cases, |(hertz, level, [least, most])| {
+        let last = *yielded(
+            [Element::Pads, Element::Leads],
+            48_000,
+            hertz,
+            level,
+            3.0,
+            3.0,
+        )
+        .last()
+        .expect("some");
+        println!("{hertz} Hz at {level} dB: {last:.2} dB");
+        assert!(
+            (least..most).contains(&last),
+            "{hertz} Hz at {level} dB: {last}"
+        );
+    });
+}
+
+#[test]
+fn noise_and_pads_yield_to_leads_and_bells() {
+    let yields = [
+        (Element::Noise, 3.0),
+        (Element::TunedNoise, 3.0),
+        (Element::Pads, 3.0),
+        (Element::Drone, 0.0),
+    ];
+    let pairs = yields.map(|yields| [Element::Leads, Element::Bells].map(|to| (yields, to)));
+    each(pairs.into_iter().flatten(), |((element, expected), to)| {
+        let yielded = yielded([element, to], 48_000, 700.0, -20.0, 2.0, 2.0);
+        let last = *yielded.last().expect("some");
+        assert!(
+            (last - expected).abs() < 0.1,
+            "{element:?} to {to:?}: {last:.2} dB"
+        );
+    });
+}
+
+#[test]
+fn others_yield_softly_and_do_not_come_back_in_a_rest() {
+    each(RATES, |rate| {
+        let yielded = yielded(
+            [Element::Pads, Element::Leads],
+            rate,
+            700.0,
+            -20.0,
+            1.0,
+            14.0,
+        );
+        let at = |seconds: f64| yielded[(20.0 * seconds) as usize];
+        println!(
+            "{rate} Hz: {:.2?}",
+            [0.0, 0.1, 0.2, 0.9, 1.5, 3.0, 6.0, 13.9].map(at)
+        );
+        assert!(at(0.0) < 1.0 && at(0.9) > 2.9, "softly");
+        assert!((2.1..2.7).contains(&at(1.5)), "half a second later");
+        assert!((0.8..1.5).contains(&at(3.0)), "two seconds later");
+        assert!(at(13.9).abs() < 0.05, "in the end hardly anything is left");
+    });
+}
+
 #[test]
 fn no_track_rumbles_below_its_low_cut() {
     /// Seconds for which a note is held, and in which it rings after that.

@@ -38,7 +38,8 @@ pub(crate) const RATES: [u32; 4] = [8_000, 44_100, 48_000, 192_000];
 /// one that is about twice as fast as that of files.
 pub(crate) fn quality(rate: Rate) -> Profile {
     if rate == Rate::CLOCK {
-        Profile::draft()
+        let draft = Profile::draft();
+        draft.with_oversampling(2).expect("a power of two")
     } else {
         Profile::render()
     }
@@ -259,7 +260,7 @@ where
 
 /// Lets every instrument play a sound that follows from its element and the time in seconds.
 pub(crate) fn playing(
-    sound: fn(Element, f64) -> [f64; 2],
+    sound: impl Fn(Element, f64) -> [f64; 2] + Copy + Send + Sync + 'static,
 ) -> impl FnOnce(OwnInstrument) -> Registry<f32> {
     move |own| {
         let make = move |id: InstrumentId, start: &Start<'_>| {
@@ -273,13 +274,13 @@ pub(crate) fn playing(
     }
 }
 
-struct Sounds {
+struct Sounds<F> {
     element: Element,
-    sound: fn(Element, f64) -> [f64; 2],
+    sound: F,
     output: Place<AudioOutput>,
 }
 
-impl Node<f32> for Sounds {
+impl<F: Fn(Element, f64) -> [f64; 2] + Send + 'static> Node<f32> for Sounds<F> {
     fn compute(&mut self, stretch: &mut Stretch<'_, f32>) {
         let rate = f64::from(stretch.session().rate().hz());
         let first = stretch.sample();
