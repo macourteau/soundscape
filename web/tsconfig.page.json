@@ -21,6 +21,7 @@
     "dev/worker.ts",
     "dev/prepare.ts",
     "listen/start.ts",
+    "listen/engine-folder.ts",
     "listen/engine-worker.ts",
     "listen/mixer-worklet.ts",
     "listen/*.test.ts"

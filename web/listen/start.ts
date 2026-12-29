@@ -4,15 +4,7 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -21,6 +13,7 @@ import { parseArgs } from 'node:util';
 import react from '@vitejs/plugin-react';
 import { build, preview, type Plugin } from 'vite';
 
+import { holdsEngine, keepEngine } from './engine-folder.ts';
 import { rehearse, type EngineModule } from './engine.ts';
 import {
   parseSession,
@@ -146,14 +139,14 @@ function buildCheckout(): string {
   const built = join(ROOT, BUILT);
   const code = readFileSync(join(built, 'soundscape_wasm_bg.wasm'));
   const engine = `${WORKING_TREE}-${createHash('sha256').update(code).digest('hex').slice(0, 16)}`;
-  keepEngine(built, engine);
+  keepEngine(built, join(ENGINES, engine));
   return engine;
 }
 
 /** Builds a commit with its own build task, unless that was done before. */
 function buildCommit(name: string): string {
   const commit = commitOf(name);
-  if (existsSync(join(ENGINES, commit))) return commit;
+  if (holdsEngine(join(ENGINES, commit))) return commit;
   console.log(`Building the engine of ${name} (${commit.slice(0, 7)})`);
 
   // One folder for all commits, so that cargo compiles the libraries only once.
@@ -168,7 +161,7 @@ function buildCommit(name: string): string {
   if (unpacked.status !== 0) throw new Error(`cannot unpack ${name}: ${String(unpacked.stderr)}`);
   rmSync(join(source, BUILT), { recursive: true, force: true });
   run('cargo', ['xtask', 'wasm'], source);
-  keepEngine(join(source, BUILT), commit);
+  keepEngine(join(source, BUILT), join(ENGINES, commit));
   return commit;
 }
 
@@ -177,16 +170,6 @@ function commitOf(name: string): string {
   const { status, stdout } = spawnSync('git', revision, { cwd: ROOT, encoding: 'utf8' });
   if (status !== 0) throw new Error(`There is no branch, tag or commit ${name} in this repository`);
   return stdout.trim();
-}
-
-/** Copies an engine to where the page finds it, all of it or nothing. */
-function keepEngine(from: string, engine: string): void {
-  const to = join(ENGINES, engine);
-  if (existsSync(to)) return;
-  const partial = `${to}.partial`;
-  rmSync(partial, { recursive: true, force: true });
-  cpSync(from, partial, { recursive: true });
-  renameSync(partial, to);
 }
 
 function run(command: string, options: string[], folder: string): void {
