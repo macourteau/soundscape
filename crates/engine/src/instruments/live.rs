@@ -145,7 +145,7 @@ impl LiveInstrument {
 
     /// The settings that the next note gets.
     #[must_use]
-    pub const fn profile(&self) -> &Profile {
+    pub(crate) const fn profile(&self) -> &Profile {
         &self.tuned.profile
     }
 
@@ -197,7 +197,7 @@ impl LiveInstrument {
     /// How far the sends to the short echoes are open, from 0 to 1: that to the steady one and that
     /// to the ping-pong one.
     #[must_use]
-    pub fn short_echoes(&self) -> [f32; 2] {
+    pub(crate) fn short_echoes(&self) -> [f32; 2] {
         self.instrument.get().short_echoes()
     }
 

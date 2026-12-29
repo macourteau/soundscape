@@ -1,7 +1,15 @@
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
 use soundscape_engine::{
     audio::{BLOCK, Gain, SAMPLE_RATE},
     echo::ShortEcho,
-    element::Element,
+    element::{Element, PerElement},
     event::Event,
     instruments::{InstrumentId, InstrumentSet},
     mixer::Smooth,
@@ -10,12 +18,20 @@ use soundscape_engine::{
 };
 
 use tonemill::{
-    node::{Activity, MakeNode, Node, NodeDescription, NodeError, NodeType, Start, Stretch},
+    NoteAction,
+    node::{
+        Activity, AudioOutput, MakeNode, Node, NodeDescription, NodeError, NodeType, Place, Start,
+        Stretch,
+    },
     parameter::{Descriptions, Values},
 };
 
 use super::*;
-use crate::direct::{Direct, difference};
+use crate::{
+    arrangement,
+    direct::{Direct, difference},
+    own::{self, GIVES_WAY},
+};
 
 /// Blocks in a second.
 const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
@@ -98,46 +114,102 @@ struct Seen {
     echoes: usize,
 }
 
-/// An own instrument that makes no sound, so that hours take no time.
-struct Silent(OwnInstrument);
+/// An own instrument that makes no sound, so that hours take no time. It writes down its notes.
+struct Silent {
+    own: OwnInstrument,
+    /// Nodes that were made.
+    made: AtomicUsize,
+    heard: Arc<Mutex<Vec<Heard>>>,
+    /// Gives something that is no sound instead.
+    is_broken: bool,
+}
+
+/// The start or the end of a note, as a node heard it.
+#[derive(Debug, Clone, Copy)]
+struct Heard {
+    /// The node has this place among all that were made.
+    node: usize,
+    /// What the node was at the end of the control step.
+    instrument: InstrumentId,
+    sample: u64,
+    action: NoteAction,
+}
 
 impl NodeType for Silent {
     type Settings = InstrumentId;
 
     fn name(&self) -> &'static str {
-        self.0.name()
+        self.own.name()
     }
 
     fn text(&self) -> &'static str {
-        self.0.text()
+        self.own.text()
     }
 
     fn settings(&self) -> Result<Descriptions, NodeError> {
-        self.0.settings()
+        self.own.settings()
     }
 
     fn read(&self, settings: &Values) -> Result<InstrumentId, NodeError> {
-        self.0.read(settings)
+        self.own.read(settings)
     }
 
     fn describe(&self, id: &InstrumentId, session: &Session) -> Result<NodeDescription, NodeError> {
-        self.0.describe(id, session)
+        self.own.describe(id, session)
     }
 }
 
 impl MakeNode<f32> for Silent {
-    fn make(&self, _: &InstrumentId, _: &Start<'_>) -> Result<impl Node<f32>, NodeError> {
-        Ok(Rests)
+    fn make(&self, id: &InstrumentId, start: &Start<'_>) -> Result<impl Node<f32>, NodeError> {
+        Ok(Listens {
+            node: self.made.fetch_add(1, Ordering::Relaxed),
+            instrument: *id,
+            into: start.place(own::INTO)?,
+            output: start.place(own::OUT)?,
+            heard: Arc::clone(&self.heard),
+            is_broken: self.is_broken,
+        })
     }
 }
 
-struct Rests;
+struct Listens {
+    node: usize,
+    instrument: InstrumentId,
+    into: Place<u32>,
+    output: Place<AudioOutput>,
+    heard: Arc<Mutex<Vec<Heard>>>,
+    is_broken: bool,
+}
 
-impl Node<f32> for Rests {
-    fn compute(&mut self, _: &mut Stretch<'_, f32>) {}
+impl Node<f32> for Listens {
+    fn begin_step(&mut self, controls: &tonemill::node::Controls<'_, f32>) {
+        self.instrument = InstrumentId::ALL[controls.parameter(self.into).now as usize];
+    }
+
+    fn compute(&mut self, stretch: &mut Stretch<'_, f32>) {
+        let notes = stretch.notes().iter();
+        let notes = notes.filter(|event| !matches!(event.action, NoteAction::Chord { .. }));
+        let mut heard = self.heard.lock().expect("no other test uses it");
+        heard.extend(notes.map(|event| Heard {
+            node: self.node,
+            instrument: self.instrument,
+            sample: event.sample,
+            action: event.action,
+        }));
+        if self.is_broken {
+            let mut output = stretch.output(self.output);
+            output
+                .channels_mut()
+                .for_each(|channel| channel.fill(f32::NAN));
+        }
+    }
 
     fn end_step(&mut self) -> Activity {
-        Activity::Resting
+        if self.is_broken {
+            Activity::Sounding
+        } else {
+            Activity::Resting
+        }
     }
 }
 
@@ -145,10 +217,24 @@ impl Node<f32> for Rests {
 /// alone.
 const RESTLESS: usize = 8;
 
-/// Plays for some minutes, and checks that the performer keeps its lead and passes on every event.
-fn listen(mut performer: Performer, minutes: usize) -> Seen {
+/// A performer whose instruments are silent, and what they hear.
+fn silent(music: Composition, hertz: u32, is_broken: bool) -> (Performer, Arc<Mutex<Vec<Heard>>>) {
+    let heard = Arc::default();
+    let types = |own| {
+        graph::types(Silent {
+            own,
+            made: AtomicUsize::new(0),
+            heard: Arc::clone(&heard),
+            is_broken,
+        })
+    };
+    (Performer::with_types(music, rate(hertz), types), heard)
+}
+
+/// Plays for some minutes, and checks that the performer keeps its lead. Returns all events.
+fn listen(performer: &mut Performer, minutes: usize) -> Vec<TimedEvent> {
     let what = format!("{:?}", performer.clock);
-    let mut seen = Seen::default();
+    let mut events = Vec::new();
     for second in 0..minutes * 60 {
         if second / 60 % (2 * RESTLESS) < RESTLESS && second % 7 == 3 {
             for change in changes(second / 7) {
@@ -157,19 +243,101 @@ fn listen(mut performer: Performer, minutes: usize) -> Seen {
         }
         for _ in 0..SECOND {
             performer.render();
-            for timed in performer.events() {
-                match timed.event {
-                    Event::NoteOn(_) => seen.notes += 1,
-                    Event::Instrument { gradual: true, .. } => seen.gradual += 1,
-                    Event::Instrument { .. } => seen.sudden += 1,
-                    Event::ShortEcho(_) => seen.echoes += 1,
-                    _ => {}
-                }
-            }
+            events.extend_from_slice(performer.events());
         }
         assert_eq!(performer.take_faults(), [""; 0], "{what}, second {second}");
     }
-    seen
+    events
+}
+
+impl Seen {
+    fn of(events: &[TimedEvent]) -> Self {
+        let mut seen = Self::default();
+        for timed in events {
+            match timed.event {
+                Event::NoteOn(_) => seen.notes += 1,
+                Event::Instrument { gradual: true, .. } => seen.gradual += 1,
+                Event::Instrument { .. } => seen.sudden += 1,
+                Event::ShortEcho(_) => seen.echoes += 1,
+                _ => {}
+            }
+        }
+        seen
+    }
+}
+
+/// Checks that each note began once, on its sample, in the instrument that played then, and ended
+/// there as well, unless that had faded out.
+fn assert_heard(events: &[TimedEvent], heard: &[Heard], clock: Clock) {
+    let (mut starts, mut ends) = (HashMap::new(), HashMap::new());
+    for note in heard {
+        let is_first = match note.action {
+            NoteAction::Start { id, .. } => starts.insert(id.0, *note).is_none(),
+            NoteAction::End { id, velocity } if velocity != GIVES_WAY => {
+                ends.insert(id.0, *note).is_none()
+            }
+            _ => true,
+        };
+        assert!(is_first, "{clock:?}: twice {note:?}");
+    }
+
+    let mut played = 0;
+    let mut current = PerElement::from_fn(|_| None);
+    // The changes of instrument, without those in which one turns into another.
+    let mut handed_over = PerElement::from_fn(|_| Vec::new());
+    let mut began = HashMap::new();
+    for (index, timed) in events.iter().enumerate() {
+        let sample = clock.sample(timed.time);
+        match timed.event {
+            Event::Instrument {
+                element,
+                instrument,
+                gradual,
+            } => {
+                current[element] = Some(instrument);
+                if !gradual {
+                    handed_over[element].push(timed.time);
+                }
+            }
+            Event::NoteOn(note) => {
+                let start = starts.get(&u64::from(note.id.0));
+                let start = start.unwrap_or_else(|| panic!("{clock:?}: nobody hears {note:?}"));
+                assert_eq!(start.sample, sample, "{clock:?}: {note:?}");
+                assert_eq!(start.action, arrangement::start(note), "{clock:?}");
+                // A node knows what it is at the end of the step, and may begin to turn before.
+                let end = (sample + 1).next_multiple_of(STEP as u64);
+                let later = events[index..].iter();
+                let turns = later
+                    .take_while(|timed| clock.sample(timed.time) < end)
+                    .any(|timed| {
+                        let turn = Event::Instrument {
+                            element: note.element,
+                            instrument: start.instrument,
+                            gradual: true,
+                        };
+                        timed.event == turn
+                    });
+                let is_right = turns || current[note.element] == Some(start.instrument);
+                assert!(is_right, "{clock:?}: {note:?} in {start:?}");
+                began.insert(note.id, (timed.time, start.node));
+                played += 1;
+            }
+            Event::NoteOff { element, id } => {
+                let (start, node) = began[&id];
+                let Some(end) = ends.get(&u64::from(id.0)) else {
+                    // The second instrument after it lets it fade out, in half a second.
+                    let later = handed_over[element].iter().filter(|&&time| time >= start);
+                    let fades = later.copied().nth(1);
+                    let is_gone = fades.is_some_and(|time| time + second(1).0 / 2 <= timed.time);
+                    assert!(is_gone, "{clock:?}: {id:?} never ends");
+                    continue;
+                };
+                assert_eq!((end.sample, end.node), (sample, node), "{clock:?}: {id:?}");
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(starts.len(), played, "{clock:?}");
 }
 
 #[test]
@@ -177,21 +345,48 @@ fn nothing_is_late_or_refused_in_an_hour_of_every_scene() {
     for hertz in RATES {
         for scene in Scene::ALL {
             let music = Composition::new(scene as u32 + 1, scene.controls());
-            let types = |own| graph::types(Silent(own));
-            let seen = listen(Performer::with_types(music, rate(hertz), types), 60);
+            let (mut performer, heard) = silent(music, hertz, false);
+            let events = listen(&mut performer, 60);
+            let seen = Seen::of(&events);
             assert!(
                 seen.notes > 1000 && seen.gradual > 0 && seen.sudden > 100 && seen.echoes > 5,
                 "{scene:?} at {hertz} Hz: {seen:?}"
             );
+            // The sample of the last tick can be one that was not computed.
+            let rendered = performer.clock.sample(performer.time());
+            let is_rendered = |timed: &TimedEvent| performer.clock.sample(timed.time) < rendered;
+            let count = events.partition_point(is_rendered);
+            // The core computes whole steps, and so a little more.
+            let heard = heard.lock().expect("nobody else uses it");
+            let heard: Vec<_> = heard
+                .iter()
+                .filter(|note| note.sample < rendered)
+                .copied()
+                .collect();
+            assert_heard(&events[..count], &heard, performer.clock);
         }
     }
+}
+
+#[test]
+fn sound_that_is_none_is_told_as_a_fault() {
+    let music = Composition::new(1, Scene::Everyday.controls());
+    let (mut performer, _) = silent(music, 48_000, true);
+    for _ in 0..SECOND {
+        performer.render();
+    }
+    let faults = performer.take_faults();
+    assert!((1..=MOST_FAULTS).contains(&faults.len()), "{faults:?}");
+    assert!(faults[0].contains("NotANumber"), "{faults:?}");
+    assert_eq!(performer.output().peak().to_bits(), 0.0_f32.to_bits());
 }
 
 #[test]
 fn instruments_come_and_go_without_faults() {
     for hertz in RATES {
         let music = Composition::new(9, Scene::Pulse.controls());
-        let seen = listen(Performer::resume(music, rate(hertz)), 3);
+        let events = listen(&mut Performer::resume(music, rate(hertz)), 3);
+        let seen = Seen::of(&events);
         assert!(seen.notes > 50 && seen.sudden > 20, "{hertz} Hz: {seen:?}");
     }
 }
@@ -237,8 +432,8 @@ struct Without {
     /// The echo that notes are tuned to, and the one to come with its time.
     echo: ShortEcho,
     next_echo: Option<(ShortEcho, SampleTime)>,
-    /// What was in force at the start.
-    joining: Vec<TimedEvent>,
+    /// What was in force at the start, or happens on a sample of the next block.
+    waiting: Vec<TimedEvent>,
 }
 
 impl Without {
@@ -256,7 +451,7 @@ impl Without {
             brightness: Smooth::new(brightness),
             echo: echo.unwrap_or_default(),
             next_echo: None,
-            joining,
+            waiting: joining,
             music,
         }
     }
@@ -276,7 +471,7 @@ impl Without {
         if let Some((echo, _)) = self.next_echo.take_if(|(_, time)| *time <= now) {
             self.echo = echo;
         }
-        let mut events = std::mem::take(&mut self.joining);
+        let mut events = std::mem::take(&mut self.waiting);
         events.extend(block.events);
         for timed in &mut events {
             match timed.event {
@@ -292,6 +487,9 @@ impl Without {
                 }
             }
         }
+        // The nearest tick can be the first one of the next block.
+        let end = now + BLOCK as u64;
+        self.waiting = events.extract_if(.., |timed| timed.time >= end).collect();
         let mut sum = StereoBlock::SILENCE;
         sum.silence(clock.rate().block(now));
         for direct in &mut self.instruments {

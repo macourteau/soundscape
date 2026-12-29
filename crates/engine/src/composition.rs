@@ -111,7 +111,7 @@ impl Composition {
 
     /// The events of the block written last.
     #[must_use]
-    pub fn events(&self) -> &[TimedEvent] {
+    pub(crate) fn events(&self) -> &[TimedEvent] {
         &self.events
     }
 

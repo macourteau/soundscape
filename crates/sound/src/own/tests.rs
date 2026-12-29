@@ -345,6 +345,45 @@ fn nothing_allocates() {
 }
 
 #[test]
+fn note_that_gives_way_falls_faster_than_a_released_one() {
+    let take = Take::of(InstrumentId::Sub, Rate::CLOCK);
+    let [gives_way, released] = [GIVES_WAY, Amount::HALF].map(|velocity| {
+        let mut state = State::new(take.id, &take.node_type());
+        let mut last = StereoBlock::SILENCE;
+        // Its attack is over after a second, and it is heard 0.3 seconds after its end.
+        for (number, start) in Take::blocks().take(490).enumerate() {
+            let position = start - BEGINS;
+            state.go_to(
+                Transport::new(start, position, tempo_at(BEGINS)),
+                Turn::none(take.id),
+            );
+            let action = match number {
+                0 => Some(arrangement::start(Note {
+                    id: NoteId(1),
+                    element: Element::Bass,
+                    pitch: Pitch(38),
+                    velocity: Velocity(100),
+                })),
+                375 => Some(arrangement::end(NoteId(1), velocity)),
+                _ => None,
+            };
+            if let Some(action) = action {
+                state.hear(&action, 0.5, take.clock);
+            }
+            last = StereoBlock::SILENCE;
+            let out = StereoMut {
+                left: &mut last.left,
+                right: &mut last.right,
+                ticks: BLOCK,
+            };
+            state.instrument.render(0.5, &state.music, out);
+        }
+        last.peak()
+    });
+    assert!(gives_way < 0.5 * released, "{gives_way} {released}");
+}
+
+#[test]
 fn state_goes_on_after_it_was_stored() {
     for id in InstrumentId::ALL {
         let take = Take::of(id, Rate::CLOCK);

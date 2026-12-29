@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 use soundscape_engine::{
     Transport, WrittenBlock,
-    audio::SAMPLE_RATE,
+    audio::{BLOCK, SAMPLE_RATE},
     echo::ShortEcho,
     element::{Element, PerElement},
     event::{Event, Note, NoteId, TimedEvent},
@@ -161,7 +161,7 @@ impl Arrangement {
             self.transport = self.transport.with_tempo(time, tempo(block.start));
             self.send(now, Message::Transport(self.transport));
         }
-        self.remove_tracks(now);
+        let removed = self.take_removed(now);
         self.move_brightness(now, block.controls.brightness.fraction());
         if let Some((echo, _)) = self.echo.next.take_if(|(_, time)| *time <= now) {
             self.echo.in_use = echo;
@@ -169,6 +169,11 @@ impl Arrangement {
         }
         for timed in block.events {
             self.follow_event(timed, timed.time);
+        }
+        if !removed.is_empty() {
+            // The last events before this block can share a sample with its start, and the core takes
+            // in an edit before the notes of its sample.
+            self.send(now + (BLOCK as u64 - 1), Message::Edit(removed));
         }
     }
 
@@ -203,9 +208,8 @@ impl Arrangement {
             Event::NoteOn(note) => self.start_note(note, now),
             Event::NoteOff { element, id } => self.end_note(element, id, now),
             Event::ShortEcho(echo) => {
-                let next = self.echo.next.filter(|&(next, _)| next == echo);
-                let moves = || (echo != self.echo.in_use).then_some((echo, now + ECHO_MOVES));
-                self.echo.next = next.or_else(moves);
+                let is_other = echo != self.echo.in_use;
+                self.echo.next = is_other.then_some((echo, now + ECHO_MOVES));
             }
             // The transport of the block has the tempo. No instrument asks for the long echo.
             Event::Tempo(_) | Event::LongEcho(_) => {}
@@ -276,8 +280,8 @@ impl Arrangement {
         }
     }
 
-    /// Removes the outgoing tracks that are over.
-    fn remove_tracks(&mut self, now: SampleTime) {
+    /// Forgets the outgoing tracks that are over, and returns what removes their nodes.
+    fn take_removed(&mut self, now: SampleTime) -> Vec<Change> {
         let mut removed = Vec::new();
         for (_, tracks) in self.tracks.iter_mut() {
             let mut remaining = tracks.list.len();
@@ -290,9 +294,7 @@ impl Arrangement {
                 !is_over
             });
         }
-        if !removed.is_empty() {
-            self.send(now, Message::Edit(removed));
-        }
+        removed
     }
 
     fn start_note(&mut self, note: Note, now: SampleTime) {
