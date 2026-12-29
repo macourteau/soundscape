@@ -6,9 +6,10 @@ use soundscape_engine::{
     instruments::InstrumentSet,
     scenes::{Controls, Scene},
 };
+use tonemill::graph::Owner;
 
 use super::*;
-use crate::direct::Direct;
+use crate::{direct::Direct, stage::fixed};
 
 /// The music of one element, told block by block, and what the core is told.
 struct Part {
@@ -83,6 +84,25 @@ impl Part {
         nodes
     }
 
+    /// The edges that were added, each with the nodes at its ends.
+    fn edges(&self) -> Vec<(EdgeId, [NodeId; 2])> {
+        let changes = self.messages.iter().flat_map(|timed| match &timed.message {
+            Message::Edit(changes) => &changes[..],
+            _ => &[],
+        });
+        let edges = changes.filter_map(|change| match change {
+            Change::AddEdge { id, edge, .. } => {
+                let ends = [edge.from.of, edge.to.end().of].map(|of| match of {
+                    Owner::Node(node) => node,
+                    Owner::Group(_) => unreachable!("there are no groups"),
+                });
+                Some((*id, ends))
+            }
+            _ => None,
+        });
+        edges.collect()
+    }
+
     /// The nodes that get the start of this note, and those that are told of its end.
     fn heard_by(&self, number: u32) -> (Vec<NodeId>, Vec<(NodeId, Amount)>) {
         let (mut starts, mut ends) = (Vec::new(), Vec::new());
@@ -100,15 +120,15 @@ impl Part {
         (starts, ends)
     }
 
-    /// What every fade goes from and to.
-    fn fades(&self) -> Vec<(f64, f64)> {
+    /// The edges that fade out.
+    fn fades(&self) -> Vec<EdgeId> {
         let fades = self
             .messages
             .iter()
             .filter_map(|timed| match &timed.message {
-                Message::GainCurve(_, curve) => {
-                    let points = curve.points();
-                    Some((points.first()?.value, points.last()?.value))
+                Message::GainCurve(edge, curve) => {
+                    let end = curve.points().last()?;
+                    (end.value <= 0.0).then_some(*edge)
                 }
                 _ => None,
             });
@@ -193,8 +213,20 @@ fn third_instrument_lets_the_first_fade_out() {
     part.block(&[sudden(LEADS, b), note(LEADS, 2)]);
     part.block(&[sudden(LEADS, c)]);
     let nodes = part.nodes();
-    assert_eq!((nodes.len(), part.fades()), (3, vec![(1.0, 0.0)]));
+    let first = Place::of(LEADS, 0);
+    let sends = [BusId::Echo, BusId::PingPongEcho].map(|id| first.send(id));
+    assert_eq!(nodes.len(), 3);
+    let fading = [first.edge, sends[0], sends[1]];
+    assert_eq!(part.fades(), fading);
+
+    // A slider that moves meanwhile leaves them alone.
+    let told = part.messages.len();
+    part.controls.levels[LEADS] = fixed(200);
     part.wait(1);
+    let is_disturbed = part.messages[told..]
+        .iter()
+        .any(|timed| matches!(&timed.message, Message::Gain(edge, _) if fading.contains(edge)));
+    assert!(!is_disturbed);
     assert_eq!(part.nodes(), nodes[1..]);
 }
 
@@ -224,6 +256,71 @@ fn instrument_that_fades_out_does_not_come_back() {
     assert_eq!(nodes.len(), 4);
     part.block(&[note(LEADS, 1)]);
     assert_eq!(part.heard_by(1).0, nodes[3..]);
+}
+
+fn opens(element: Element) -> Event {
+    let repeats = Repeats {
+        delay: SECOND as u32,
+        count: 1,
+    };
+    Event::LongEcho(LongEcho::Opens { element, repeats })
+}
+
+#[test]
+fn many_phrases_one_after_the_other_find_room() {
+    let mut part = Part::new();
+    let [a, ..] = some(LEADS);
+    part.block(&[sudden(LEADS, a), note(LEADS, 1)]);
+    for id in 2..20 {
+        let change = if id % 2 == 0 {
+            opens(LEADS)
+        } else {
+            Event::LongEcho(LongEcho::Ends)
+        };
+        // Every note is held.
+        part.block(&[change, note(LEADS, id)]);
+        part.wait(3);
+        let track = Place::of(LEADS, id - 1).node;
+        assert_eq!(part.heard_by(id).0, [track]);
+        let phrase = if id % 2 == 0 { 3 } else { 0 };
+        assert_eq!(part.nodes().len(), 3.min(id as usize) + phrase);
+    }
+}
+
+#[test]
+fn phrase_goes_on_with_the_instrument_as_far_as_it_has_turned() {
+    let (element, [a, b]) = turning();
+    let gradual = Event::Instrument {
+        element,
+        instrument: b,
+        gradual: true,
+    };
+    let mut part = Part::new();
+    part.block(&[sudden(element, a), note(element, 1)]);
+    part.block(&[gradual]);
+    part.wait(MORPH / SECOND / 4);
+    let before = part.messages.len();
+    part.block(&[opens(element), note(element, 2)]);
+    let messages = &part.messages[before..];
+    let track = Place::of(element, 1).node;
+    let added = messages.iter().find_map(|timed| match &timed.message {
+        Message::Edit(changes) => changes.iter().find_map(|change| match change {
+            Change::AddNode { id, node, .. } if *id == track => Some(node),
+            _ => None,
+        }),
+        _ => None,
+    });
+    let values = &added.expect("the phrase has a track of its own").values;
+    let instruments = [FROM, INTO].map(|key| values.get(key).expect("it is set"));
+    assert_eq!(instruments, [a, b].map(number_of));
+    let Ratio(progress) = values.get(PROGRESS).expect("it is set");
+    assert!((progress - 0.25).abs() < 0.001, "{progress}");
+    let goes_on = messages.iter().any(|timed| {
+        let is_there = |curve: &Curve| curve.points().last().is_some_and(|end| end.value >= 1.0);
+        matches!(&timed.message, Message::Curve(Parameter { node, .. }, curve)
+            if *node == track && is_there(curve))
+    });
+    assert!(goes_on);
 }
 
 #[test]
@@ -290,9 +387,11 @@ fn outgoing_instrument_stays_while_it_turns_and_its_notes_ring() {
 fn nothing_is_sent_to_a_node_that_is_removed() {
     for hertz in [8_000, 11_025, 22_050, 44_100, 48_000] {
         let mut part = Part::at_rate(Rate::new(hertz).expect("a rate in the range"));
+        part.block(&[opens(LEADS)]);
         for instrument in some(LEADS) {
             part.block(&[sudden(LEADS, instrument)]);
         }
+        part.block(&[note(LEADS, 1)]);
         // At a low rate, the last tick of a block falls on the first sample of the next one.
         for _ in 0..SECOND / BLOCK as u64 {
             part.block_with(
@@ -300,9 +399,17 @@ fn nothing_is_sent_to_a_node_that_is_removed() {
                 &[Event::Harmony(Music::default().harmony)],
             );
         }
-        assert_eq!(part.nodes().len(), 2);
+        part.block(&[Event::LongEcho(LongEcho::Ends)]);
+        // The gains of all sends move meanwhile.
+        for level in [1000, 200, 700] {
+            part.controls.levels[LEADS] = fixed(level);
+            part.wait(1);
+        }
+        let phrase = Phrase::of(0).removed().len();
+        assert_eq!(part.nodes().len(), 3);
 
         let clock = part.arrangement.clock;
+        let edges = part.edges();
         let mut removals = 0;
         for removal in &part.messages {
             let Message::Edit(changes) = &removal.message else {
@@ -318,14 +425,17 @@ fn nothing_is_sent_to_a_node_that_is_removed() {
                         Message::Note(node, _)
                         | Message::Value(Parameter { node, .. }, _)
                         | Message::Curve(Parameter { node, .. }, _) => node == id,
-                        _ => false,
+                        Message::Gain(edge, _) | Message::GainCurve(edge, _) => edges
+                            .iter()
+                            .any(|(of, ends)| of == edge && ends.contains(id)),
+                        Message::Edit(_) | Message::Transport(_) => false,
                     };
                     let is_before = clock.sample(timed.time) < clock.sample(removal.time);
                     assert!(!is_for_it || is_before, "{hertz} Hz: {timed:?}");
                 }
             }
         }
-        assert_eq!(removals, 1);
+        assert_eq!(removals, 1 + phrase);
     }
 }
 

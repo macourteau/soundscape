@@ -8,12 +8,13 @@ use std::{
 
 use soundscape_engine::{
     audio::{BLOCK, Gain, SAMPLE_RATE},
-    echo::ShortEcho,
+    echo::{LongEcho, ShortEcho},
     element::{Element, PerElement},
     event::Event,
     instruments::{InstrumentId, InstrumentSet},
     mixer::{Smooth, room},
     scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
+    test_sound::each,
     time::Tempo,
 };
 
@@ -110,6 +111,7 @@ struct Seen {
     gradual: usize,
     sudden: usize,
     echoes: usize,
+    phrases: usize,
 }
 
 /// The start or the end of a note, as a node heard it.
@@ -219,6 +221,7 @@ impl Seen {
                 Event::Instrument { gradual: true, .. } => seen.gradual += 1,
                 Event::Instrument { .. } => seen.sudden += 1,
                 Event::ShortEcho(_) => seen.echoes += 1,
+                Event::LongEcho(LongEcho::Opens { .. }) => seen.phrases += 1,
                 _ => {}
             }
         }
@@ -300,32 +303,47 @@ fn assert_heard(events: &[TimedEvent], heard: &[Heard], clock: Clock) {
     assert_eq!(starts.len(), played, "{clock:?}");
 }
 
+/// Plays an hour. Everything that the music does happens on its sample, and nothing else does.
+fn check_an_hour(hertz: u32, scene: Scene) {
+    let music = Composition::new(scene as u32 + 1, scene.controls());
+    let (mut performer, heard) = silent(music, hertz, false);
+    let events = listen(&mut performer, 60);
+    let seen = Seen::of(&events);
+    assert!(
+        seen.notes > 1000 && seen.gradual > 0 && seen.sudden > 100,
+        "{scene:?} at {hertz} Hz: {seen:?}"
+    );
+    assert!(
+        seen.echoes > 5 && seen.phrases > 10,
+        "{scene:?} at {hertz} Hz: {seen:?}"
+    );
+    // The sample of the last tick can be one that was not computed.
+    let rendered = performer.clock.sample(performer.time());
+    let is_rendered = |timed: &TimedEvent| performer.clock.sample(timed.time) < rendered;
+    let count = events.partition_point(is_rendered);
+    // The core computes whole steps, and so a little more.
+    let heard = heard.lock().expect("nobody else uses it");
+    let heard: Vec<_> = heard
+        .iter()
+        .filter(|note| note.sample < rendered)
+        .copied()
+        .collect();
+    assert_heard(&events[..count], &heard, performer.clock);
+}
+
 #[test]
-fn nothing_is_late_or_refused_in_an_hour_of_every_scene() {
-    for hertz in RATES {
-        for scene in Scene::ALL {
-            let music = Composition::new(scene as u32 + 1, scene.controls());
-            let (mut performer, heard) = silent(music, hertz, false);
-            let events = listen(&mut performer, 60);
-            let seen = Seen::of(&events);
-            assert!(
-                seen.notes > 1000 && seen.gradual > 0 && seen.sudden > 100 && seen.echoes > 5,
-                "{scene:?} at {hertz} Hz: {seen:?}"
-            );
-            // The sample of the last tick can be one that was not computed.
-            let rendered = performer.clock.sample(performer.time());
-            let is_rendered = |timed: &TimedEvent| performer.clock.sample(timed.time) < rendered;
-            let count = events.partition_point(is_rendered);
-            // The core computes whole steps, and so a little more.
-            let heard = heard.lock().expect("nobody else uses it");
-            let heard: Vec<_> = heard
-                .iter()
-                .filter(|note| note.sample < rendered)
-                .copied()
-                .collect();
-            assert_heard(&events[..count], &heard, performer.clock);
-        }
-    }
+fn nothing_is_late_or_refused_in_an_hour() {
+    let scenes = [Scene::Everyday, Scene::Deep, Scene::Pulse];
+    each(RATES.into_iter().zip(scenes), |(hertz, scene)| {
+        check_an_hour(hertz, scene);
+    });
+}
+
+#[test]
+#[ignore = "computes 18 hours of music, for when the arrangement changes"]
+fn nothing_is_late_or_refused_in_an_hour_of_every_scene_at_every_rate() {
+    let cases = RATES.map(|hertz| Scene::ALL.map(|scene| (hertz, scene)));
+    each(cases.concat(), |(hertz, scene)| check_an_hour(hertz, scene));
 }
 
 #[test]

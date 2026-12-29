@@ -42,7 +42,7 @@ use track::Track;
 use wiring::WIRING;
 
 /// Seconds in which the sends move to another short echo.
-const ECHO_FADE: f32 = 20.0;
+pub const ECHO_FADE: f32 = 20.0;
 
 /// Seconds in which the others give the lows to the bass when it is switched on, or take them back.
 const BASS_CHANGE: f32 = 10.0;
@@ -359,7 +359,8 @@ impl Mixer {
 }
 
 /// How much of what tracks send goes to the ping-pong echo once this one is in use.
-const fn ping_pong(echo: ShortEcho) -> f32 {
+#[must_use]
+pub const fn ping_pong(echo: ShortEcho) -> f32 {
     match echo {
         ShortEcho::Steady => 0.0,
         ShortEcho::PingPong => 1.0,

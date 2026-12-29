@@ -7,21 +7,17 @@ use soundscape_engine::{
     element::Element,
     event::{Event, Note, NoteId, TimedEvent, Velocity},
     harmony::Pitch,
-    instruments::InstrumentSet,
+    instruments::{InstrumentId, InstrumentSet},
     mixer::BusId,
-    scenes::{Controls, Scene},
+    scenes::Controls,
     test_sound::{Recording, each, level_at, peak, spectrum},
     time::SampleTime,
 };
 
 use crate::{
     graph::{self, Tap},
-    stage::{Stage, fixed, instrument, playing},
+    stage::{RATES, Stage, fixed, instrument, only, playing},
 };
-
-/// Rates that differ in all that matters: the lowest, a common one that is not that of the clock, the
-/// clock's and the highest.
-const RATES: [u32; 4] = [8_000, 44_100, 48_000, 192_000];
 
 /// The low cut of an element, in hertz, and the lowest tone that the composer and its instruments
 /// make, if it has tones. Both are those without a bass, whose range the drone then takes over.
@@ -38,16 +34,6 @@ const LOWS: [(Element, f64, Option<f64>); 8] = [
 
 fn rate(hertz: u32) -> Rate {
     Rate::new(hertz).expect("a rate in the range")
-}
-
-/// Controls with these elements at a level, and all others switched off.
-fn only(levels: &[(Element, u16)]) -> Controls {
-    let mut controls = Scene::Everyday.controls();
-    for element in Element::ALL {
-        let level = levels.iter().find(|(other, _)| *other == element);
-        controls.levels[element] = fixed(level.map_or(0, |(_, level)| *level));
-    }
-    controls
 }
 
 /// A stage on which every element plays a sound for as long as it lasts.
@@ -171,6 +157,9 @@ fn nothing_makes_room_for_a_sound_that_is_turned_down() {
 fn no_track_rumbles_below_its_low_cut() {
     /// Seconds for which a note is held, and in which it rings after that.
     const HELD: u64 = 2;
+    /// Seconds that are measured, so that they have a power of two of samples. The notes are in the
+    /// middle, because the window hides what is at the ends.
+    const SECONDS: f64 = (1 << 20) as f64 / SAMPLE_RATE as f64;
     // The lows of the others are meant to be heard.
     let cases = LOWS.into_iter().filter(|(element, ..)| {
         !matches!(
@@ -207,7 +196,7 @@ fn no_track_rumbles_below_its_low_cut() {
                 pitch: Pitch(lowest + above),
                 velocity: Velocity(100),
             });
-            let begins = 2 * HELD * u64::from(number);
+            let begins = 3 + 2 * HELD * u64::from(number);
             [
                 at(begins, note),
                 at(begins + HELD, Event::NoteOff { element, id }),
@@ -217,10 +206,90 @@ fn no_track_rumbles_below_its_low_cut() {
         let stem = [Tap::Stem(BusId::Element(element))];
         let controls = only(&[(element, 1000)]);
         let mut stage = Stage::new(Rate::CLOCK, controls, events, &stem, graph::types);
-        let [heard] = stage.listen(16.0, stem);
-        let below = heard.share(1.0, cut);
+        let [heard] = stage.listen(SECONDS, stem);
+        let powers = spectrum(&heard.left);
+        let lows = powers[SECONDS as usize..(cut * SECONDS) as usize].iter();
+        let below = 10.0 * (lows.sum::<f64>() / powers.iter().sum::<f64>()).log10();
         println!("{instrument:?}: {below:.1} dB below {cut} Hz");
         // The loudest is the hammer of Felt upright, whose knock is meant to be heard.
         assert!(below < -29.0, "{instrument:?}: {below} dB");
+    });
+}
+
+/// Levels of the bass in decibels, in steps of 50 ms, from the last one before its second note until a
+/// second after it. The first note starts 3 seconds earlier.
+fn around_a_change(
+    instruments: [InstrumentId; 2],
+    pitches: [u8; 2],
+    velocities: [Option<u8>; 2],
+) -> Vec<f64> {
+    let element = Element::Bass;
+    let mut events = Vec::new();
+    let mut present = None;
+    for (number, instrument) in (0_u8..).zip(instruments) {
+        let place = usize::from(number);
+        // Not where a block begins.
+        let time = SampleTime(u64::from(number) * 3 * u64::from(SAMPLE_RATE) + 50);
+        let change = (present.replace(instrument) != Some(instrument)).then_some(TimedEvent {
+            time,
+            event: Event::Instrument {
+                element,
+                instrument,
+                gradual: false,
+            },
+        });
+        let note = velocities[place].map(|velocity| TimedEvent {
+            time,
+            event: Event::NoteOn(Note {
+                id: NoteId(number.into()),
+                element,
+                pitch: Pitch(pitches[place]),
+                velocity: Velocity(velocity),
+            }),
+        });
+        events.extend(change.into_iter().chain(note));
+    }
+    let stem = [Tap::Stem(BusId::Element(element))];
+    let controls = only(&[(element, 1000)]);
+    let mut stage = Stage::new(Rate::CLOCK, controls, events, &stem, graph::types);
+    // Whole blocks, to just before the second note.
+    let _ = stage.listen(2.944, stem);
+    let [heard] = stage.listen(1.1, stem);
+    let level = |part: &[f32]| {
+        let power = part.iter().map(|s| f64::from(s * s)).sum::<f64>() / part.len() as f64;
+        10.0 * power.max(1e-12).log10()
+    };
+    let steps = heard.left.as_chunks::<2_400>().0;
+    steps.iter().map(|step| level(step)).collect()
+}
+
+#[test]
+fn a_bass_note_takes_over_from_the_one_before_without_a_pile_or_a_hole() {
+    let basses = InstrumentSet::all_for(Element::Bass);
+    let others = basses.iter().filter(|&id| id != InstrumentId::Round);
+    let others = others.map(|id| [InstrumentId::Round, id]);
+    let cases = basses.iter().map(|id| [id, id]).chain(others);
+    let cases = cases.flat_map(|case| [[38, 38], [38, 45], [45, 43]].map(|keys| (case, keys)));
+    // Only on one instrument does a repeated note go on in step.
+    let cases = cases.filter(|(case, keys)| case[0] == case[1] || keys[0] != keys[1]);
+    each(cases, |(instruments, keys)| {
+        // Far too soft to be heard, a first note still takes a voice. The second one then plays on the
+        // same voice as after a loud one, and each has a pulse width of its own.
+        let [both, before, after] = [
+            [Some(100), Some(100)],
+            [Some(100), None],
+            [Some(1), Some(100)],
+        ]
+        .map(|velocities| around_a_change(instruments, keys, velocities));
+        let highest = |levels: &[f64]| levels.iter().copied().fold(f64::MIN, f64::max);
+        let lowest = both.iter().copied().fold(f64::MAX, f64::min);
+        let pile = highest(&both) - highest(&before).max(highest(&after));
+        let last = after.last().expect("a second of levels");
+        let hole = before[0].min(*last) - lowest;
+        let what = format!("{instruments:?} {keys:?}: {pile:.1} {hole:.1}");
+        println!("{what}");
+        assert!(pile < 1.5, "a pile: {what}");
+        // While Sub changes slowly by a whole tone, its two notes are opposite for one step.
+        assert!(hole < 4.0, "a hole: {what}");
     });
 }

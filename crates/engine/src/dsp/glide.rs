@@ -26,7 +26,9 @@ impl Glide {
         Self { value, speed: 0.0 }
     }
 
-    pub(crate) const fn value(self) -> f32 {
+    /// Where it is.
+    #[must_use]
+    pub const fn value(self) -> f32 {
         self.value
     }
 

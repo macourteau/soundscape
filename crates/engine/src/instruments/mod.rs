@@ -93,6 +93,16 @@ pub trait Instrument {
     }
 }
 
+/// How far a note opens the sends to the short echoes, from 0 to 1: that to the steady one and that to
+/// the ping-pong one. None if it leaves them as they are.
+#[must_use]
+pub fn short_echoes(note: &Note) -> Option<[f32; 2]> {
+    match note.element {
+        Element::Percussion => drums::short_echoes_of(note.pitch),
+        _ => Some([1.0; 2]),
+    }
+}
+
 /// The voice that is missed least when another note needs its place.
 fn quietest<'a, V>(
     voices: impl Iterator<Item = &'a mut V>,
@@ -240,8 +250,9 @@ pub enum InstrumentId {
 }
 
 /// The frequencies of the partials of a piano note, from the lowest.
-#[cfg(test)]
-pub(crate) fn piano_partials(id: InstrumentId, key: u8, music: &Music) -> Vec<f64> {
+#[cfg(any(test, feature = "test-sound"))]
+#[must_use]
+pub fn piano_partials(id: InstrumentId, key: u8, music: &Music) -> Vec<f64> {
     piano::partials(crate::harmony::Pitch(key), &id.definition().profile, music)
 }
 

@@ -7,11 +7,12 @@ use soundscape_engine::{
     element::Element,
     event::{Event, TimedEvent},
     instruments::{InstrumentId, InstrumentSet},
-    scenes::{Amount, Controls, LevelRange},
+    scenes::{Amount, Controls, LevelRange, Scene},
     test_sound::Recording,
     time::SampleTime,
 };
 use tonemill::{
+    NoteAction,
     node::{
         Activity, AudioOutput, MakeNode, Node, NodeDescription, NodeError, NodeType, Place,
         Session, Start, Stretch,
@@ -28,6 +29,20 @@ use crate::{
     player::{Player, STEP},
 };
 
+/// Rates that differ in all that matters: the lowest, a common one that is not that of the clock, the
+/// clock's and the highest.
+pub(crate) const RATES: [u32; 4] = [8_000, 44_100, 48_000, 192_000];
+
+/// The cases of a test with the rates to try them at: all at that of the clock, and the first at every
+/// other. The highest rate alone takes four times as long as the clock's.
+pub(crate) fn at_rates<T: Copy>(cases: impl IntoIterator<Item = T>) -> Vec<(u32, T)> {
+    let cases: Vec<_> = cases.into_iter().collect();
+    let others = RATES.into_iter().filter(|&rate| rate != SAMPLE_RATE);
+    let first = others.filter_map(|rate| cases.first().map(|&case| (rate, case)));
+    let all = cases.iter().map(|&case| (SAMPLE_RATE, case));
+    first.chain(all).collect()
+}
+
 /// Events of a test, which last from the start of a timeline.
 pub(crate) struct Stage {
     player: Player,
@@ -42,6 +57,7 @@ pub(crate) struct Stage {
 }
 
 impl Stage {
+    /// What happens at the very beginning is in force there already, as where music is taken up again.
     pub(crate) fn new(
         rate: Rate,
         controls: Controls,
@@ -54,7 +70,10 @@ impl Stage {
         let chance = Chance::new(1);
         let mut ahead = Transport::start(controls.tempo);
         let mut events = events;
-        let mut arrangement = Arrangement::new(clock, ahead, chance, &controls, &[]);
+        let in_force: Vec<_> = events
+            .drain(..events.partition_point(|timed| timed.time == now))
+            .collect();
+        let mut arrangement = Arrangement::new(clock, ahead, chance, &controls, &in_force);
         while clock.sample(ahead.time()) < STEP as u64 {
             let block = take_block(&mut events, ahead);
             arrangement.follow(&WrittenBlock {
@@ -117,6 +136,16 @@ fn take_block(events: &mut Vec<TimedEvent>, now: Transport) -> Vec<TimedEvent> {
 pub(crate) fn fixed(level: u16) -> LevelRange {
     let level = Amount::try_from(level).expect("a valid amount");
     LevelRange::new(level, level).expect("a valid range")
+}
+
+/// Controls with these elements at a level, and all others switched off.
+pub(crate) fn only(levels: &[(Element, u16)]) -> Controls {
+    let mut controls = Scene::Everyday.controls();
+    for element in Element::ALL {
+        let level = levels.iter().find(|(other, _)| *other == element);
+        controls.levels[element] = fixed(level.map_or(0, |(_, level)| *level));
+    }
+    controls
 }
 
 /// The first instrument of an element, from the beginning on.
@@ -206,6 +235,61 @@ impl Node<f32> for Sounds {
         for (sample, (left, right)) in (first..).zip(left.iter_mut().zip(right)) {
             let sound = (self.sound)(self.element, sample as f64 / rate);
             [*left, *right] = sound.map(|sound| sound as f32);
+        }
+    }
+
+    fn end_step(&mut self) -> Activity {
+        Activity::Sounding
+    }
+}
+
+/// Lets every instrument play a sound from the start of each note on, which follows from its key and
+/// the seconds since then.
+pub(crate) fn striking(
+    sound: impl Fn(u8, f64) -> [f64; 2] + Copy + Send + Sync + 'static,
+) -> impl FnOnce(OwnInstrument) -> Registry<f32> {
+    move |own| {
+        let make = move |_, start: &Start<'_>| {
+            Ok(Strikes {
+                sound,
+                notes: Vec::new(),
+                output: start.place(own::OUT)?,
+            })
+        };
+        crate::graph::types(Double { own, make })
+    }
+}
+
+struct Strikes<F> {
+    sound: F,
+    /// The sample on which each note began, and its key.
+    notes: Vec<(u64, u8)>,
+    output: Place<AudioOutput>,
+}
+
+impl<F: Fn(u8, f64) -> [f64; 2] + Send + 'static> Node<f32> for Strikes<F> {
+    fn compute(&mut self, stretch: &mut Stretch<'_, f32>) {
+        let started = stretch
+            .notes()
+            .iter()
+            .filter_map(|event| match event.action {
+                NoteAction::Start { pitch, .. } => Some((event.sample, pitch.semitones() as u8)),
+                _ => None,
+            });
+        self.notes.extend(started);
+        let rate = f64::from(stretch.session().rate().hz());
+        let first = stretch.sample();
+        let mut output = stretch.output(self.output);
+        let [left, right] = output.channel_array_mut().expect("the output is stereo");
+        for (sample, (left, right)) in (first..).zip(left.iter_mut().zip(right)) {
+            let mut sum = [0.0; 2];
+            for &(start, key) in &self.notes {
+                if let Some(since) = sample.checked_sub(start) {
+                    let sound = (self.sound)(key, since as f64 / rate);
+                    sum = [sum[0] + sound[0], sum[1] + sound[1]];
+                }
+            }
+            [*left, *right] = sum.map(|sound| sound as f32);
         }
     }
 

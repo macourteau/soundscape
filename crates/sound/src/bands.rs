@@ -1,8 +1,8 @@
-//! What the equalizer of each element does.
+//! What the equalizer of each bus does.
 
-use soundscape_engine::{chance::Chance, element::Element, time::SampleTime};
+use soundscape_engine::{chance::Chance, element::Element, mixer::BusId, time::SampleTime};
 use tonemill::{
-    graph::{NodeId, NodeSpec},
+    graph::NodeSpec,
     nodes::equalizer::{
         ATTACK, BANDS, EXTERNAL, FREQUENCY, GAIN, KIND, Kind, NAME, Q, RANGE, RATIO, RELEASE,
         THRESHOLD,
@@ -10,7 +10,13 @@ use tonemill::{
     unit::{Decibels, Hertz, Plain, Seconds},
 };
 
-use crate::{arrangement::Message, clock::SECOND, dial::Dial};
+use crate::{
+    arrangement::Message,
+    clock::SECOND,
+    dial::Dial,
+    echoes::{HighCut, LONG_CUT, SHORT_CUT},
+    graph,
+};
 
 /// One band of an equalizer.
 #[derive(Debug, Clone, Copy)]
@@ -20,6 +26,7 @@ enum Band {
     /// Where leads and bells have their notes and first overtones. It yields to them as softly as
     /// they swell, and does not come back in the rests of a phrase.
     RoomForLeads,
+    HighCut(HighCut),
 }
 
 /// Takes away what is below a frequency.
@@ -91,7 +98,25 @@ const fn moving(kind: Kind, frequency: f32, path: u16, seconds: f32, gain: f32) 
     })
 }
 
-fn bands(element: Element) -> Vec<Band> {
+/// The low cut of the leads.
+const LEADS_CUT: Band = low_cut_beside_bass(130.0, 200.0);
+
+fn bands(id: BusId) -> Vec<Band> {
+    match id {
+        BusId::Element(element) => bands_of(element),
+        // Deep bass would blur and pile up in an echo.
+        BusId::Echo | BusId::PingPongEcho => {
+            vec![low_cut(120.0), low_cut(120.0), Band::HighCut(SHORT_CUT)]
+        }
+        // It has the low cut of the leads, although they have no deep bass. The cut moves their lower
+        // tones by up to an eighth of a cycle, and a repeat that is not moved as well would weaken a
+        // tone that still rings.
+        BusId::LongEcho => vec![LEADS_CUT, Band::HighCut(LONG_CUT)],
+        BusId::Reverb => vec![],
+    }
+}
+
+fn bands_of(element: Element) -> Vec<Band> {
     match element {
         Element::Noise => vec![
             low_cut(20.0),
@@ -119,7 +144,7 @@ fn bands(element: Element) -> Vec<Band> {
         Element::Bass | Element::Percussion => vec![low_cut(20.0)],
         // The hum of a bell is an octave below its note.
         Element::Bells => vec![low_cut_beside_bass(95.0, 250.0)],
-        Element::Leads => vec![low_cut_beside_bass(130.0, 200.0)],
+        Element::Leads => vec![LEADS_CUT],
     }
 }
 
@@ -135,39 +160,44 @@ pub(crate) const fn taken_by_bass(element: Element) -> f32 {
     }
 }
 
-/// Whether the element makes room for leads and bells.
-pub(crate) fn makes_room(element: Element) -> bool {
-    let mut bands = bands(element).into_iter();
+/// Whether a bus makes room for leads and bells.
+pub(crate) fn makes_room(id: BusId) -> bool {
+    let mut bands = bands(id).into_iter();
     bands.any(|band| matches!(band, Band::RoomForLeads))
 }
 
-/// The equalizer of an element. What moves in it comes from [`Movement`].
-pub(crate) fn equalizer(element: Element) -> NodeSpec {
-    let bands = bands(element);
+/// The equalizer of a bus. What moves in it comes from [`Movement`].
+pub(crate) fn equalizer(id: BusId) -> NodeSpec {
+    let bands = bands(id);
     let node = NodeSpec::new(NAME).with_setting(BANDS, bands.len() as u32);
     bands.into_iter().zip(0..).fold(node, |node, (band, at)| {
         let kind = match band {
             Band::LowCut(_) => Kind::LowCut12,
             Band::Moving(moving) => moving.kind,
             Band::RoomForLeads => Kind::Bell,
+            Band::HighCut(_) => Kind::HighCut12,
         };
         let node = node.with_value(KIND.at(at), kind);
-        if !matches!(band, Band::RoomForLeads) {
-            return node;
+        match band {
+            Band::LowCut(_) | Band::Moving(_) => node,
+            // It begins to yield at -45 dB and has done so by 3 dB at -36.
+            Band::RoomForLeads => node
+                .with_value(FREQUENCY.at(at), Hertz(700.0))
+                .with_value(Q.at(at), Plain(0.6))
+                .with_value(EXTERNAL.at(at), true)
+                .with_value(THRESHOLD.at(at), Decibels(-42.0))
+                .with_value(RATIO.at(at), Plain(2.0))
+                .with_value(RANGE.at(at), Decibels(3.0))
+                .with_value(ATTACK.at(at), Seconds(0.15))
+                .with_value(RELEASE.at(at), Seconds(2.0)),
+            Band::HighCut((frequency, q)) => node
+                .with_value(FREQUENCY.at(at), frequency)
+                .with_value(Q.at(at), q),
         }
-        // It begins to yield at -45 dB and has done so by 3 dB at -36.
-        node.with_value(FREQUENCY.at(at), Hertz(700.0))
-            .with_value(Q.at(at), Plain(0.6))
-            .with_value(EXTERNAL.at(at), true)
-            .with_value(THRESHOLD.at(at), Decibels(-42.0))
-            .with_value(RATIO.at(at), Plain(2.0))
-            .with_value(RANGE.at(at), Decibels(3.0))
-            .with_value(ATTACK.at(at), Seconds(0.15))
-            .with_value(RELEASE.at(at), Seconds(2.0))
     })
 }
 
-/// What moves in the equalizer of an element.
+/// What moves in the equalizer of a bus.
 #[derive(Debug)]
 pub(crate) struct Movement(Vec<Mover>);
 
@@ -178,9 +208,9 @@ enum Mover {
 }
 
 impl Movement {
-    /// That of the equalizer at a node.
-    pub(crate) fn of(element: Element, node: NodeId) -> Self {
-        let movers = bands(element).into_iter().zip(0..);
+    pub(crate) fn of(id: BusId) -> Self {
+        let node = graph::equalized(id);
+        let movers = bands(id).into_iter().zip(0..);
         let movers = movers.filter_map(|(band, at)| match band {
             Band::LowCut(cut) => Some(Mover::LowCut(cut, Dial::hertz(node, FREQUENCY.at(at)))),
             Band::Moving(moving) => {
@@ -191,7 +221,7 @@ impl Movement {
                 ];
                 Some(Mover::Moving(moving, dials))
             }
-            Band::RoomForLeads => None,
+            Band::RoomForLeads | Band::HighCut(_) => None,
         });
         Self(movers.collect())
     }

@@ -61,6 +61,11 @@ impl Dial {
         }
     }
 
+    /// The value that the core knows, once there is one.
+    pub(crate) const fn told(&self) -> f32 {
+        self.told
+    }
+
     /// Goes to a value. Returns what to tell the core, if there is something. Where the value comes to
     /// rest, the core gets it exactly.
     pub(crate) fn set(&mut self, value: f32) -> Option<Message> {

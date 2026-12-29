@@ -50,7 +50,7 @@ impl Desk {
 
     /// The gain of an element in decibels.
     fn level(&self, element: Element) -> f64 {
-        20.0 * self.gains[&graph::level(element)].log10()
+        20.0 * self.gains[&graph::level(BusId::Element(element))].log10()
     }
 }
 
