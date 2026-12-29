@@ -23,7 +23,7 @@ The move goes in small steps, each compared with the sound before it. Comparing 
 
 Soundscape's own instruments become one node type around the code they have today, so graph and mixer can move first. In a trial, all 59 gave the same samples as nodes as they do directly. They are exchanged for Tonemill's afterwards, a group at a time, where the owner likes the result at least as much.
 
-**Composer.** It writes events in blocks of 128 ticks and knows nothing of nodes. Its state is small, about 0.6 KB in the trial against 1.1 MB for a whole snapshot.
+**Composer.** It writes events in blocks of 128 ticks and knows nothing of nodes. Its state is small, about 0.6 KB in the trial against 1.1 MB for that of the whole engine.
 
 **Performer.** It turns events and controls into what Tonemill understands: notes, chords, curves for parameters, a transport, and edits of the graph when an instrument enters or leaves. It works ahead of the sound, because an edit needs a whole control step of notice.
 

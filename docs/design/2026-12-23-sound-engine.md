@@ -104,7 +104,7 @@ The master makes the mix 6 dB louder just before its limiter. The built-in scene
 
 ### History
 
-A snapshot holds the state of the composer, not of the sound: from which the same music goes on. It takes about 3 KB in memory and 1 KB in storage. One is taken every 10 seconds and kept for an hour, for the current branch and the one before it. With two full branches, everything in the memory of the engine's Worker takes about 20 MB. Once a minute the history is saved in browser storage, in place of what was there, which is up to 0.6 MB. If storage is unavailable, seeking reaches back an hour as well, but the timeline is gone once the page is closed, and the page says so.
+A snapshot is the composer's state at one moment, from which the same music continues. It holds nothing of the sound, and takes about 3 KB in memory and 1 KB in storage. One is taken every 10 seconds and kept for an hour, for the current branch and the one before it. With two full branches, everything in the memory of the engine's Worker takes about 20 MB. Once a minute the history is saved in browser storage, in place of what was there, which is up to 0.6 MB. If storage is unavailable, seeking reaches back an hour as well, but the timeline is gone once the page is closed, and the page says so.
 
 The size of a snapshot limits nothing. The shared echo reaches 2 seconds, enough for one beat at the slowest tempo; the long one reaches 32, four bars, in mono at a low sample rate.
 
@@ -142,7 +142,7 @@ An export renders the timeline as shown, which is always one branch. "As heard" 
 | Low cuts on the element's bus | In the profile of each instrument | The composer decides how low an element plays, whatever its instrument. A change of instrument leaves the filter alone, so it cannot click |
 | Listening effects hear the same block | The block before | A delay of 3 ms is audible in a kick. The order of the buses is fixed anyway, and no known use needs a loop |
 | Reverb and echo shared by default | One per track | One shared effect saves computing time |
-| Snapshots of the composer plus control log | Snapshots of the whole engine; keeping the audio | The owner accepts that held notes swell differently after a seek. A snapshot of the engine takes 1 MB, so an hour of them has to stay in storage. An hour of audio needs 1.4 GB and cannot be continued differently |
+| Snapshots of the composer plus control log | Copies of the whole engine; keeping the audio | The owner accepts that held notes swell differently after a seek. A copy of the engine takes 1 MB, so an hour of them has to stay in storage. An hour of audio needs 1.4 GB and cannot be continued differently |
 | "Keep current settings" takes effect at the target | Applying it 30 seconds earlier | Every branch then replays exactly, and one procedure serves all three choices. Echoes of the old settings fade within seconds. |
 
 ## Test plan
