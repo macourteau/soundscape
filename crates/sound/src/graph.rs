@@ -5,15 +5,21 @@ use soundscape_engine::{
 };
 use tonemill::{
     edit::Change,
-    graph::{Edge, EdgeId, End, Graph, NodeId, NodeSpec},
+    graph::{CvAction, Edge, EdgeId, End, Graph, NodeId, NodeSpec, Target},
     node::MakeNode,
     nodes::{
+        self,
         basic::{
             convert::Convert,
+            gain::{self, Gain},
             mix::{self, Mix},
         },
+        compressor::{self, Compressor},
         delay::{self, Delay},
         equalizer::{self, Equalizer},
+        limiter::{self, Limiter},
+        reverb::Reverb,
+        saturation::{self, Saturation},
         sink,
     },
     registry::Registry,
@@ -23,20 +29,34 @@ use tonemill::{
 use crate::{
     bands,
     echoes::{self, Phrase},
-    own,
+    master, own, reverb,
+    usual::{self, UsualLevelNode},
 };
 
 /// All buses lead here.
 const MAIN: NodeId = NodeId::from_name("main");
 /// What a listener hears.
 pub(crate) const OUT: NodeId = NodeId::from_name("out");
-/// The way to the master, whose gain makes room while many sliders are far up.
+/// The compressor that holds the main mix together.
+const GLUE: NodeId = NodeId::from_name("glue");
+/// The usual level of the main mix, which moves the threshold of the glue.
+pub(crate) const USUAL: NodeId = NodeId::from_name("usual level");
+/// The reverb behind the equalizer of its bus.
+const REVERB: NodeId = NodeId::from_name("reverb");
+const SATURATION: NodeId = NodeId::from_name("saturation");
+const LIMITER: NodeId = NodeId::from_name("limiter");
+/// The way from the glue to the saturation, whose gain makes room while many sliders are far up.
 pub(crate) const ROOM: EdgeId = EdgeId::from_name("room");
 
 /// The buses, each of which leads to the main mix. Those of the elements come first, in their order.
 pub(crate) fn buses() -> impl Iterator<Item = BusId> {
-    let echoes = [BusId::Echo, BusId::PingPongEcho, BusId::LongEcho];
-    Element::ALL.map(BusId::Element).into_iter().chain(echoes)
+    let elements = Element::ALL.map(BusId::Element).into_iter();
+    elements.chain([
+        BusId::Echo,
+        BusId::PingPongEcho,
+        BusId::LongEcho,
+        BusId::Reverb,
+    ])
 }
 
 /// What goes into a bus. For an element, these are its tracks.
@@ -85,6 +105,12 @@ pub(crate) fn types(own: impl MakeNode<f32>) -> Registry<f32> {
         .and_then(|()| types.insert(Equalizer))
         .and_then(|()| types.insert(Delay))
         .and_then(|()| types.insert(Convert))
+        .and_then(|()| types.insert(UsualLevelNode))
+        .and_then(|()| types.insert(Compressor))
+        .and_then(|()| types.insert(Gain))
+        .and_then(|()| types.insert(Saturation))
+        .and_then(|()| types.insert(Limiter))
+        .and_then(|()| types.insert(Reverb))
         .expect("every type has a name of its own and describes its settings");
     types
 }
@@ -95,9 +121,40 @@ pub(crate) fn without_instruments() -> Graph {
     graph.nodes.insert(MAIN, NodeSpec::new(mix::NAME));
     graph.nodes.insert(LEADING, NodeSpec::new(mix::NAME));
     graph.nodes.insert(OUT, NodeSpec::new(sink::NAME));
-    let to_out = Edge::new((MAIN, mix::OUT), (OUT, sink::IN));
-    graph.edges.insert(ROOM, to_out);
-    for (id, place) in buses().zip(0..) {
+    graph.nodes.extend([
+        (GLUE, master::glue()),
+        (USUAL, NodeSpec::new(usual::NAME)),
+        (SATURATION, master::saturation()),
+        (LIMITER, master::limiter()),
+    ]);
+    let to_saturation = Edge::new((GLUE, compressor::OUT), (SATURATION, saturation::IN));
+    let to_limiter = Edge::new((SATURATION, saturation::OUT), (LIMITER, limiter::IN));
+    let threshold = Target::parameter(GLUE, compressor::THRESHOLD, CvAction::Moves);
+    graph.edges.extend([
+        (ROOM, to_saturation),
+        (
+            EdgeId::from_name("main to glue"),
+            Edge::new((MAIN, mix::OUT), (GLUE, compressor::IN)),
+        ),
+        (
+            EdgeId::from_name("main to usual level"),
+            Edge::new((MAIN, mix::OUT), (USUAL, usual::MIX)),
+        ),
+        (
+            EdgeId::from_name("usual level to glue"),
+            Edge::new((USUAL, usual::OUT), threshold),
+        ),
+        (
+            EdgeId::from_name("saturation to limiter"),
+            to_limiter.with_gain(master::INTO_LIMITER),
+        ),
+        (
+            EdgeId::from_name("limiter to out"),
+            Edge::new((LIMITER, limiter::OUT), (OUT, sink::IN)),
+        ),
+    ]);
+    let reverb_bus = bus(BusId::Reverb);
+    for (id, number) in buses().zip(0..) {
         let [bus, equalized, leveled] = [bus(id), equalized(id), leveled(id)];
         graph.nodes.extend([
             (bus, NodeSpec::new(mix::NAME)),
@@ -112,7 +169,7 @@ pub(crate) fn without_instruments() -> Graph {
             "equalizer",
             Edge::new((bus, mix::OUT), (equalized, equalizer::IN)),
         );
-        let place = mix::IN.at(place);
+        let place = mix::IN.at(number);
         connect("main", Edge::new((leveled, mix::OUT), (MAIN, place)));
         if matches!(id, BusId::Element(Element::Leads | Element::Bells)) {
             connect("leading", Edge::new((leveled, mix::OUT), (LEADING, place)));
@@ -122,11 +179,30 @@ pub(crate) fn without_instruments() -> Graph {
             connect("sidechain", Edge::new((LEADING, mix::OUT), to));
         }
         let mut before_level = End::from((equalized, equalizer::OUT));
+        if id == BusId::Reverb {
+            connect(
+                "reverb",
+                Edge::new(before_level, (REVERB, nodes::reverb::IN)),
+            );
+            graph.nodes.insert(REVERB, reverb::node());
+            before_level = (REVERB, nodes::reverb::OUT).into();
+        }
+        if matches!(id, BusId::Echo | BusId::PingPongEcho | BusId::LongEcho) {
+            // An echo becomes part of the same room as everything else. The inputs that tracks take
+            // are counted from 0, so these are free.
+            let input = mix::IN.at(u32::MAX - number);
+            let to_reverb = Edge::new((leveled, mix::OUT), (reverb_bus, input));
+            connect("reverb", to_reverb.with_gain(reverb::FROM_ECHOES));
+        }
         if let Some(echo) = short_echo(id) {
             connect("delay", Edge::new(before_level, (repeated(id), delay::IN)));
             graph.nodes.insert(repeated(id), echoes::short(echo));
             before_level = (repeated(id), delay::OUT).into();
         }
+        connect(
+            "usual level",
+            Edge::new(before_level.clone(), (USUAL, usual::BUS.at(number))),
+        );
         let to_level = Edge::new(before_level, (leveled, mix::IN));
         graph.edges.insert(level(id), to_level);
     }
@@ -136,10 +212,19 @@ pub(crate) fn without_instruments() -> Graph {
 /// A place in the graph where somebody can listen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tap {
-    /// What a bus gives to the main mix.
+    /// What a bus gives to the mix, with the glue.
     Stem(BusId),
-    /// All of these together.
+    /// All of these together, which is what the glue gives.
     Mix,
+    /// What a bus gives to the glue.
+    #[cfg(test)]
+    Bus(BusId),
+    /// All of these together.
+    #[cfg(test)]
+    Unglued,
+    /// What a listener hears, which is always there.
+    #[cfg(test)]
+    Out,
     /// The tracks of an element, before anything is done to them.
     #[cfg(test)]
     Tracks(Element),
@@ -153,22 +238,50 @@ impl Tap {
 
     /// The node that gives the sound to the application.
     pub(crate) fn sink(self) -> NodeId {
+        #[cfg(test)]
+        if self == Self::Out {
+            return OUT;
+        }
         NodeId::from_name(&format!("{self:?}"))
     }
 
     pub(crate) fn add_to(self, graph: &mut Graph) {
-        let from = match self {
-            Self::Stem(id) => leveled(id),
-            Self::Mix => MAIN,
+        let from: End = match self {
+            Self::Stem(id) => glued(id, graph),
+            Self::Mix => (GLUE, compressor::OUT).into(),
             #[cfg(test)]
-            Self::Tracks(element) => bus(BusId::Element(element)),
+            Self::Bus(id) => (leveled(id), mix::OUT).into(),
+            #[cfg(test)]
+            Self::Unglued => (MAIN, mix::OUT).into(),
+            #[cfg(test)]
+            Self::Out => return,
+            #[cfg(test)]
+            Self::Tracks(element) => (bus(BusId::Element(element)), mix::OUT).into(),
         };
-        let edge = Edge::new(End::from((from, mix::OUT)), (self.sink(), sink::IN));
+        let edge = Edge::new(from, (self.sink(), sink::IN));
         graph.nodes.insert(self.sink(), NodeSpec::new(sink::NAME));
         graph
             .edges
             .insert(EdgeId::from_name(&format!("to {self:?}")), edge);
     }
+}
+
+/// Adds a copy of a bus that gets the gain of the glue.
+fn glued(id: BusId, graph: &mut Graph) -> End {
+    let node = NodeId::from_name(&format!("{id:?} glued"));
+    graph.nodes.insert(node, master::glued());
+    let gain = Target::parameter(node, gain::GAIN, CvAction::Moves);
+    graph.edges.extend([
+        (
+            EdgeId::from_name(&format!("{id:?} to its glue")),
+            Edge::new((leveled(id), mix::OUT), (node, gain::IN)),
+        ),
+        (
+            EdgeId::from_name(&format!("glue to {id:?}")),
+            Edge::new((GLUE, compressor::REDUCTION), gain),
+        ),
+    ]);
+    (node, gain::OUT).into()
 }
 
 /// Where a track is in the graph: the node of its instrument, and the edge from there to the
@@ -240,5 +353,40 @@ impl Place {
     /// What removes it, along with its edges.
     pub(crate) const fn removed(self) -> Change {
         Change::RemoveNode { id: self.node }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A bus that is forgotten in one of these places changes so little that no other test would tell.
+    #[test]
+    fn every_bus_has_its_part_in_the_glue_and_every_echo_in_the_room() {
+        for (id, number) in buses().zip(0..) {
+            let mut graph = without_instruments();
+            let stem = glued(id, &mut graph).of;
+            let before_level = graph.edges[&level(id)].from.clone();
+            let leads = |from: End, to: Target| {
+                let mut edges = graph.edges.values();
+                edges.any(|edge| edge.from == from && edge.to == to)
+            };
+            assert!(
+                leads(before_level, (USUAL, usual::BUS.at(number)).into()),
+                "{id:?} does not count for the usual level"
+            );
+            let gain = Target::parameter(stem, gain::GAIN, CvAction::Moves);
+            assert!(
+                leads((GLUE, compressor::REDUCTION).into(), gain),
+                "the stem of {id:?} has no glue"
+            );
+            if matches!(id, BusId::Echo | BusId::PingPongEcho | BusId::LongEcho) {
+                let to_room = (bus(BusId::Reverb), mix::IN.at(u32::MAX - number)).into();
+                assert!(
+                    leads((leveled(id), mix::OUT).into(), to_room),
+                    "{id:?} is not in the room"
+                );
+            }
+        }
     }
 }

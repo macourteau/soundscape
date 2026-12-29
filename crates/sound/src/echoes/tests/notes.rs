@@ -51,7 +51,7 @@ impl Case {
             echo: self.control,
             ..controls(element, 60)
         };
-        let taps = [Tap::Stem(BusId::Element(element)), tap];
+        let taps = [Tap::Bus(BusId::Element(element)), tap];
         let mut stage = Stage::new(Rate::CLOCK, controls, events, &taps, graph::types);
         let _ = stage.listen(FIRST, taps);
         stage.listen(seconds, taps)

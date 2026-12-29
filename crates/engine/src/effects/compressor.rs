@@ -154,10 +154,10 @@ pub(super) fn kept(seconds: f32) -> f32 {
 }
 
 /// The mean square of both channels.
-pub(crate) fn mean_square(audio: &StereoBlock) -> f32 {
+pub(crate) fn mean_square(left: &[f32], right: &[f32]) -> f32 {
     // Side by side, because the compiler may not reorder a plain sum of floats.
     let mut sums = [0.0; LANES];
-    for channel in [&audio.left, &audio.right] {
+    for channel in [left, right] {
         // Few rates divide a block into whole groups.
         for group in channel.chunks(LANES) {
             for (sum, sample) in sums.iter_mut().zip(group) {
@@ -165,7 +165,7 @@ pub(crate) fn mean_square(audio: &StereoBlock) -> f32 {
             }
         }
     }
-    sums.iter().sum::<f32>() / (2 * audio.left.len()) as f32
+    sums.iter().sum::<f32>() / (2 * left.len()) as f32
 }
 
 impl Effect for Compressor {
@@ -177,7 +177,7 @@ impl Effect for Compressor {
     ) {
         let heard = sidechain.unwrap_or(audio);
         // Silence has a level too, far below every threshold.
-        let gain = self.next_gain(10.0 * (mean_square(heard) + 1e-12).log10());
+        let gain = self.next_gain(10.0 * (mean_square(&heard.left, &heard.right) + 1e-12).log10());
         audio.scale(gain);
     }
 }

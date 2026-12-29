@@ -18,6 +18,7 @@ use tonemill::{
         Session, Start, Stretch,
     },
     parameter::{Descriptions, Values},
+    profile::Profile,
     registry::Registry,
 };
 
@@ -32,6 +33,16 @@ use crate::{
 /// Rates that differ in all that matters: the lowest, a common one that is not that of the clock, the
 /// clock's and the highest.
 pub(crate) const RATES: [u32; 4] = [8_000, 44_100, 48_000, 192_000];
+
+/// The quality that a listener gets at a rate. The page has only the rate of the clock, and plays in
+/// one that is about twice as fast as that of files.
+pub(crate) fn quality(rate: Rate) -> Profile {
+    if rate == Rate::CLOCK {
+        Profile::draft()
+    } else {
+        Profile::render()
+    }
+}
 
 /// The cases of a test with the rates to try them at: all at that of the clock, and the first at every
 /// other. The highest rate alone takes four times as long as the clock's.
@@ -54,6 +65,12 @@ pub(crate) struct Stage {
     ahead: Transport,
     /// Those that it is not told of, in order.
     events: Vec<TimedEvent>,
+    /// The end of what somebody has listened to.
+    listened: SampleTime,
+    /// What was rendered at each place in the graph and nobody has listened to yet.
+    waiting: Vec<(Tap, Recording)>,
+    /// Samples at the start of that which come before the music, because the sound is late.
+    late: usize,
 }
 
 impl Stage {
@@ -83,13 +100,25 @@ impl Stage {
             });
             ahead = ahead.after_block();
         }
+        let player = Player::new(
+            arrangement,
+            clock,
+            chance,
+            taps,
+            types,
+            quality(clock.rate()),
+        );
+        let nothing = |&tap| (tap, Recording::default());
         Self {
-            player: Player::new(arrangement, clock, chance, taps, types),
+            late: player.latency(),
+            player,
             clock,
             controls,
             now,
             ahead,
             events,
+            listened: now,
+            waiting: taps.iter().map(nothing).collect(),
         }
     }
 
@@ -99,28 +128,52 @@ impl Stage {
         seconds: f64,
         taps: [Tap; COUNT],
     ) -> [Recording; COUNT] {
-        let mut heard = taps.map(|_| Recording::default());
-        let end = self.now + (seconds * f64::from(SAMPLE_RATE)) as u64;
-        while self.now < end {
-            let next = self.now + BLOCK as u64;
-            while !self.player.knows_enough(self.ahead.time(), next) {
-                let start = self.ahead.steer(self.controls.tempo);
-                let events = take_block(&mut self.events, start);
-                self.player.follow(&WrittenBlock {
-                    start,
-                    controls: self.controls,
-                    events: &events,
-                });
-                self.ahead = start.after_block();
-            }
-            self.player.render(self.now, next);
-            self.now = next;
-            for (heard, tap) in heard.iter_mut().zip(taps) {
-                heard.push(self.player.heard_at(tap.sink()));
-            }
+        let end = self.listened + (seconds * f64::from(SAMPLE_RATE)) as u64;
+        // Only whole blocks.
+        let end = SampleTime(end.0.next_multiple_of(BLOCK as u64));
+        let samples = (self.clock.sample(end) - self.clock.sample(self.listened)) as usize;
+        self.listened = end;
+        let late = std::mem::take(&mut self.late);
+        while self.waiting[0].1.left.len() < late + samples {
+            self.render();
         }
         assert_eq!(self.player.take_faults(), [""; 0], "{:?}", self.clock);
-        heard
+        let heard: Vec<_> = self
+            .waiting
+            .iter_mut()
+            .map(|(tap, sound)| {
+                let sides = [&mut sound.left, &mut sound.right];
+                let [left, right] = sides.map(|side| {
+                    side.drain(..late);
+                    side.drain(..samples).collect()
+                });
+                (*tap, Recording { left, right })
+            })
+            .collect();
+        taps.map(|tap| {
+            let place = heard.iter().find(|(other, _)| *other == tap);
+            place.expect("the stage was made with it").1.clone()
+        })
+    }
+
+    /// Goes on for a block.
+    fn render(&mut self) {
+        let next = self.now + BLOCK as u64;
+        while !self.player.knows_enough(self.ahead.time(), next) {
+            let start = self.ahead.steer(self.controls.tempo);
+            let events = take_block(&mut self.events, start);
+            self.player.follow(&WrittenBlock {
+                start,
+                controls: self.controls,
+                events: &events,
+            });
+            self.ahead = start.after_block();
+        }
+        self.player.render(self.now, next);
+        self.now = next;
+        for (tap, sound) in &mut self.waiting {
+            sound.push(self.player.heard_at(tap.sink()));
+        }
     }
 }
 

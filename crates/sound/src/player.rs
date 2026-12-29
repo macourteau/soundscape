@@ -9,6 +9,7 @@ use tonemill::{
     edit::{self, Edit},
     graph::NodeId,
     node::Session,
+    profile::Profile,
     registry::Registry,
 };
 
@@ -40,13 +41,14 @@ pub(crate) struct Player {
 impl Player {
     /// Begins at the beginning of the clock. The arrangement has followed every block that begins
     /// within the first control step. `types` get their own instrument, and `taps` are places in the
-    /// graph where somebody listens.
+    /// graph where somebody listens. The profile says how much to spend on fidelity.
     pub(crate) fn new(
         mut arrangement: Arrangement,
         clock: Clock,
         chance: Chance,
         taps: &[Tap],
         types: impl FnOnce(OwnInstrument) -> Registry<f32>,
+        profile: Profile,
     ) -> Self {
         let time = clock.moment(tonemill::Flicks::ZERO);
         // An edit comes too late for the first step, so what begins there is in the graph already.
@@ -84,7 +86,8 @@ impl Player {
         }
 
         let step = ControlStep::new(STEP).expect("a power of two");
-        let session = Session::new(clock.sample_rate()).with_step(step);
+        let session = Session::new(clock.sample_rate());
+        let session = session.with_step(step).with_profile(profile);
         let types = types(OwnInstrument { clock, chance });
         let core = Core::new(session, types).start(&graph);
         let (control, audio) = core.expect("a graph of known types");
@@ -119,6 +122,12 @@ impl Player {
         while let Some(timed) = self.arrangement.next_before(u64::MAX) {
             self.send(timed);
         }
+    }
+
+    /// Samples by which all sinks give the sound late, because the master looks ahead.
+    pub(crate) fn latency(&self) -> usize {
+        let latency = self.control.latency();
+        latency.sample(self.clock.sample_rate()) as usize
     }
 
     /// Computes the sound from one moment to another, which is no more than a block. They follow on

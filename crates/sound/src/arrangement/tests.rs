@@ -108,10 +108,12 @@ impl Part {
         let (mut starts, mut ends) = (Vec::new(), Vec::new());
         for message in &self.messages {
             match message.message {
-                Message::Note(node, NoteAction::Start { id, .. }) if id.0 == number.into() => {
+                Message::Note(node, NoteAction::Start { id, .. }) if id.0 == u64::from(number) => {
                     starts.push(node);
                 }
-                Message::Note(node, NoteAction::End { id, velocity }) if id.0 == number.into() => {
+                Message::Note(node, NoteAction::End { id, velocity })
+                    if id.0 == u64::from(number) =>
+                {
                     ends.push((node, velocity));
                 }
                 _ => {}
@@ -214,9 +216,9 @@ fn third_instrument_lets_the_first_fade_out() {
     part.block(&[sudden(LEADS, c)]);
     let nodes = part.nodes();
     let first = Place::of(LEADS, 0);
-    let sends = [BusId::Echo, BusId::PingPongEcho].map(|id| first.send(id));
+    let sends = [BusId::Reverb, BusId::Echo, BusId::PingPongEcho].map(|id| first.send(id));
     assert_eq!(nodes.len(), 3);
-    let fading = [first.edge, sends[0], sends[1]];
+    let fading = [first.edge, sends[0], sends[1], sends[2]];
     assert_eq!(part.fades(), fading);
 
     // A slider that moves meanwhile leaves them alone.

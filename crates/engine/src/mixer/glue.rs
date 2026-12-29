@@ -1,14 +1,14 @@
 //! Holds the mix together: one gain for many buses, which follows their sum.
 
-use std::f64::consts::PI;
-
 use serde::{Deserialize, Serialize};
 
-use super::routing::{BusId, PerBus};
+use super::{
+    routing::{BusId, PerBus},
+    usual::UsualLevel,
+};
 use crate::{
-    audio::{BLOCK, Gain, Rate, SAMPLE_RATE, StereoBlock, flush},
-    dsp::{FLAT, StateVariable},
-    effects::{Compressor, CompressorSettings, mean_square},
+    audio::{BLOCK, Gain, Rate, StereoBlock},
+    effects::{Compressor, CompressorSettings},
 };
 
 /// How a glue is set.
@@ -25,45 +25,17 @@ pub(super) struct GlueSettings {
     pub(super) compressor: CompressorSettings,
 }
 
-/// A sound this much weaker than the usual level, as a share of its power, is a pause: 20 dB.
-const PAUSE: f32 = 0.01;
-
-/// How much more a block counts than the mean of all before it while the memory of a bus fills. Music
-/// opens with a swell, and so does an element that is switched on. A plain mean would lag behind it,
-/// and the gain would dip by up to 2 dB.
-const OPENING: f32 = 3.0;
-
 /// The compressor of the whole mix, or of a part of it.
 ///
 /// Every member gets the same gain, computed from their sum. The members then add up to what a bus
 /// for all of them would give, and each one still has a stem of its own.
 ///
-/// The threshold follows the usual level of the sum, so the mean reduction is the same however loud
-/// the listener wants the music. That level is not measured behind the levels of the buses, where
-/// it would take its time to notice that a slider has moved. It is computed: from the usual power
-/// of every bus before its level, and the level as it is. A slider therefore moves the threshold
-/// at once.
+/// The threshold follows the [usual level](UsualLevel) of the sum, so the mean reduction is the same
+/// however loud the listener wants the music.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Glue {
     compressor: Compressor,
-    low_cut: StateVariable,
-    /// The share of a usual power that a block replaces once the memory is full.
-    share: f32,
-    members: PerBus<Option<Member>>,
-}
-
-/// What the glue knows of one bus, all of it before the level of the bus.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Member {
-    lows: Lows,
-    /// The power of this block without the lows. The filter is late, so it can be below 0; only its
-    /// mean is right.
-    power: f32,
-    /// The mean power over the memory.
-    usual: f32,
-    /// Blocks remembered since its level was last 0. It stops at its limit, long after the memory is
-    /// full.
-    remembered: u16,
+    usual: UsualLevel,
 }
 
 impl Glue {
@@ -73,124 +45,52 @@ impl Glue {
         leads_to_master: impl Fn(BusId) -> bool,
         rate: Rate,
     ) -> Self {
-        let member = |id| {
-            let is_member = (settings.members)(id) && leads_to_master(id);
-            is_member.then(|| Member {
-                lows: Lows::new(settings.low_cut),
-                power: 0.0,
-                usual: 0.0,
-                remembered: 0,
-            })
-        };
+        let is_member = |id| (settings.members)(id) && leads_to_master(id);
         Self {
             compressor: Compressor::settled(settings.compressor),
-            low_cut: StateVariable::new(settings.low_cut, FLAT, rate),
-            share: BLOCK as f32 / (settings.memory * SAMPLE_RATE as f32),
-            members: PerBus::from_fn(member),
+            usual: UsualLevel::new(
+                settings.low_cut,
+                settings.memory,
+                BLOCK as f64,
+                rate,
+                is_member,
+            ),
         }
     }
 
     /// Whether a bus gets the gain.
     pub(super) fn holds(&self, id: BusId) -> bool {
-        self.members[id].is_some()
+        self.usual.has(id)
     }
 
     /// Measures what a bus plays in this block, before its level.
     pub(super) fn measure(&mut self, id: BusId, sound: &StereoBlock) {
-        if let Some(member) = &mut self.members[id] {
-            member.power = mean_square(sound) - member.lows.power(sound);
-        }
+        self.usual.measure(id, &sound.left, &sound.right);
     }
 
     /// The gain of all members for this block. `sum` is what they add up to behind their levels,
     /// and is used up.
     pub(super) fn gain(&mut self, mut sum: StereoBlock, levels: &PerBus<Gain>) -> Gain {
-        for (left, right) in sum.left.iter_mut().zip(&mut sum.right) {
-            [*left, *right] = self.low_cut.high([*left, *right]);
-        }
-        self.low_cut.flush();
-        let power = mean_square(&sum);
+        let sides = [&mut sum.left[..], &mut sum.right[..]];
+        let usual = self.usual.follow(sides, |id| levels[id].to);
         // Silence has a level too, far below every threshold.
-        let above = |usual: f32| 10.0 * ((power + 1e-12) / (usual + 1e-12)).log10();
-        let usual = self.usual(levels);
-        // Otherwise the first note after a pause would meet a threshold that is far too low.
-        if power <= PAUSE * usual {
-            return self.compressor.gain_in_pause(above(usual));
+        let above = 10.0 * ((usual.now + 1e-12) / (usual.power + 1e-12)).log10();
+        if usual.is_pause {
+            self.compressor.gain_in_pause(above)
+        } else {
+            self.compressor.next_gain(above)
         }
-        self.remember(levels);
-        self.compressor.next_gain(above(self.usual(levels)))
     }
 
     #[cfg(test)]
     pub(super) const fn reduction(&self) -> f32 {
         self.compressor.reduction()
     }
-
-    /// The power to expect from the members at these levels.
-    fn usual(&self, levels: &PerBus<Gain>) -> f32 {
-        let powers = BusId::all().filter_map(|id| {
-            let member = self.members[id].as_ref()?;
-            Some(member.usual.max(0.0) * levels[id].to * levels[id].to)
-        });
-        powers.sum()
-    }
-
-    /// Moves the usual power of every bus on by this block.
-    ///
-    /// An element at 0 plays nothing, so its bus says nothing about how loud it will be. When the
-    /// level rises again, its memory fills as at the start of the music. It counts from that moment
-    /// and not from the first note, so the pauses of an element whose notes are rare belong to it.
-    fn remember(&mut self, levels: &PerBus<Gain>) {
-        for id in BusId::all() {
-            if let Some(member) = &mut self.members[id] {
-                member.remembered = if levels[id].to > 0.0 {
-                    member.remembered.saturating_add(1)
-                } else {
-                    0
-                };
-                let share = (OPENING / f32::from(member.remembered)).clamp(self.share, 1.0);
-                member.usual = flush(member.usual + (member.power - member.usual) * share);
-            }
-        }
-    }
-}
-
-/// Measures the lows of a bus, at a low rate because there is one for every bus.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Lows(StateVariable);
-
-impl Lows {
-    /// Frames in a block.
-    const FRAMES: usize = 8;
-
-    /// What lies below a cutoff in hertz, up to a few hundred.
-    fn new(cutoff: f32) -> Self {
-        let frame = BLOCK as f64 / Self::FRAMES as f64 / f64::from(SAMPLE_RATE);
-        let warped = (PI * f64::from(cutoff) * frame).tan();
-        Self(StateVariable::from_prototype(warped, 1.0 / f64::from(FLAT)))
-    }
-
-    /// The mean square of the lows of both channels in this block. Over time, this and the power
-    /// of what a high-pass of the same cutoff keeps add up to the whole.
-    fn power(&mut self, sound: &StereoBlock) -> f32 {
-        let mut power = 0.0;
-        for frame in 0..Self::FRAMES {
-            let means = [&sound.left, &sound.right].map(|side| {
-                let [start, end] = [frame, frame + 1].map(|at| at * side.len() / Self::FRAMES);
-                let mean = side[start..end].iter().sum::<f32>() / (end - start) as f32;
-                f64::from(mean)
-            });
-            let [_, low] = self.0.step(means);
-            power += low.iter().map(|low| low * low).sum::<f64>();
-        }
-        self.0.flush();
-        (power / (2 * Self::FRAMES) as f64) as f32
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::TAU;
+    use std::{f32::consts::TAU, f64::consts::PI};
 
     use super::{
         super::{
@@ -201,9 +101,10 @@ mod tests {
     };
     use crate::{
         Engine,
+        audio::SAMPLE_RATE,
         element::{Element, PerElement},
         scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
-        test_sound::{Recording, each, scaled, sine, spectrum},
+        test_sound::{Recording, each, scaled, sine, swing},
         time::SampleTime,
     };
 
@@ -251,16 +152,6 @@ mod tests {
 
     fn range(values: &[f32]) -> [f32; 2] {
         [f32::min, f32::max].map(|choose| values.iter().copied().reduce(choose).expect("some"))
-    }
-
-    /// How far the values swing at some rates per second, as a root mean square.
-    fn swing(values: &[f32], from: f64, to: f64) -> f64 {
-        let length = 1 << values.len().ilog2();
-        let powers = spectrum(&values[values.len() - length..]);
-        let bin = |hertz: f64| (hertz * length as f64 / SECOND as f64) as usize;
-        let sum: f64 = powers[bin(from)..bin(to)].iter().sum();
-        // The window has a mean square of 1.5, and the other half of the bins mirrors this one.
-        (2.0 * sum / 1.5).sqrt() / length as f64
     }
 
     /// The glue takes 2 to 3 dB on average in these scenes, however loud they are.
@@ -317,8 +208,8 @@ mod tests {
                 reductions.push(glued.mixer().glue_reduction());
             }
             let louder = heard[0].loudness() - heard[1].loudness();
-            let slow = swing(&reductions, 2.0, 8.0);
-            let quick = swing(&reductions, 4.0, 16.0);
+            let slow = swing(&reductions, SECOND, 2.0..8.0);
+            let quick = swing(&reductions, SECOND, 4.0..16.0);
             println!("{scene:?}: {louder:+.2} LU, {slow:.3} dB at 2-8 Hz, {quick:.3} at 4-16 Hz");
             assert!(louder.abs() < 0.5, "{scene:?}: {louder}");
             assert!(slow.max(quick) < 0.3, "{scene:?}: {slow} {quick}");
@@ -663,25 +554,5 @@ mod tests {
             }
         }
         assert!(heard > 5 * 5 * SECOND, "five stems at a time: {heard}");
-    }
-
-    #[test]
-    fn lows_and_the_rest_add_up_to_the_whole() {
-        // Between them, the filters must neither lose nor count anything twice, or the bass would
-        // move the threshold away from what is measured.
-        for hertz in [40.0, 100.0, 250.0, 3_000.0] {
-            let mut lows = Lows::new(100.0);
-            let mut cut = StateVariable::new(100.0, FLAT, Rate::CLOCK);
-            let (mut computed, mut measured) = (0.0, 0.0);
-            for mut block in sine(hertz, 4.0) {
-                computed += mean_square(&block) - lows.power(&block);
-                for (left, right) in block.left.iter_mut().zip(&mut block.right) {
-                    [*left, *right] = cut.high([*left, *right]);
-                }
-                measured += mean_square(&block);
-            }
-            let wrong = 10.0 * (computed / measured).log10();
-            assert!(wrong.abs() < 0.2, "{hertz} Hz: {wrong} dB");
-        }
     }
 }

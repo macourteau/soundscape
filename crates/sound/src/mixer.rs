@@ -11,6 +11,8 @@ use crate::{
     dial::Dial,
     echoes::Interval,
     graph,
+    master::INTO_SATURATION,
+    usual,
 };
 use soundscape_engine::{
     WrittenBlock,
@@ -52,12 +54,14 @@ struct Bus {
     level: f32,
     smooth: Smooth,
     gain: Dial,
+    /// The same for the usual level of the mix.
+    known: Dial,
 }
 
 impl Mixer {
     /// Every control is at its value already.
     pub(crate) fn new(chance: Chance, controls: &Controls, now: SampleTime) -> Self {
-        let bus = |id| {
+        let bus = |(number, id)| {
             let level = level_of(id, controls, chance, now);
             Bus {
                 id,
@@ -66,12 +70,13 @@ impl Mixer {
                 level,
                 smooth: Smooth::new(level),
                 gain: Dial::gain(graph::level(id)),
+                known: Dial::plain(graph::USUAL, usual::LEVEL.at(number)),
             }
         };
         Self {
             chance,
             bass: Glide::at(has_bass(controls)),
-            buses: graph::buses().map(bus).collect(),
+            buses: (0..).zip(graph::buses()).map(bus).collect(),
             short_echo: ShortEcho::default(),
             ping_pong: Glide::default(),
             room: (Smooth::new(room(&controls.levels)), Dial::gain(graph::ROOM)),
@@ -94,20 +99,19 @@ impl Mixer {
                 .smooth
                 .towards(level_of(bus.id, controls, self.chance, end))
                 .to;
-            let louder = match bus.id {
-                // The others do not step back when a bass comes in.
-                BusId::Element(element) => 10_f32.powf(bands::taken_by_bass(element) * bass / 20.0),
-                _ => 1.0,
-            };
-            let gain = bus.gain.set(bus.level * louder);
+            // The others do not step back when a bass comes in.
+            let louder = 10_f32.powf(bands::taken_by_bass(bus.id) * bass / 20.0);
+            let level = bus.level * louder;
+            let levels = [&mut bus.gain, &mut bus.known].map(|dial| dial.set(level));
             let now = block.start;
             let interval = bus.interval.as_mut();
             let time = interval.and_then(|interval| interval.follow(now.time(), now.tempo()));
-            gain.into_iter().chain(time).for_each(&mut send);
+            let messages = levels.into_iter().flatten().chain(time);
+            messages.for_each(&mut send);
             bus.equalizer.follow(self.chance, end, bass, &mut send);
         }
         let (gain, dial) = &mut self.room;
-        let message = dial.set(gain.towards(room(&controls.levels)).to);
+        let message = dial.set(gain.towards(room(&controls.levels)).to * INTO_SATURATION);
         message.into_iter().for_each(send);
     }
 

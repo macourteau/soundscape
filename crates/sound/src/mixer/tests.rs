@@ -50,7 +50,12 @@ impl Desk {
 
     /// The gain of an element in decibels.
     fn level(&self, element: Element) -> f64 {
-        20.0 * self.gains[&graph::level(BusId::Element(element))].log10()
+        self.gain(BusId::Element(element))
+    }
+
+    /// The same for any bus.
+    fn gain(&self, id: BusId) -> f64 {
+        20.0 * self.gains[&graph::level(id)].log10()
     }
 }
 
@@ -86,17 +91,18 @@ fn level_makes_up_for_what_the_cut_beside_a_bass_takes() {
     }
     let mut desk = Desk::new(controls);
     desk.block();
-    let before = [Element::Pads, Element::Noise].map(|element| desk.level(element));
+    let [pads, noise] = [Element::Pads, Element::Noise].map(BusId::Element);
+    let buses = [pads, noise, BusId::Reverb];
+    let before = buses.map(|id| desk.gain(id));
     desk.controls.levels[Element::Bass] = range(300, 300);
     for _ in 0..20 * SECOND {
         desk.block();
     }
-    let after = [Element::Pads, Element::Noise].map(|element| desk.level(element));
-    assert!(
-        (after[0] - before[0] - 2.6).abs() < 0.01,
-        "{before:?} {after:?}"
-    );
-    assert!((after[1] - before[1]).abs() < 0.01, "{before:?} {after:?}");
+    let after = buses.map(|id| desk.gain(id));
+    for (place, made_up) in [2.6, 0.0, 2.0].into_iter().enumerate() {
+        let louder = after[place] - before[place];
+        assert!((louder - made_up).abs() < 0.01, "{before:?} {after:?}");
+    }
 }
 
 #[test]

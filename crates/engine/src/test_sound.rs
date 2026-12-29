@@ -149,6 +149,18 @@ pub fn spectrum(samples: &[f32]) -> Vec<f64> {
     half.map(|[re, im]| re * re + im * im).collect()
 }
 
+/// How far values that follow each other at a rate per second swing at some frequencies, as a root
+/// mean square.
+#[must_use]
+pub fn swing(values: &[f32], rate: usize, hertz: Range<f64>) -> f64 {
+    let length = 1 << values.len().ilog2();
+    let powers = spectrum(&values[values.len() - length..]);
+    let bin = |hertz: f64| (hertz * length as f64 / rate as f64) as usize;
+    let sum: f64 = powers[bin(hertz.start)..bin(hertz.end)].iter().sum();
+    // The window has a mean square of 1.5, and the other half of the bins mirrors this one.
+    (2.0 * sum / 1.5).sqrt() / length as f64
+}
+
 /// The [`spectrum`] of the mean power of two sides, for the price of one.
 pub fn stereo_spectrum(sides: [&[f32]; 2]) -> Vec<f64> {
     let length = sides[0].len();
