@@ -182,7 +182,7 @@ struct Band {
     /// How much of the input, of what lies around the frequency and of what lies below it add up to
     /// the output.
     mix: [f64; 3],
-    listener: Option<Listener>,
+    ear: Option<Ear>,
     /// The filter and the mix at the end of this block, if they are others.
     #[serde(skip)]
     goal: Option<(StateVariable, [f64; 3])>,
@@ -216,9 +216,12 @@ fn design(shape: BandShape, place: Place, rate: Rate) -> (StateVariable, [f64; 3
     (StateVariable::from_prototype(warped, damping), mix)
 }
 
+/// Below this many decibels, nobody hears that something yields.
+const UNHEARD: f32 = 0.004;
+
 /// Hears one band of another sound and decides how far to yield to it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Listener {
+pub struct Ear {
     yielding: Yielding,
     filter: StateVariable,
     mix: [f64; 3],
@@ -228,8 +231,10 @@ struct Listener {
     yielded: f32,
 }
 
-impl Listener {
-    fn new(yielding: Yielding, band: &BandSettings, rate: Rate) -> Self {
+impl Ear {
+    /// One that has heard only silence, for a band that yields in this way.
+    #[must_use]
+    pub fn new(yielding: Yielding, band: &BandSettings, rate: Rate) -> Self {
         let place = Place {
             frequency: band.frequency,
             q: band.q,
@@ -255,13 +260,15 @@ impl Listener {
         }
     }
 
-    /// Hears one block and returns the decibels to yield at its end.
-    fn follow(&mut self, sound: &StereoBlock) -> f32 {
+    /// Hears one block, or as many samples as last that long, and returns the decibels to yield at its
+    /// end. Both sides have the same length.
+    pub fn follow(&mut self, left: &[f32], right: &[f32]) -> f32 {
+        let samples = left.len();
         let two = TwoSamples::new(&self.filter, &self.mix);
         let mut state = self.filter.state();
         let mut power = Pair::splat(0.0);
-        let (left, odd_left) = sound.left.as_chunks();
-        let (right, odd_right) = sound.right.as_chunks();
+        let (left, odd_left) = left.as_chunks();
+        let (right, odd_right) = right.as_chunks();
         for (&left, &right) in left.iter().zip(right) {
             let [first, second] = two.step(&mut state, pairs(left, right));
             power = power + (first * first + second * second);
@@ -273,7 +280,7 @@ impl Listener {
             power += heard[0] * heard[0] + heard[1] * heard[1];
         }
         self.filter.flush();
-        let power = power / (2 * sound.left.len()) as f64;
+        let power = power / (2 * samples) as f64;
         // Silence has a level too.
         let wanted = self.yielding.wanted(10.0 * (power as f32 + 1e-12).log10());
         let released = wanted + (self.held - wanted) * kept(self.yielding.release);
@@ -281,6 +288,12 @@ impl Listener {
         let distance = self.yielded - self.held;
         self.yielded = flush(self.held + distance * kept(self.yielding.attack));
         self.yielded
+    }
+
+    /// Whether nothing yields, nor will while there is silence.
+    #[must_use]
+    pub fn rests(&self) -> bool {
+        self.held.max(self.yielded) < UNHEARD
     }
 }
 
@@ -341,9 +354,9 @@ impl Band {
             place,
             filter,
             mix,
-            listener: settings
+            ear: settings
                 .yields
-                .map(|yielding| Listener::new(yielding, &settings, rate)),
+                .map(|yielding| Ear::new(yielding, &settings, rate)),
             goal: None,
         }
     }
@@ -351,8 +364,8 @@ impl Band {
     /// Sets the goal for the next block, in which the equalizer hears this sound.
     fn set_out(&mut self, music: &Music, sidechain: &StereoBlock, rate: Rate) {
         let mut place = self.settings.place(music);
-        if let Some(listener) = &mut self.listener {
-            place.gain -= listener.follow(sidechain);
+        if let Some(ear) = &mut self.ear {
+            place.gain -= ear.follow(&sidechain.left, &sidechain.right);
         }
         if place != self.place {
             self.goal = Some(design(self.settings.shape, place, rate));
@@ -837,8 +850,10 @@ mod tests {
         sound: impl Iterator<Item = StereoBlock>,
     ) -> Vec<f32> {
         let yielding = settings.yields.expect("it yields");
-        let mut listener = Listener::new(yielding, &settings, rate);
-        sound.map(|block| listener.follow(&block)).collect()
+        let mut ear = Ear::new(yielding, &settings, rate);
+        sound
+            .map(|block| ear.follow(&block.left, &block.right))
+            .collect()
     }
 
     fn last(values: &[f32]) -> f32 {
@@ -1029,11 +1044,11 @@ mod tests {
             yields: Some(YIELDING),
             ..band(BandShape::Bell(0.0), 700.0, 1.0)
         };
-        let mut listener = Listener::new(YIELDING, &settings, Rate::CLOCK);
+        let mut ear = Ear::new(YIELDING, &settings, Rate::CLOCK);
         for block in sine(700.0, 1.0).chain(sine(0.0, 60.0)) {
-            listener.follow(&block);
-            assert!(!listener.held.is_subnormal() && !listener.yielded.is_subnormal());
+            ear.follow(&block.left, &block.right);
+            assert!(!ear.held.is_subnormal() && !ear.yielded.is_subnormal());
         }
-        assert_eq!([listener.held, listener.yielded], [0.0; 2]);
+        assert_eq!([ear.held, ear.yielded], [0.0; 2]);
     }
 }

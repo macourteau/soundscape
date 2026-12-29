@@ -126,7 +126,7 @@ const fn making_room(bands: &'static [BandSettings]) -> SlotSettings {
 
 /// Where leads and bells have their notes and first overtones. It opens as softly as they swell, and
 /// stays open through the rests of a phrase.
-const ROOM_FOR_LEADS: BandSettings = BandSettings {
+pub const ROOM_FOR_LEADS: BandSettings = BandSettings {
     yields: Some(Yielding {
         from: -48.0,
         to: -36.0,

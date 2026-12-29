@@ -26,7 +26,7 @@ pub(crate) use compressor::mean_square;
 pub use compressor::{Compressor, CompressorSettings, Lasting};
 pub use echo::{Echo, EchoSettings, NoteValue};
 pub use equalizer::{
-    BandSettings, BandShape, BesideBass, Equalizer, EqualizerSettings, Movement, Yielding,
+    BandSettings, BandShape, BesideBass, Ear, Equalizer, EqualizerSettings, Movement, Yielding,
 };
 pub use limiter::{Limiter, LimiterSettings};
 pub use long_echo::{LongEcho, LongEchoSettings};

@@ -1,13 +1,16 @@
 //! What the equalizer of each bus does.
 
-use soundscape_engine::{chance::Chance, element::Element, mixer::BusId, time::SampleTime};
+use soundscape_engine::{
+    chance::Chance,
+    element::Element,
+    mixer::{BusId, ROOM_FOR_LEADS},
+    time::SampleTime,
+};
 use tonemill::{
     graph::NodeSpec,
-    nodes::equalizer::{
-        ATTACK, BANDS, EXTERNAL, FREQUENCY, GAIN, KIND, Kind, NAME, Q, RANGE, RATIO, RELEASE,
-        THRESHOLD,
-    },
-    unit::{Decibels, Hertz, Plain, Seconds},
+    nodes::equalizer::{BANDS, FREQUENCY, GAIN, KIND, Kind, NAME, Q},
+    parameter::Key,
+    unit::{Decibels, Hertz, Plain},
 };
 
 use crate::{
@@ -23,8 +26,7 @@ use crate::{
 enum Band {
     LowCut(LowCut),
     Moving(Moving),
-    /// Where leads and bells have their notes and first overtones. It yields to them as softly as
-    /// they swell, and does not come back in the rests of a phrase.
+    /// It yields to leads and bells where they are heard, as far as the [`yielding`](crate::yielding) says.
     RoomForLeads,
     HighCut(HighCut),
 }
@@ -169,10 +171,11 @@ pub(crate) const fn taken_by_bass(id: BusId) -> f32 {
     }
 }
 
-/// Whether a bus makes room for leads and bells.
-pub(crate) fn makes_room(id: BusId) -> bool {
-    let mut bands = bands(id).into_iter();
-    bands.any(|band| matches!(band, Band::RoomForLeads))
+/// The gain with which a bus makes room for leads and bells, if it does.
+pub(crate) fn room_for_leads(id: BusId) -> Option<Key<Decibels>> {
+    let mut bands = bands(id).into_iter().zip(0..);
+    let band = bands.find(|(band, _)| matches!(band, Band::RoomForLeads));
+    band.map(|(_, at)| GAIN.at(at))
 }
 
 /// The equalizer of a bus. What moves in it comes from [`Movement`].
@@ -189,16 +192,9 @@ pub(crate) fn equalizer(id: BusId) -> NodeSpec {
         let node = node.with_value(KIND.at(at), kind);
         match band {
             Band::LowCut(_) | Band::Moving(_) => node,
-            // It begins to yield at -45 dB and has done so by 3 dB at -36.
             Band::RoomForLeads => node
-                .with_value(FREQUENCY.at(at), Hertz(700.0))
-                .with_value(Q.at(at), Plain(0.6))
-                .with_value(EXTERNAL.at(at), true)
-                .with_value(THRESHOLD.at(at), Decibels(-42.0))
-                .with_value(RATIO.at(at), Plain(2.0))
-                .with_value(RANGE.at(at), Decibels(3.0))
-                .with_value(ATTACK.at(at), Seconds(0.15))
-                .with_value(RELEASE.at(at), Seconds(2.0)),
+                .with_value(FREQUENCY.at(at), Hertz(f64::from(ROOM_FOR_LEADS.frequency)))
+                .with_value(Q.at(at), Plain(f64::from(ROOM_FOR_LEADS.q))),
             Band::HighCut((frequency, q)) => node
                 .with_value(FREQUENCY.at(at), frequency)
                 .with_value(Q.at(at), q),

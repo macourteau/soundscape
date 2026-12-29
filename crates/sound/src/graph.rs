@@ -31,6 +31,7 @@ use crate::{
     echoes::{self, Phrase},
     master, own, reverb,
     usual::{self, UsualLevelNode},
+    yielding::{self, Yielding},
 };
 
 /// All buses lead here.
@@ -76,6 +77,8 @@ pub(crate) fn repeated(id: BusId) -> NodeId {
 
 /// The sound for which other elements make room.
 const LEADING: NodeId = NodeId::from_name("leading");
+/// What tells them how much.
+const YIELDING: NodeId = NodeId::from_name("yielding");
 
 /// A bus behind all that is done to it and its level.
 fn leveled(id: BusId) -> NodeId {
@@ -106,6 +109,7 @@ pub(crate) fn types(own: impl MakeNode<f32>) -> Registry<f32> {
         .and_then(|()| types.insert(Delay))
         .and_then(|()| types.insert(Convert))
         .and_then(|()| types.insert(UsualLevelNode))
+        .and_then(|()| types.insert(Yielding))
         .and_then(|()| types.insert(Compressor))
         .and_then(|()| types.insert(Gain))
         .and_then(|()| types.insert(Saturation))
@@ -124,6 +128,7 @@ pub(crate) fn without_instruments() -> Graph {
     graph.nodes.extend([
         (GLUE, master::glue()),
         (USUAL, NodeSpec::new(usual::NAME)),
+        (YIELDING, NodeSpec::new(yielding::NAME)),
         (SATURATION, master::saturation()),
         (LIMITER, master::limiter()),
     ]);
@@ -143,6 +148,10 @@ pub(crate) fn without_instruments() -> Graph {
         (
             EdgeId::from_name("usual level to glue"),
             Edge::new((USUAL, usual::OUT), threshold),
+        ),
+        (
+            EdgeId::from_name("leading to yielding"),
+            Edge::new((LEADING, mix::OUT), (YIELDING, yielding::IN)),
         ),
         (
             EdgeId::from_name("saturation to limiter"),
@@ -174,9 +183,9 @@ pub(crate) fn without_instruments() -> Graph {
         if matches!(id, BusId::Element(Element::Leads | Element::Bells)) {
             connect("leading", Edge::new((leveled, mix::OUT), (LEADING, place)));
         }
-        if bands::makes_room(id) {
-            let to = (equalized, equalizer::SIDECHAIN);
-            connect("sidechain", Edge::new((LEADING, mix::OUT), to));
+        if let Some(gain) = bands::room_for_leads(id) {
+            let gain = Target::parameter(equalized, gain, CvAction::Moves);
+            connect("yielding", Edge::new((YIELDING, yielding::OUT), gain));
         }
         let mut before_level = End::from((equalized, equalizer::OUT));
         if id == BusId::Reverb {
