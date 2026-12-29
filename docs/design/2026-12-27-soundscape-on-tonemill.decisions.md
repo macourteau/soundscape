@@ -61,6 +61,7 @@
 | 55 | In the quality of files, the sound is 374 samples late at 48 kHz, 7.8 ms, where the engine is 256 | step 4 | The limiter looks further ahead. The files leave it out (step 5) |
 | 56 | Tests at 48 kHz play in Tonemill's _draft_ profile, which is what the design gives the page, and at other rates in _render_, as files have | step 4 | The page has only this rate. It takes half the time, most of it because the saturation computes at 4 and not at 32 times the rate |
 | 57 | Each phrase of the long echo has one level for all of its repeats, up to 5 dB below the loudest. The level goes slowly from one drawn value to the next, which it reaches after five minutes, and follows from the seed and from when the phrase opened. | step 4 | The owner wished for an echo that varies, and in Glass for one 4 to 5 dB above the engine's. That is the middle of the way there. A phrase never swells while it comes back, and it is as loud after a seek. The composer knows nothing of it. The feature set describes it once the page plays the graph |
+| 58 | The silent run before a seek stays at 10 seconds, or 40 while the long echo repeats | step 4 | With reverb and glue in the graph, the sound is then 0.2 to 0.5 dB off on average, and 1.4 dB at the worst of 78 moments. With 30 seconds the worst is 1.0 dB, which is not worth a longer wait |
 
 ## What sounds different
 
