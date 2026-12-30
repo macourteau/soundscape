@@ -21,7 +21,7 @@ Behind each rule stands what checks it.
 - The composer never sees levels. Moving a slider changes no notes, except to or from zero, which switches the element. (The type `MusicalControls`, `crates/engine/tests/scene_change.rs`)
 - Musical decisions are hashes of seed, element, time slot and purpose, in whole-number arithmetic. No running random sequence. (Only care)
 - All state that decides notes is in the composer's state. (`crates/engine/tests/composition.rs`)
-- No node allocates while it computes; the performer may when it prepares an edit. (The `nothing_allocates` tests in `crates/sound`, and for the composer `composing_allocates_nothing` in `crates/engine/tests/composer.rs`)
+- Neither the composer nor a node of the graph allocates while it works. (`composing_allocates_nothing` in `crates/engine/tests/composer.rs`, the `nothing_allocates` tests in `crates/sound`) The performer may, when it sends notes, curves and edits to the graph. That does no harm, because a Worker computes the sound about 200 ms ahead, and the browser's audio callback only copies what is finished. (Only care)
 - On the page, nothing moves because something else changed. (`web/e2e/steady.spec.ts`)
 - The repository and the published page are public. No personal details and no machine paths go into a commit. (Only care) Only `web/dist` is published as the page. (`.github/workflows/ci.yml`)
 
