@@ -8,7 +8,7 @@
 
 `crates/engine` mixes sound with music. Its mixer has a fixed set of tracks and buses in stereo, effects read chords and elements, bars have four beats, and reverb and echoes run at fixed inner rates.
 
-**Goals.** Soundscape plays through [Tonemill](https://github.com/tonemill-dev/tonemill), an audio engine in which everything is a node in a graph. Soundscape keeps the music, the graph that plays it, and the few kinds of sound that only it needs. Where the two do not fit, Soundscape changes, because Tonemill is made for no single application.
+**Goals.** Soundscape plays through [Tonemill](https://github.com/tonemill-dev/tonemill), an audio engine in which everything is a node in a graph. Soundscape keeps the music, the graph that plays it, and the values of every sound. Where the two do not fit, Soundscape changes, because Tonemill is made for no single application.
 
 **Done when**
 
@@ -21,7 +21,7 @@
 
 The move goes in small steps, each compared with the sound before it. Comparing is the way to find mistakes. A difference that has a known cause and sounds at least as good may stay.
 
-Soundscape's own instruments become one node type around the code they have today, so graph and mixer can move first. In a trial, all 59 gave the same samples as nodes as they do directly. They are exchanged for Tonemill's afterwards, a group at a time, where the owner likes the result at least as much.
+Soundscape's own instruments become one node type around the code they have today, so graph and mixer can move first. In a trial, all 59 gave the same samples as nodes as they do directly. They are exchanged for Tonemill's afterwards, a group at a time, until none is left. The held sounds (noise, tuned noise, drones, pads and most basses) move to Tonemill with the code they have today, as three nodes that anybody can use. The others get values for nodes that Tonemill has. A group goes live when the owner likes it at least as much.
 
 **Composer.** It writes events in blocks of 128 ticks and knows nothing of nodes. Its state is small, about 0.6 KB in the trial against 1.1 MB for that of the whole engine.
 
@@ -29,7 +29,7 @@ Soundscape's own instruments become one node type around the code they have toda
 
 **Graph.** It has the signal path of the sound engine: a node for each track, a mix for each bus with its effects behind it, sends to reverb and echoes, one main mix and the master.
 
-**Glue.** One compressor on the main mix, ahead of the master, takes the place of a gain on every bus. Both do the same, because the gain is computed from the sum of all buses. The threshold follows the usual level of the music: with a fixed one the compressor does nothing at normal slider positions and ducks at high ones. A node of Soundscape's own measures the usual power of every bus before its level, multiplies it by the level as it is, and drives the threshold.
+**Glue.** One compressor on the main mix, ahead of the master, takes the place of a gain on every bus. Both do the same, because the gain is computed from the sum of all buses. The threshold follows the usual level of the music: with a fixed one the compressor does nothing at normal slider positions and ducks at high ones. A node of Soundscape's own measures the usual power of every bus before its level, multiplies it by the level as it is, and drives the threshold. From step 8 on, the performer computes the threshold instead, from the levels of the elements, a fixed usual power for each, and what they send to the reverb.
 
 **Seeking.** History holds the state of the composer, not of the sound. For a seek, the music starts again some seconds before the target and plays silently up to it. Notes, chords and instruments are the same as before. Drone and pads start their held notes again, so they swell differently. In the trial everything else was close to the original after 10 silent seconds, except the long echo, which needs 40.
 
@@ -39,12 +39,14 @@ Soundscape's own instruments become one node type around the code they have toda
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/engine` | Composer, scenes, harmony, transport, and Soundscape's own instruments with the facts that the composer asks about them |
-| `crates/sound` | Soundscape's node types, the graph, the page's profile, and the performer |
+| `crates/engine` | Composer, scenes, harmony, transport, and the names of the instruments with the facts that the composer asks about them |
+| `crates/sound` | The graph, the values of every instrument, the page's profile, and the performer |
 | `crates/session`, `crates/export`, `crates/cli`, `crates/wasm` | As today, on the performer instead of the engine |
 | `web/audio` | As today |
 
-Three node types stay Soundscape's own. The _own instrument_ carries all 59 at first. Bells stay with it, because their partials move onto notes of the chord and their notes give way where they would trill. The _usual level_ drives the glue. _Yielding_ hears how loud leads and bells are, and moves the gain of the bands that make room for them. All effects are Tonemill's: equalizer, reverb, delay, compressor, saturation and limiter. The ping-pong echo uses the delay with a width of 30%, once Tonemill's delay has a width.
+At the end, Soundscape defines no node types. Every instrument is a node of Tonemill with values from a table. What an instrument needs and Tonemill lacks is added there, as a node or a parameter that makes sense to anybody.
+
+Until step 8 is done, there are three of its own. The _own instrument_ carries all 59 at first, and each one until its group is exchanged. The _usual level_ drives the glue. _Yielding_ hears how loud leads and bells are, and moves the gain of the bands that make room for them. All effects are Tonemill's: equalizer, reverb, delay, compressor, saturation and limiter. The ping-pong echo uses the delay with a width of 30%, once Tonemill's delay has a width.
 
 ### Boundaries
 
@@ -53,7 +55,7 @@ Three node types stay Soundscape's own. The _own instrument_ carries all 59 at f
 | Composer to performer | Events with exact times, and controls. The composer never sees levels or nodes. Which instruments can turn into each other, and how long a note of one lasts, are facts in the engine and not questions to a node. |
 | Performer to hosts | What the engine offers today: blocks of sound, their events, stems and the time. Session, export, command line and page do not see Tonemill's types. |
 | Performer to Tonemill | The composer is always at least one whole control step of the session ahead of the step that is computed next. The lead is counted in steps, because a block is 128 ticks and a step 128 samples: at 44.1 kHz a block is shorter than a step, and at 8 kHz a step spans six blocks. No edit or note is late at any rate, and none is refused, except through a fault. The instruments that begin the music are in the graph when it starts, and a node that joins gets the present chord with it. |
-| Own nodes | They use Tonemill's public interface only. They read the time and never count steps, so they play the same at every sample rate. They allocate nothing while they compute, and their state can be serialized. |
+| Own nodes, as long as there are any | They use Tonemill's public interface only. They read the time and never count steps, so they play the same at every sample rate. They allocate nothing while they compute, and their state can be serialized. |
 | Composer's state | Everything that decides later notes, and what the graph needs to begin there: instruments, held notes, the progress of an instrument that is turning into another, controls on their way to a value, the tempo, and a phrase of the long echo that still repeats. No sound. |
 | Version | One digest covers `crates/engine`, `crates/sound` and the version of Tonemill in the lock file. It names what made a replay file. A replay file of another version plays, with the warning that the music may differ. |
 
@@ -87,10 +89,12 @@ If another version saved the history, the history is dropped, scene and settings
 
 **Change of an instrument** (protects held notes).
 
-- If the composer turns one instrument into another that resembles it, and both are the same node type with the same settings, the parameters move over three minutes. Held notes go along. This is a morph as today.
+- If the composer turns one instrument into another that resembles it, and both are the same node type with the same settings, their values move over three minutes, the levels and ratios of single partials included. Held notes go along. A struck note keeps the partials it began with, and later ones begin with those of their moment. This is a morph as today.
 - Otherwise the new one replaces the old one as dissimilar instruments do today: later notes go to the incoming node, earlier ones finish on the outgoing one, and pads hand over one voice at a time.
 
-Which of the two applies is a fact in the engine. So exchanging an instrument for one of Tonemill's can turn some of its morphs into handovers. The owner is told so when they judge a group.
+Which of the two applies is a fact in the engine. So exchanging an instrument for one of Tonemill's can turn some of its morphs into handovers. The owner is told so when they judge a group. Drones, pads, bells and plucked leads keep theirs: whatever tells two of them apart is a parameter in Tonemill, and not a setting.
+
+**An instrument that goes or gets another name** (protects links and saved scenes). Neither has to survive step 8. The names and numbers of instruments may change, and nothing translates old ones. Where numbers in links are given to other instruments, links get another version, so that the page refuses an older one like any that it cannot read. A saved scene keeps its controls. For each element it allows those of its instruments that still exist, or the usual ones if none does: the page does not check this today, and the first group that drops a name adds it. Neither a link nor a scene may keep the page from starting or playing.
 
 **Change of the meter** (protects bar lines and the numbers that chance depends on).
 
@@ -147,7 +151,11 @@ These files stay as they are until the step named, which corrects them in the sa
 | Files with _render_, also from the page | The page's profile | A file is kept, and making it can take longer |
 | The page keeps its speed, and may grow in size | A limit on size; a lower speed | The owner accepts the size if it cannot be lowered. Slow playing would make seeks slower and leave older laptops without reserve |
 | Morph only within one node type, otherwise hand over | Fade between two nodes over three minutes; exchange whole families together | For three minutes, two instruments would play every note against each other. Whole families would tie the choice of one instrument to that of all its neighbors |
-| Bells stay Soundscape's own | Tonemill's `struck` | It does not tune partials to a chord. It is compared once everything else has moved |
+| No node types of Soundscape's own | Keep the own instrument for what Tonemill lacks | What is missing is useful to others too, and then it is maintained in one place |
+| Held sounds move to Tonemill with today's code | Tonemill's synthesizer | Pads would cost three to five times as much, chords would tremble, and most morphs would be lost |
+| Bells and plucked leads on Tonemill's `struck`, once its partials are parameters and settle on the notes of the chord | Partials as a setting, so that these instruments hand over | The owner wants to keep the slow change |
+| The performer computes the threshold of the glue | The node that measures the usual level; Tonemill's follower on the mix | It saves a node and its share of the time. A follower lags behind a slider. If the glue is off by more than 1 dB before, during or after a move of the sliders, the node becomes a general one in Tonemill |
+| Names, links and saved scenes may stop fitting | Aliases, old numbers and translations | The page is young, and each of them would cost code in every group |
 
 ## Test plan
 
@@ -179,7 +187,21 @@ Steps 1 and 2 need nothing from Tonemill. Steps 3 to 5 change nothing that a lis
 5. **Stems and exports** from the graph, with _render_. _Done when_ stems add up, and every file starts at the same moment and has the same length as today, with the latency of its profile taken off.
 6. **Change-over** of page and command line. _Needs_ cheaper effects in Tonemill, and a reverb with a lighter way for the page's profile: with those of today the page would reach about 23 times real time, by the sum of its parts. _Done when_ the page plays at 32 times or more with its own profile, the version covers graph and Tonemill, all browser tests pass in the three browsers, the size of the program is written down, and the owner has heard the whole sound and finds it good.
 7. **Deletion** of today's mixer, effects and what only they use, after one release. _Done when_ nothing in `crates` does what a node of Tonemill does, except in Soundscape's own instruments.
-8. **Exchange of instruments,** group by group: those that are only values, pianos, those that need movement or resonators. _Needs_ the matching instruments in Tonemill. _Done when_ the owner has decided on every group, what was replaced is deleted, and the feature set says which instruments morph.
+8. **Exchange of instruments** and of the other own nodes, in the groups below. Each is a pull request that goes live by itself, passes the search for faults without a new kind of fault, and keeps the page at 32 times or more. _Done when_ `crates` defines no node type, the owner has decided on every group, what was replaced is deleted, and the feature set says which instruments morph.
+
+   | Group | What | Tonemill needs before | What the owner hears |
+   | --- | --- | --- | --- |
+   | 1 | The performer computes the threshold, and the usual level goes | Nothing | Next to nothing |
+   | 2 | A compressor listens to leads and bells and moves the bands that yield, and _yielding_ goes | A limit for the reduction and a high cut for the sidechain in the compressor; an equalizer that costs less while one band moves | Nothing |
+   | 3 | Held sounds, 32 instruments | Nodes for noise, tuned noise and partials | Nothing intended. They are compared with today's code before that is deleted |
+   | 4 | Gliding leads and two basses on the synthesizer, 6 instruments | Nothing | Small differences |
+   | 5 | Bells and plucked leads on `struck`, 12 instruments | Partials as parameters, partials that settle on the notes of the chord, a high cut that also acts on notes that ring | Small differences |
+   | 6 | Percussion on the drum kit, 6 kits | A sound that swells until its note ends, for the reversed cymbal; less computing time | New kits, as soft as today's |
+   | 7 | The two pianos | A piano that costs much less in the page's profile. Until then today's two stay | Another piano |
+   | 8 | The electric piano, and the own instrument goes | An electric piano made from today's | A close relative |
+
+   Group 1 can start after step 7. Groups 4 to 7 do not depend on each other, and group 2 can wait without holding up the rest.
+
 9. **Bars of three beats.** It needs step 1 only and can come at any time after it. _Done when_ a control on the page chooses 3/4 and shows a change that waits, and the owner has heard drums, bass and echoes in it.
 
 Step 3 can begin beside step 2. Step 5 can begin as soon as the buses of step 4 stand.
