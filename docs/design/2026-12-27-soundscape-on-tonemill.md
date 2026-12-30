@@ -109,7 +109,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | File | Statement | What becomes of it | Step |
 | --- | --- | --- | --- |
 | `AGENTS.md` | "All state that affects sound is in the snapshot." | All state that decides notes is in the composer's state | 2 |
-| `AGENTS.md` | "Nothing allocates while playing." | No node allocates while it computes. The performer may, when it prepares an edit | 6 |
+| `AGENTS.md` | "Nothing allocates while playing." | Neither the composer nor a node allocates while it works. The performer may, when it sends something to the graph | 6 |
 | `AGENTS.md` | The sound engine's design describes "the engine" | This design describes the sound; that one keeps music, session and hosts | 6 |
 | `docs/domain-language.md` | Snapshot: "A complete copy of the engine's state at one moment, from which it continues exactly." | The composer's state, from which the same music continues | 2 |
 | `docs/domain-language.md` | Track: "One running instrument with its own effects." | A node and the gain behind it. Terms to add: node, graph, performer | 6 |
