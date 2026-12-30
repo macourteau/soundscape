@@ -11,7 +11,6 @@ use tonemill::{
         self,
         basic::{
             convert::Convert,
-            gain::{self, Gain},
             mix::{self, Mix},
         },
         compressor::{self, Compressor},
@@ -111,7 +110,6 @@ pub(crate) fn types(own: impl MakeNode<f32>) -> Registry<f32> {
         .and_then(|()| types.insert(UsualLevelNode))
         .and_then(|()| types.insert(Yielding))
         .and_then(|()| types.insert(Compressor))
-        .and_then(|()| types.insert(Gain))
         .and_then(|()| types.insert(Saturation))
         .and_then(|()| types.insert(Limiter))
         .and_then(|()| types.insert(Reverb))
@@ -221,16 +219,14 @@ pub(crate) fn without_instruments() -> Graph {
 /// A place in the graph where somebody can listen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tap {
-    /// What a bus gives to the mix, with the glue.
-    Stem(BusId),
-    /// All of these together, which is what the glue gives.
-    Mix,
-    /// What a bus gives to the glue.
-    #[cfg(test)]
+    /// What a bus gives to the main mix.
     Bus(BusId),
-    /// All of these together.
+    /// All of these together, before the glue.
     #[cfg(test)]
     Unglued,
+    /// The same behind the glue.
+    #[cfg(test)]
+    Mix,
     /// What a listener hears, which is always there.
     #[cfg(test)]
     Out,
@@ -256,12 +252,11 @@ impl Tap {
 
     pub(crate) fn add_to(self, graph: &mut Graph) {
         let from: End = match self {
-            Self::Stem(id) => glued(id, graph),
-            Self::Mix => (GLUE, compressor::OUT).into(),
-            #[cfg(test)]
             Self::Bus(id) => (leveled(id), mix::OUT).into(),
             #[cfg(test)]
             Self::Unglued => (MAIN, mix::OUT).into(),
+            #[cfg(test)]
+            Self::Mix => (GLUE, compressor::OUT).into(),
             #[cfg(test)]
             Self::Out => return,
             #[cfg(test)]
@@ -273,24 +268,6 @@ impl Tap {
             .edges
             .insert(EdgeId::from_name(&format!("to {self:?}")), edge);
     }
-}
-
-/// Adds a copy of a bus that gets the gain of the glue.
-fn glued(id: BusId, graph: &mut Graph) -> End {
-    let node = NodeId::from_name(&format!("{id:?} glued"));
-    graph.nodes.insert(node, master::glued());
-    let gain = Target::parameter(node, gain::GAIN, CvAction::Moves);
-    graph.edges.extend([
-        (
-            EdgeId::from_name(&format!("{id:?} to its glue")),
-            Edge::new((leveled(id), mix::OUT), (node, gain::IN)),
-        ),
-        (
-            EdgeId::from_name(&format!("glue to {id:?}")),
-            Edge::new((GLUE, compressor::REDUCTION), gain),
-        ),
-    ]);
-    (node, gain::OUT).into()
 }
 
 /// Where a track is in the graph: the node of its instrument, and the edge from there to the
@@ -371,10 +348,9 @@ mod tests {
 
     /// A bus that is forgotten in one of these places changes so little that no other test would tell.
     #[test]
-    fn every_bus_has_its_part_in_the_glue_and_every_echo_in_the_room() {
+    fn every_bus_counts_for_the_usual_level_and_every_echo_is_in_the_room() {
         for (id, number) in buses().zip(0..) {
-            let mut graph = without_instruments();
-            let stem = glued(id, &mut graph).of;
+            let graph = without_instruments();
             let before_level = graph.edges[&level(id)].from.clone();
             let leads = |from: End, to: Target| {
                 let mut edges = graph.edges.values();
@@ -383,11 +359,6 @@ mod tests {
             assert!(
                 leads(before_level, (USUAL, usual::BUS.at(number)).into()),
                 "{id:?} does not count for the usual level"
-            );
-            let gain = Target::parameter(stem, gain::GAIN, CvAction::Moves);
-            assert!(
-                leads((GLUE, compressor::REDUCTION).into(), gain),
-                "the stem of {id:?} has no glue"
             );
             if matches!(id, BusId::Echo | BusId::PingPongEcho | BusId::LongEcho) {
                 let to_room = (bus(BusId::Reverb), mix::IN.at(u32::MAX - number)).into();

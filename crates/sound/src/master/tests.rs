@@ -4,7 +4,7 @@ use soundscape_engine::{
     Composition,
     audio::{BLOCK, Rate, SAMPLE_RATE},
     element::Element,
-    mixer::{BusId, room},
+    mixer::room,
     scenes::{ControlChange, Controls, Scene},
     test_sound::{Recording, each, level_at, swing},
 };
@@ -310,53 +310,5 @@ fn master_catches_overload() {
         });
         assert!(before.peak() > 2.0);
         assert!((0.8..0.9).contains(&after.peak()), "{}", after.peak());
-    }
-}
-
-#[test]
-fn stems_have_the_gain_of_the_glue() {
-    let buses = [
-        BusId::Element(Element::Pads),
-        BusId::Element(Element::Noise),
-    ];
-    let taps = [Tap::Unglued, Tap::Mix];
-    let more = buses.map(|id| [Tap::Bus(id), Tap::Stem(id)]);
-    let all: Vec<_> = taps.into_iter().chain(more.into_iter().flatten()).collect();
-    let music = Composition::new(1, Scene::Pulse.controls());
-    let mut performer = Performer::with_types(
-        music,
-        Rate::CLOCK,
-        &all,
-        graph::types,
-        quality(Rate::CLOCK),
-        |_| {},
-    );
-    let mut heard = all.iter().map(|_| Recording::default()).collect::<Vec<_>>();
-    for _ in 0..40 * SECOND {
-        performer.render();
-        for (heard, tap) in heard.iter_mut().zip(&all) {
-            heard.push(performer.heard_at(*tap));
-        }
-    }
-    let gains = |pair: usize| {
-        let [before, after] = [0, 1].map(|i| &heard[2 * pair + i].left);
-        let blocks = before
-            .chunks(BLOCK)
-            .zip(after.chunks(BLOCK))
-            .skip(20 * SECOND);
-        let gain = blocks.map(|(before, after)| {
-            let power = |part: &[f32]| part.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
-            10.0 * (power(after) / power(before)).log10()
-        });
-        gain.collect::<Vec<_>>()
-    };
-    let mix = gains(0);
-    let moves =
-        mix.iter().copied().fold(f64::MIN, f64::max) - mix.iter().copied().fold(f64::MAX, f64::min);
-    assert!(moves > 0.5, "{moves}");
-    for pair in [1, 2] {
-        for (gain, expected) in gains(pair).iter().zip(&mix) {
-            assert!((gain - expected).abs() < 0.1, "{gain} {expected}");
-        }
     }
 }

@@ -1,5 +1,6 @@
 //! The same stretch from the graph.
 
+use soundscape_engine::mixer::BusId;
 use soundscape_sound::{Performer, Quality};
 
 use super::*;
@@ -47,7 +48,7 @@ fn render_with(manner: Manner, rate: Rate, changes: Vec<LoggedChange>) -> Memory
 }
 
 /// What a performer plays in the stretch at one place, with its latency taken off.
-fn played(manner: Manner, output: fn(&Performer) -> &StereoBlock) -> Vec<f32> {
+fn played(manner: Manner, output: impl Fn(&Performer) -> &StereoBlock) -> Vec<f32> {
     let (mut performer, _) = begin(manner, Rate::CLOCK, &[]);
     let latency = performer.latency();
     assert!(latency > 0, "nothing to take off");
@@ -58,29 +59,29 @@ fn played(manner: Manner, output: fn(&Performer) -> &StereoBlock) -> Vec<f32> {
     samples
 }
 
-fn sum_of_stems(files: &Memory) -> Vec<f32> {
-    let mut sum = vec![0.0; samples(files, "mix.wav").len()];
-    for name in STEMS {
-        let stem = samples(files, name);
-        assert_eq!(stem.len(), sum.len(), "{name}");
-        sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
-    }
-    sum
+/// The buses in the order of `STEMS`.
+fn buses() -> impl Iterator<Item = BusId> {
+    let elements = Element::ALL.map(BusId::Element).into_iter();
+    elements.chain([
+        BusId::Reverb,
+        BusId::Echo,
+        BusId::PingPongEcho,
+        BusId::LongEcho,
+    ])
 }
 
 #[test]
-fn stems_add_up_to_the_mix_before_the_master() {
+fn stems_are_what_goes_into_the_main_mix() {
     for (manner, whole) in [
         (Manner::AsHeard, 2..LENGTH - 2),
         (Manner::FinishedPiece, 0..LENGTH),
     ] {
         let range = both_channels(whole.start)..both_channels(whole.end);
-        let sum = &sum_of_stems(export(manner))[range.clone()];
-        let mix = &played(manner, Performer::mix)[range];
-        let power = |samples: &[f32]| samples.iter().map(|s| f64::from(*s).powi(2)).sum::<f64>();
-        let apart: Vec<_> = sum.iter().zip(mix).map(|(a, b)| a - b).collect();
-        let apart = 10.0 * (power(&apart) / power(mix)).log10();
-        assert!(apart < -75.0, "{apart:.0} dB");
+        for (name, id) in STEMS.into_iter().zip(buses()) {
+            let stem = &samples(export(manner), name)[range.clone()];
+            let played = played(manner, |performer| performer.stem(id));
+            assert_close(stem, &played[range.clone()], 1e-6);
+        }
     }
 }
 

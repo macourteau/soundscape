@@ -601,15 +601,22 @@ fn power(block: &StereoBlock) -> f64 {
     samples.map(|&sample| f64::from(sample).powi(2)).sum()
 }
 
+/// A performer in the quality of files whose music somebody hears at these places.
+fn listened_to(music: Composition, hertz: u32, taps: &[Tap]) -> Performer {
+    let profile = Quality::File.profile();
+    Performer::with_types(music, rate(hertz), taps, graph::types, profile, |_| {})
+}
+
 #[test]
-fn stems_add_up_to_the_mix() {
+fn stems_add_up_to_what_goes_into_the_glue() {
     for hertz in RATES {
+        let taps: Vec<_> = Tap::stems().map(Tap::Bus).chain([Tap::Unglued]).collect();
         let music = Composition::new(5, Scene::Pulse.controls());
-        let mut performer = Performer::with_stems(music, rate(hertz), |_| {});
+        let mut performer = listened_to(music, hertz, &taps);
         let (mut apart, mut loud) = (0.0, 0.0);
         for _ in 0..60 * SECOND {
             performer.render();
-            let mut sum = performer.mix().clone();
+            let mut sum = performer.heard_at(Tap::Unglued).clone();
             loud += power(&sum);
             for id in performer.stems() {
                 sum.add(performer.stem(id), Gain::constant(-1.0));
@@ -619,10 +626,7 @@ fn stems_add_up_to_the_mix() {
         assert_eq!(performer.take_faults(), [""; 0]);
         let apart = 10.0 * (apart / loud).log10();
         println!("{hertz} Hz: stems are {apart:.0} dB apart from the mix");
-        // The glue moves its gain with every sample, and that of a stem goes in a straight line from
-        // one control step to the next, which takes 16 ms at 8 kHz.
-        let most = if hertz == 8_000 { -50.0 } else { -75.0 };
-        assert!(apart < most, "{hertz} Hz: {apart:.0} dB");
+        assert!(apart < -120.0, "{hertz} Hz: {apart:.0} dB");
     }
 }
 
@@ -631,7 +635,7 @@ fn mix_has_its_gain_from_the_first_sample_on() {
     let loudest = LevelRange::new(amount(1000), amount(1000)).expect("a valid range");
     let mut controls = unchanging();
     controls.levels = PerElement::from_fn(|_| loudest);
-    let mut performer = Performer::with_stems(Composition::new(5, controls), Rate::CLOCK, |_| {});
+    let mut performer = listened_to(Composition::new(5, controls), 48_000, &[Tap::Mix]);
     let room = f64::from(room(&controls.levels));
     assert!(room < 0.63, "{room}");
     // The master doubles it.
@@ -640,7 +644,7 @@ fn mix_has_its_gain_from_the_first_sample_on() {
     let (mut before, mut after) = (0.0, 0.0);
     for _ in 0..SECOND / 10 {
         performer.render();
-        before += power(performer.mix());
+        before += power(performer.heard_at(Tap::Mix));
         after += power(performer.output());
     }
     let gain = 10.0 * (after / before).log10();

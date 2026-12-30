@@ -50,7 +50,7 @@ The same scene and seed always give the same notes, so a render before and one a
 cargo run --release -p soundscape-cli -- render --scene deep --seed 5 --start 4:00 --length 1:00 --mix --stems --midi --out before
 ```
 
-`--stems` writes each element, the reverb and the echoes to files of their own, behind all of their processing; together they add up to the sum that goes into the master. Open them in a DAW to try an idea before you write code: an equalizer or a compressor that works there gives you the numbers for the table.
+`--stems` writes each element, the reverb and the echoes to files of their own, behind all of their own processing. Together they add up to the main mix before the glue. For something close to `mix.wav`, put a compressor, a saturation and a limiter on their sum: `crates/sound/src/master.rs` has the values. Open them in a DAW to try an idea before you write code: an equalizer or a compressor that works there gives you the numbers for the table.
 
 To hear one instrument at a fixed level, pass a file with `--changes`:
 

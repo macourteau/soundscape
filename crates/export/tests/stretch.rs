@@ -132,7 +132,7 @@ fn play<P: Player>(
     player: &mut P,
     blocks: usize,
     latency: usize,
-    output: fn(&P) -> &StereoBlock,
+    output: impl Fn(&P) -> &StereoBlock,
 ) -> Vec<f32> {
     let mut samples = Vec::new();
     for _ in 0..latency / BLOCK {
