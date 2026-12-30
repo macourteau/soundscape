@@ -6,7 +6,6 @@ mod tests;
 use tonemill::{
     graph::NodeSpec,
     nodes::{
-        basic::gain,
         compressor::{
             self, ATTACK, KNEE, MAKE_UP, RATIO, SIDECHAIN_LOW_CUT, SLOW_STAGE, SLOW_STAGE_ATTACK,
             SLOW_STAGE_RELEASE, THRESHOLD,
@@ -36,11 +35,6 @@ pub(crate) fn glue() -> NodeSpec {
         .with_value(SLOW_STAGE_RELEASE, Seconds(12.0))
         .with_value(SIDECHAIN_LOW_CUT, Hertz(usual::LOW_CUT.into()))
         .with_value(MAKE_UP, MADE_UP)
-}
-
-/// A gain that does the same to a bus alone, once the reduction of the glue moves it.
-pub(crate) fn glued() -> NodeSpec {
-    NodeSpec::new(gain::NAME).with_value(gain::GAIN, MADE_UP)
 }
 
 /// The saturation leaves normal levels almost alone and rounds what comes close to full scale, so

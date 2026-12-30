@@ -47,8 +47,8 @@ pub enum Manner {
 pub struct Contents {
     /// The finished mix, in `mix.wav`.
     pub mix: bool,
-    /// One file per element, reverb and echo, such as `tuned-noise.wav`. They add up to the mix
-    /// before the master's effects.
+    /// One file per element, reverb and echo, such as `tuned-noise.wav`. They add up to the main mix
+    /// before anything is done to the whole: the glue and the master.
     pub stems: bool,
     /// The notes, in `notes.mid`.
     pub midi: bool,

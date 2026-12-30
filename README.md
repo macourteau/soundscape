@@ -43,7 +43,7 @@ By default a render holds the first five minutes of the Everyday scene with seed
 | `--scene`, `--seed` | Choose the music |
 | `--start`, `--length` | Choose the stretch, as `1:02:03`, `2:03` or seconds |
 | `--as finished-piece` | Starts from silence and rings out at the end. Without it, the file holds exactly what plays, with a short fade at each end |
-| `--mix`, `--stems`, `--midi` | Choose what to write: the mix (the default), one audio file per element and shared effect (together 6 dB below the mix, or less while many levels are far up), or the notes. You can combine them |
+| `--mix`, `--stems`, `--midi` | Choose what to write: the mix (the default), one audio file per element and shared effect, or the notes. You can combine them. The mix always comes with the separate files. They add up to what it was before its compressor and master, which make it about 6 dB louder, or less while many levels are far up |
 | `--rate HZ` | Samples per second in the audio files: any whole number from 8000 to 192000, 48000 by default. The sound is generated at this rate, and the notes are the same at all of them. A higher one takes longer and adds only faint noise above 24 kHz, which nobody hears; one below 44100 leaves out the highest sounds. Use another rate when a project or a device needs it |
 | `--replay FILE` | Renders a replay file saved by the page |
 | `--changes FILE` | Applies changes to the controls over time, from a JSON file |

@@ -69,7 +69,7 @@ struct RenderArgs {
     /// How the stretch begins and ends
     #[arg(long = "as", value_name = "MANNER", value_enum, default_value_t = SaveAs::Heard)]
     save_as: SaveAs,
-    /// Write the mix, in mix.wav. This is the default
+    /// Write the mix, in mix.wav. This is the default, and it comes with the stems
     #[arg(long)]
     mix: bool,
     /// Write one audio file per element, and one each for the reverb and the echoes
@@ -195,7 +195,7 @@ impl RenderArgs {
                 SaveAs::FinishedPiece => Manner::FinishedPiece,
             },
             contents: Contents {
-                mix: self.mix || !(self.stems || self.midi),
+                mix: self.mix || self.stems || !self.midi,
                 stems: self.stems,
                 midi: self.midi,
             },

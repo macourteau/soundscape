@@ -136,7 +136,7 @@ fn sliders_that_make_the_highest_peaks_hardly_wake_the_limiter() {
 
 #[test]
 fn noise_of_cover_leaves_the_music_in_front() {
-    let taps = [Tap::Stem(BusId::Element(Element::Noise)), Tap::Mix];
+    let taps = [Tap::Bus(BusId::Element(Element::Noise)), Tap::Unglued];
     let heard = play(3, Scene::Cover.controls(), taps);
     let [noise, mix] = heard.map(|heard| usual(&heard).loudness());
     let below = mix - noise;

@@ -68,8 +68,7 @@ impl Performer {
         Self::with_types(composition, rate, &[], graph::types, profile, direct)
     }
 
-    /// The same for files, for somebody who also wants to hear every [`stem`](Self::stem) and the
-    /// [`mix`](Self::mix).
+    /// The same for files, for somebody who also wants to hear every [`stem`](Self::stem).
     ///
     /// # Panics
     ///
@@ -80,7 +79,7 @@ impl Performer {
         rate: Rate,
         direct: impl FnMut(&mut Composition),
     ) -> Self {
-        let taps: Vec<_> = Tap::stems().map(Tap::Stem).chain([Tap::Mix]).collect();
+        let taps: Vec<_> = Tap::stems().map(Tap::Bus).collect();
         let profile = Quality::File.profile();
         Self::with_types(composition, rate, &taps, graph::types, profile, direct)
     }
@@ -186,23 +185,16 @@ impl Performer {
         self.player.heard_at(graph::OUT)
     }
 
-    /// What one bus gave to the [`mix`](Self::mix) in the block rendered last. It is silent unless
-    /// the performer was made [`with_stems`](Self::with_stems).
+    /// What one bus gave to the main mix in the block rendered last, before the glue and the master.
+    /// It is silent unless the performer was made [`with_stems`](Self::with_stems).
     #[must_use]
     pub fn stem(&self, id: BusId) -> &StereoBlock {
-        self.heard_at(Tap::Stem(id))
+        self.heard_at(Tap::Bus(id))
     }
 
-    /// The buses that have a [`stem`](Self::stem). Together they are the mix.
+    /// The buses that have a [`stem`](Self::stem). Together they are the main mix.
     pub fn stems(&self) -> impl Iterator<Item = BusId> {
         Tap::stems()
-    }
-
-    /// The block with the glue, before the master. It is silent unless the performer was made
-    /// [`with_stems`](Self::with_stems).
-    #[must_use]
-    pub fn mix(&self) -> &StereoBlock {
-        self.heard_at(Tap::Mix)
     }
 
     pub(crate) fn heard_at(&self, tap: Tap) -> &StereoBlock {

@@ -63,7 +63,8 @@ fn same_command_gives_the_same_files() {
         r#"[{ "at": "0:03", "set": { "tempo": 90000 } }]"#,
     )
     .expect("a written file");
-    let render = "render --seed 9 --start 0:02 --length 4.5 --mix --stems --midi";
+    // The mix comes with the stems, which add up to what it was before its last effects.
+    let render = "render --seed 9 --start 0:02 --length 4.5 --stems --midi";
     for manner in ["heard", "finished-piece"] {
         let arguments = format!("{render} --as {manner} --changes changes.json --out out");
         let first = files(&folder, &arguments);

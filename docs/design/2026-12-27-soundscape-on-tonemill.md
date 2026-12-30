@@ -61,7 +61,7 @@ Three node types stay Soundscape's own. The _own instrument_ carries all 59 at f
 
 - **Same music each time.** In one version, the same seed and the same logged changes give the same notes, on every platform and after every seek. Between versions they may differ.
 - **Order of the signal.** Sends and what effects listen to are taken before the glue. The returns of reverb and echoes get it. The gain that makes room, saturation and limiter come after it, in this order.
-- **Stems** contain the glue and add up to the mix before the master. The compressor's reduction drives a gain on each stem, in exports only.
+- **Stems** are what each bus gives to the main mix, and add up to it before the glue. The finished mix is a file of its own.
 - **Echoes.** The first repeat is already darkened, and each later one is darker still. Tonemill's delay filters only what goes round its loop, so a high cut comes before it.
 - **Page.** It registers only the node types it uses. The published program never holds both engines.
 
@@ -69,7 +69,7 @@ Three guides say when to look closer. None is a condition by itself:
 
 - after a seek, the whole mix is more than 1 dB off on average over the first 10 seconds;
 - the glue takes back less than 1.5 or more than 3 dB on average in a scene;
-- the sum of the stems differs from the mix by more than -80 dB.
+- the sum of the stems differs from the main mix before the glue by more than -120 dB.
 
 ## Critical procedures
 
@@ -141,7 +141,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | Move graph and mixer first, with today's instruments as nodes | Exchange instruments and mixer together | Nearly every difference can then be traced to one effect. If all changed at once, only the ear could compare |
 | Seek from the composer's state and a silent run | Snapshots of all nodes | The owner accepts that held notes swell differently. Snapshots would take up to 8 MB each at the full rate, and Tonemill does not have them yet. They can be added later, because own nodes keep a state that can be serialized and a stored moment can hold more than the composer's |
 | Seeking changes while today's engine still plays | Change it together with the graph | The owner can judge this difference alone, and it needs nothing from Tonemill |
-| One compressor for the glue | A gain on each bus, as today | Built as in any console. The gain on each bus was there for the stems, which can follow the compressor |
+| One compressor for the glue | A gain on each bus, as today | Built as in any console. The gain on each bus was there for the stems, which are taken before the glue |
 | Threshold driven by a node that knows the usual level | A fixed threshold; one that follows the measured mix | The glue is then equally gentle at every volume, and a slider hardly moves the other elements. A measured mix would lag behind a slider by seconds |
 | A quality profile of Soundscape's own for the page | _Render_ everywhere; Tonemill's _draft_ | The page has to be fast and files need not be. A profile of its own can change with what the page needs |
 | Files with _render_, also from the page | The page's profile | A file is kept, and making it can take longer |
@@ -162,7 +162,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | Seek to random moments, also during a morph and a phrase of the long echo; compare events | Seeking |
 | Reopen the page and press play at once, and after a while; reopen a history of another version | Reopening |
 | Change a file in `crates/sound`, or Tonemill's version, and read an older replay file | It plays with the warning |
-| Stems of every scene add up to the mix before the master | Stems are complete |
+| Stems add up to the main mix before the glue | Stems are complete |
 | From 4/4 to 3/4 and back, also with a change of tempo, a seek and a second choice while one waits | Bars, groups and drums fit; no group number comes twice |
 | Speed and size of the page's program, on every change | 32 times real time; growth is seen when it happens |
 

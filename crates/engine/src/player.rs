@@ -24,7 +24,8 @@ pub trait Player {
     /// Samples by which the output is late against the music, because effects look ahead.
     fn output_latency(&self) -> usize;
 
-    /// The parts that add up to the mix before the effects of the master.
+    /// The parts that add up to the main mix before the effects of the master. For the graph, that is
+    /// also before the glue.
     fn stems(&self) -> impl Iterator<Item = BusId>;
 
     /// The block rendered last, of one part.
