@@ -170,9 +170,10 @@ impl History {
         });
     }
 
-    /// Adds the music at the end of the current branch, and forgets what is too old. `target` is
-    /// where a seek under way goes to. It stays within reach, however long the listener takes to
-    /// answer.
+    /// Adds the music at the end of the current branch and forgets what is too old. While the branch
+    /// plays, its music is written ahead of the sound, so what is added is one block past that end.
+    /// `target` is where a seek under way goes to. It stays within reach, however long the listener
+    /// takes to answer.
     pub(crate) fn keep(&mut self, music: Composition, target: Option<SampleTime>) {
         let time = self.current.end;
         self.current.snapshots.push(music);

@@ -366,7 +366,10 @@ fn sound_that_is_none_is_told_as_a_fault() {
 fn instruments_come_and_go_without_faults() {
     for hertz in RATES {
         let music = Composition::new(9, Scene::Pulse.controls());
-        let events = listen(&mut Performer::resume(music, rate(hertz), |_| {}), 3);
+        let events = listen(
+            &mut Performer::resume(music, rate(hertz), Quality::File, |_| {}),
+            3,
+        );
         let seen = Seen::of(&events);
         assert!(seen.notes > 50 && seen.sudden > 20, "{hertz} Hz: {seen:?}");
     }
@@ -583,7 +586,7 @@ fn events_are_those_of_the_music_block_by_block() {
                 }
             }
         };
-        let mut performer = Performer::resume(music.clone(), rate(hertz), direct);
+        let mut performer = Performer::resume(music.clone(), rate(hertz), Quality::File, direct);
         for _ in 0..60 * SECOND {
             assert_eq!(performer.time(), music.time());
             performer.render_with(direct);

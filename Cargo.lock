@@ -664,6 +664,7 @@ dependencies = [
  "serde",
  "serde_json",
  "soundscape-engine",
+ "soundscape-sound",
  "thiserror",
  "tsify",
  "wasm-bindgen",
@@ -692,6 +693,7 @@ dependencies = [
  "soundscape-engine",
  "soundscape-export",
  "soundscape-session",
+ "soundscape-sound",
  "wasm-bindgen",
 ]
 
@@ -752,7 +754,7 @@ dependencies = [
 [[package]]
 name = "tonemill"
 version = "0.0.1"
-source = "git+https://github.com/tonemill-dev/tonemill?rev=aaa46bb8af5ea92791408064307292d5cf031efd#aaa46bb8af5ea92791408064307292d5cf031efd"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=1b017224b0f5841c7482e04942e5ef31f78c3584#1b017224b0f5841c7482e04942e5ef31f78c3584"
 dependencies = [
  "tonemill-core",
  "tonemill-nodes",
@@ -761,7 +763,7 @@ dependencies = [
 [[package]]
 name = "tonemill-core"
 version = "0.0.1"
-source = "git+https://github.com/tonemill-dev/tonemill?rev=aaa46bb8af5ea92791408064307292d5cf031efd#aaa46bb8af5ea92791408064307292d5cf031efd"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=1b017224b0f5841c7482e04942e5ef31f78c3584#1b017224b0f5841c7482e04942e5ef31f78c3584"
 dependencies = [
  "libm",
  "rtrb",
@@ -771,7 +773,7 @@ dependencies = [
 [[package]]
 name = "tonemill-nodes"
 version = "0.0.1"
-source = "git+https://github.com/tonemill-dev/tonemill?rev=aaa46bb8af5ea92791408064307292d5cf031efd#aaa46bb8af5ea92791408064307292d5cf031efd"
+source = "git+https://github.com/tonemill-dev/tonemill?rev=1b017224b0f5841c7482e04942e5ef31f78c3584#1b017224b0f5841c7482e04942e5ef31f78c3584"
 dependencies = [
  "tonemill-core",
 ]

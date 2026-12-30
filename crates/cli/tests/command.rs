@@ -128,28 +128,6 @@ fn a_seek_leads_back_to_the_same_notes() {
 }
 
 #[test]
-fn graph_plays_the_same_music_in_files_of_the_same_length() {
-    let folder = folder("graph");
-    let changes = r#"[
-        { "at": "0", "set": { "tempo": 60000 } },
-        { "at": "0:03", "set": { "tempo": 90000 } }
-    ]"#;
-    fs::write(folder.join("changes.json"), changes).expect("a written file");
-    let render = "render --start 0:02 --length 3 --changes changes.json --mix --stems --midi";
-    let engine = files(&folder, &format!("{render} --out engine"));
-    let graph = files(&folder, &format!("{render} --through graph --out graph"));
-    let sizes = |files: &[(String, Vec<u8>)]| files.iter().map(|f| f.1.len()).collect::<Vec<_>>();
-    assert_eq!(sizes(&graph), sizes(&engine));
-    assert_eq!(graph.len(), 14);
-    let same = |name: &str| {
-        let named = |(path, _): &&(String, Vec<u8>)| path.ends_with(name);
-        graph.iter().find(named).expect("a file").1 == engine.iter().find(named).expect("a file").1
-    };
-    assert!(same("notes.mid"));
-    assert!(!same("mix.wav"), "both played by the engine");
-}
-
-#[test]
 fn writes_the_mix_to_a_folder_named_after_the_music_by_default() {
     let folder = folder("default");
     let output = soundscape(&folder, "render --length 1");
@@ -187,15 +165,17 @@ static PLAYED: LazyLock<Replay> = LazyLock::new(|| {
             5,
             r#"{ "setControl": { "level": { "element": "bells", "range": { "low": 1000, "high": 1000 } } } }"#,
         ),
-        (8, r#"{ "setPaused": true }"#),
     ] {
-        while session.time() < SampleTime(second * 48_000) {
+        while session.composition().time() < SampleTime(second * 48_000) {
             session.render();
         }
         let request: Request = serde_json::from_str(request).expect("a request");
         session
             .execute(request)
             .expect("a request that makes sense");
+    }
+    while session.time() < SampleTime(8 * 48_000) {
+        session.render();
     }
     session.replay()
 });

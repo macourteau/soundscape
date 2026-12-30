@@ -1,7 +1,7 @@
-use soundscape_engine::{
-    Engine,
-    audio::{BLOCK, Gain, StereoBlock},
-};
+use soundscape_engine::audio::{BLOCK, Gain, StereoBlock};
+use soundscape_sound::Quality;
+
+use crate::playback::Playback;
 
 /// A change from what was heard to what is heard next.
 ///
@@ -9,13 +9,13 @@ use soundscape_engine::{
 #[derive(Debug)]
 pub(crate) struct Fade {
     /// What was heard, or silence. It plays on without further control changes.
-    from: Option<Box<Engine>>,
+    from: Option<Playback>,
     done: u64,
     length: u64,
 }
 
 impl Fade {
-    pub(crate) const fn new(from: Option<Box<Engine>>, length: u64) -> Self {
+    pub(crate) const fn new(from: Option<Playback>, length: u64) -> Self {
         Self {
             from,
             done: 0,
@@ -36,12 +36,12 @@ impl Fade {
                 to: end,
             },
         );
-        if let Some(engine) = &mut self.from {
+        if let Some(playback) = &mut self.from {
             let gain = Gain {
                 from: 1.0 - start,
                 to: 1.0 - end,
             };
-            output.add(engine.render(), gain);
+            output.add(playback.play(&[], Quality::Live), gain);
         }
         self.done < self.length
     }

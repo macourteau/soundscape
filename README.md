@@ -73,9 +73,9 @@ The browser tests need their browsers once: `npx playwright install`.
 
 ## Where things are
 
-- `crates/engine`: composes and synthesizes the music
-- `crates/sound`: plays the music through a graph of nodes of the audio engine [Tonemill](https://github.com/tonemill-dev/tonemill). Only a hidden option of the command line uses it
-- `crates/session`: plays the engine, keeps the timeline and goes back in it
+- `crates/engine`: composes the music, and holds the instruments
+- `crates/sound`: plays the music through a graph of nodes of the audio engine [Tonemill](https://github.com/tonemill-dev/tonemill)
+- `crates/session`: plays the music live, keeps the timeline and goes back in it
 - `crates/export`: writes stretches to WAV and MIDI
 - `crates/cli`: the command-line renderer
 - `crates/wasm`: the engine for the browser

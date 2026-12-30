@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     chance::Chance,
     composer::Composer,
+    element::Element,
     event::TimedEvent,
+    mixer::wander,
     playing::Playing,
     scenes::{Change, ControlError, Controls, Moment, Steering},
     time::SampleTime,
@@ -101,6 +103,15 @@ impl Composition {
             chord: plan.chord,
             instruments: self.playing.instruments(),
         })
+    }
+
+    /// Where the level of an element is within its range at the start of the next block, from 0
+    /// to 1.
+    #[must_use]
+    pub fn level(&self, element: Element) -> f32 {
+        let time = self.time();
+        let range = self.steering.current(time).levels[element];
+        wander(range, element, self.chance, time)
     }
 
     /// What is in force at the start of the next block.

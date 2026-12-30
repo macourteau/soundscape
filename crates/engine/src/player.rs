@@ -6,7 +6,7 @@ use crate::{
 };
 
 /// Whatever turns music into sound, block by block: the [`Engine`](crate::Engine), or the graph
-/// that is to replace it.
+/// that listeners hear.
 pub trait Player {
     /// Produces the next block. `direct` gets the music before each block of it is written, to change
     /// what comes, and the music may be ahead of the sound.

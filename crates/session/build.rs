@@ -1,4 +1,5 @@
-//! Names the version of the engine: a digest of its sources.
+//! Names the version of the engine: a digest of the sources that make the music and its sound, and of
+//! the version of Tonemill in the lock file.
 //!
 //! The browser and the command line are built from the same sources, but into different files, so
 //! nothing in the result could tell them that they hold the same engine.
@@ -9,9 +10,14 @@ use std::{
 };
 
 fn main() -> io::Result<()> {
-    let engine = Path::new("../engine");
-    let mut files = vec![engine.join("Cargo.toml")];
-    add_files(&engine.join("src"), &mut files)?;
+    let mut files = Vec::new();
+    for package in ["../engine", "../sound"].map(Path::new) {
+        let (manifest, sources) = (package.join("Cargo.toml"), package.join("src"));
+        add_files(&sources, &mut files)?;
+        println!("cargo::rerun-if-changed={}", manifest.display());
+        println!("cargo::rerun-if-changed={}", sources.display());
+        files.push(manifest);
+    }
     files.sort();
 
     let mut digest = Digest::START;
@@ -22,10 +28,23 @@ fn main() -> io::Result<()> {
             .lines()
             .for_each(|line| digest.add(line));
     }
+    let lock = "../../Cargo.lock";
+    println!("cargo::rerun-if-changed={lock}");
+    let lock = fs::read_to_string(lock)?.replace('\r', "");
+    let packages = lock.split("\n\n");
+    let tonemill: Vec<_> = packages.filter(|text| is_tonemill(text)).collect();
+    assert!(!tonemill.is_empty(), "the lock file has no Tonemill");
+    for package in tonemill {
+        digest.add(package.trim());
+    }
     println!("cargo::rustc-env=ENGINE_VERSION={:016x}", digest.0);
-    println!("cargo::rerun-if-changed=../engine/Cargo.toml");
-    println!("cargo::rerun-if-changed=../engine/src");
     Ok(())
+}
+
+/// Whether this part of the lock file is about one of Tonemill's packages.
+fn is_tonemill(package: &str) -> bool {
+    let mut lines = package.lines();
+    lines.any(|line| line.starts_with("name = \"tonemill"))
 }
 
 fn add_files(folder: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {

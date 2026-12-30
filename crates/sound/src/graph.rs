@@ -106,7 +106,7 @@ pub(crate) fn types(own: impl MakeNode<f32>) -> Registry<f32> {
         .insert(own)
         .and_then(|()| types.insert(Mix))
         .and_then(|()| types.insert(Equalizer))
-        .and_then(|()| types.insert(Delay))
+        .and_then(|()| types.insert(Delay::default()))
         .and_then(|()| types.insert(Convert))
         .and_then(|()| types.insert(UsualLevelNode))
         .and_then(|()| types.insert(Yielding))

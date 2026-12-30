@@ -1,18 +1,17 @@
-//! A host with a clock and time slices that the test controls, and an engine to compare with.
+//! A host with a clock and time slices that the test controls, and a performer to compare with.
 
 #![allow(dead_code, reason = "each test file uses a part of it")]
 
-use std::sync::Mutex;
-
 use soundscape_engine::{
-    Composition, Engine,
-    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
+    Composition,
+    audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
     element::Element,
     event::{Event, TimedEvent},
     scenes::{Amount, Change, ControlChange, Controls, LevelRange, Scene},
     time::{SampleTime, Tempo},
 };
 use soundscape_session::{Command, LoggedChange, Save, SeekChoice, Session, Update, Work};
+use soundscape_sound::{Performer, Quality};
 
 /// Blocks in a second.
 pub(crate) const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
@@ -27,6 +26,13 @@ pub(crate) const SEED: u32 = 5;
 
 pub(crate) fn seconds(count: u64) -> SampleTime {
     SampleTime(count * u64::from(SAMPLE_RATE))
+}
+
+/// The moment from which the music follows what the listener does when playback is at this second.
+/// The block that is heard next is written already, except at the beginning.
+pub(crate) fn set_at(second: u64) -> SampleTime {
+    let written = if second == 0 { 0 } else { BLOCK as u64 };
+    seconds(second) + written
 }
 
 pub(crate) fn brightness(thousandths: u16) -> ControlChange {
@@ -193,7 +199,7 @@ impl Host {
         assert_eq!(played.collect::<Vec<_>>(), plan);
     }
 
-    /// Checks that playback goes on exactly like an engine that was given these changes at these
+    /// Checks that playback goes on exactly like a performer that was given these changes at these
     /// moments. After a seek it does so if the sound was prepared from the beginning of the
     /// timeline, which it is up to 20 seconds.
     ///
@@ -206,9 +212,9 @@ impl Host {
         for_seconds: usize,
     ) {
         let now = self.session.time();
-        let mut engine = engine_at(controls, changes, now);
+        let mut performer = performer_at(controls, changes, now);
         for (index, heard) in self.play(for_seconds).iter().enumerate() {
-            let expected = play_block(&mut engine, changes);
+            let expected = play_block(&mut performer, changes);
             assert_eq!(*heard, expected.0, "block {index} after {now:?}");
         }
         self.assert_logged(changes);
@@ -223,12 +229,12 @@ impl Host {
         for_seconds: usize,
     ) {
         let now = self.session.time();
-        let mut engine = engine_at(controls, changes, now);
+        let mut performer = performer_at(controls, changes, now);
         let mut powers = [0.0; 2];
         for second in 0..for_seconds {
-            let music = [self.session.composition(), engine.composition()].map(stored);
+            let music = [self.session.composition(), performer.composition()].map(stored);
             assert!(music[0] == music[1], "music {second} s after {now:?}");
-            let expected = (0..SECOND).map(|_| play_block(&mut engine, changes).0);
+            let expected = (0..SECOND).map(|_| play_block(&mut performer, changes).0);
             powers[0] += power(&self.play(1));
             powers[1] += power(&expected.collect::<Vec<_>>());
         }
@@ -236,6 +242,16 @@ impl Host {
         println!("{difference:+.2} dB in {for_seconds} s after {now:?}");
         assert!(difference.abs() < 1.0, "{difference} dB");
         self.assert_logged(changes);
+    }
+
+    /// Checks that the music is the one that its log leads to, which is how files and later seeks
+    /// compute it again.
+    pub(crate) fn assert_follows_its_log(&self) {
+        let recipe = self.session.replay_ahead();
+        let changes: Vec<_> = recipe.changes.iter().map(|l| (l.time, l.change)).collect();
+        let music = self.session.composition();
+        let again = music_at(sparse(), &changes, music.time());
+        assert!(stored(&again) == stored(music), "{changes:?}");
     }
 
     fn assert_logged(&self, changes: &[(SampleTime, impl Into<Change> + Copy)]) {
@@ -261,52 +277,65 @@ pub(crate) fn power(blocks: &[StereoBlock]) -> f64 {
     samples.map(|&sample| f64::from(sample).powi(2)).sum()
 }
 
-/// Plays one block with the changes for its moment.
-pub(crate) fn play_block(
-    engine: &mut Engine,
-    changes: &[(SampleTime, impl Into<Change> + Copy)],
-) -> (StereoBlock, Vec<TimedEvent>) {
-    let now = engine.time();
+/// Applies the changes for the next block of the music.
+fn direct(music: &mut Composition, changes: &[(SampleTime, impl Into<Change> + Copy)]) {
+    let now = music.time();
     for (_, change) in changes.iter().filter(|(time, _)| *time == now) {
-        engine.apply(*change).expect("a valid change");
+        music.apply(*change).expect("a valid change");
     }
-    engine.render();
-    (engine.output().clone(), engine.events().to_vec())
 }
 
-/// An engine that was driven directly from the start to this moment.
-///
-/// Many tests compare with the same few timelines. They go on from engines that another test has
-/// driven so far.
-pub(crate) fn engine_at(
+/// Plays one block with the changes for its moment.
+pub(crate) fn play_block(
+    performer: &mut Performer,
+    changes: &[(SampleTime, impl Into<Change> + Copy)],
+) -> (StereoBlock, Vec<TimedEvent>) {
+    performer.render_with(|music| direct(music, changes));
+    (performer.output().clone(), performer.events().to_vec())
+}
+
+/// The music at this moment, before the changes for it.
+pub(crate) fn music_at(
     controls: Controls,
     changes: &[(SampleTime, impl Into<Change> + Copy)],
     time: SampleTime,
-) -> Engine {
-    type Driven = (Controls, Vec<(SampleTime, Change)>, Engine);
-    static DRIVEN: Mutex<Vec<Driven>> = Mutex::new(Vec::new());
-    /// Seconds between the engines that are kept.
-    const KEPT: u64 = 4;
-
-    let before = |time: SampleTime| -> Vec<(SampleTime, Change)> {
-        let before = changes.iter().filter(|(at, _)| *at < time);
-        before.map(|&(at, change)| (at, change.into())).collect()
-    };
-    let driven = |end: SampleTime| {
-        let driven = DRIVEN.lock().expect("no test fails here");
-        let same = driven.iter().filter(|(of, changes, engine)| {
-            engine.time() <= end && *of == controls && *changes == before(engine.time())
-        });
-        let latest = same.max_by_key(|(.., engine)| engine.time());
-        latest.map(|(.., engine)| engine.clone())
-    };
-    let mut engine = driven(time).unwrap_or_else(|| Engine::new(SEED, controls));
-    while engine.time() < time {
-        play_block(&mut engine, changes);
-        if engine.time().0.is_multiple_of(seconds(KEPT).0) {
-            let mut driven = DRIVEN.lock().expect("no test fails here");
-            driven.push((controls, before(engine.time()), engine.clone()));
-        }
+) -> Composition {
+    let mut music = Composition::new(SEED, controls);
+    while music.time() < time {
+        direct(&mut music, changes);
+        music.write();
     }
-    engine
+    music
+}
+
+/// What plays this music from here on.
+pub(crate) fn performer_of(
+    music: Composition,
+    changes: &[(SampleTime, impl Into<Change> + Copy)],
+    quality: Quality,
+) -> Performer {
+    Performer::resume(music, Rate::CLOCK, quality, |music| direct(music, changes))
+}
+
+/// The same after it has played up to a moment.
+pub(crate) fn play_until(
+    mut performer: Performer,
+    changes: &[(SampleTime, impl Into<Change> + Copy)],
+    time: SampleTime,
+) -> Performer {
+    while performer.time() < time {
+        play_block(&mut performer, changes);
+    }
+    performer
+}
+
+/// A performer that was driven directly from the start to this moment.
+pub(crate) fn performer_at(
+    controls: Controls,
+    changes: &[(SampleTime, impl Into<Change> + Copy)],
+    time: SampleTime,
+) -> Performer {
+    let beginning = Composition::new(SEED, controls);
+    let performer = performer_of(beginning, changes, Quality::Live);
+    play_until(performer, changes, time)
 }

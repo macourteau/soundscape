@@ -24,16 +24,21 @@ Instruments, scenes, effects, ways to generate notes, drum patterns, and anythin
 
 ## Where to change what
 
-Everything is in `crates/engine/src`.
+What is played, and by which instrument, is in `crates/engine/src`. What happens to the sound of the instruments is in `crates/sound/src`, as a graph of nodes of the audio engine [Tonemill](https://github.com/tonemill-dev/tonemill).
 
 | To change | Look in |
 | --- | --- |
-| Levels, reverb, echo and the instruments of a scene | `scenes/values.rs` |
-| An instrument: partials, envelope, filter, sends, width | the file of its element in `instruments/` (`pads.rs`, `bells.rs`, …), `instruments/piano/`, `instruments/electric_piano.rs` |
-| Low cuts, moving bands, room for the leads, reverb and echo settings, saturation, limiter | `mixer/wiring.rs`, one table |
-| The compressor on the whole mix | `mixer/glue.rs`, with its settings in `mixer/wiring.rs` |
-| How an effect works | `effects/` |
-| Drum patterns, harmony, melodies, how often something plays | `composer/` |
+| Levels, reverb, echo and the instruments of a scene | `engine/src/scenes/values.rs` |
+| An instrument: partials, envelope, filter, sends, width | the file of its element in `engine/src/instruments/` (`pads.rs`, `bells.rs`, …), `piano/` and `electric_piano.rs` there |
+| Drum patterns, harmony, melodies, how often something plays | `engine/src/composer/` |
+| Low cuts, moving bands, room for the leads | `sound/src/bands.rs` |
+| Echoes and the reverb | `sound/src/echoes.rs`, `sound/src/reverb.rs` |
+| How much an instrument sends to them | `sound/src/sends.rs` |
+| The compressor on the whole mix, saturation, limiter | `sound/src/master.rs` |
+| What leads where | `sound/src/graph.rs` |
+| How an effect works | Tonemill |
+
+The folders `effects` and `mixer` in `crates/engine/src` are left from an earlier way to make the sound, and most of what is in them is not heard. The graph still takes how levels, sends and echoes follow the controls from `mixer`.
 
 Instruments and settings are plain tables of numbers in units you know: hertz, seconds, and gains from 0 to 1 or in decibels.
 
@@ -64,7 +69,7 @@ Faster or tidier code should sound as before. Three programs compare two checkou
 
 ### Digests
 
-They compare every sample, for changes that leave the arithmetic as it is.
+They compare every event and every sample, for changes to the composer and the instruments that leave the arithmetic as it is. They play through the engine's own mixer and not through the graph, so for a change in `crates/sound` use the [same-sound tool](#same-sound), which says `exact` where no sample differs.
 
 ```sh
 mkdir -p out
@@ -79,7 +84,7 @@ The last command says whether events and sound are the same. If not, it names th
 
 ### Same sound
 
-This one is for changes of the arithmetic, which round differently. It says whether the difference stays 30 dB below the sound everywhere. Its [README](../tools/same-sound/README.md) tells how to run it, and what it misses. The events still have to be the same: the first line of the digests says so.
+This one renders with the command line, so it hears what a listener does. It is for changes of the graph, and for changes of the arithmetic, which round differently. It says whether the difference stays 30 dB below the sound everywhere. Its [README](../tools/same-sound/README.md) tells how to run it, and what it misses. The events still have to be the same: the first line of the digests says so.
 
 ### Speed
 
@@ -106,10 +111,8 @@ If a test fails after a deliberate change, first find out what it protects. Its 
 Random pieces are searched for the faults listed above. `cargo test` runs a few of them. The long search takes as many minutes as you give it. For each kind of fault and instrument it prints the worst case and a command that renders it:
 
 ```sh
-SOUNDSCAPE_FUZZ_MINUTES=5 cargo test -p soundscape-sound --lib long_fuzz_of_the_engine -- --ignored --nocapture
+SOUNDSCAPE_FUZZ_MINUTES=5 cargo test -p soundscape-sound --lib long_fuzz -- --ignored --nocapture
 ```
-
-`long_fuzz_of_the_graph` does the same for the graph that will take the place of the engine. The commands that it prints have the option `--through graph`, with which the command line plays through it.
 
 `cargo test` runs short forms of the longest comparisons, with a few scenes instead of all. After a change to the glue, the levels or the way instruments come and go, run the long ones as well. They take some minutes:
 

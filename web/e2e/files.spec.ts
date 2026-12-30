@@ -27,12 +27,35 @@ function loudest(samples: Float32Array): number {
   return samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0);
 }
 
-/** Whether a part is found anywhere in the whole, sample by sample. Both have two channels. */
+/**
+ * Whether a part is found anywhere in the whole, without a gap or anything twice. Both have two
+ * channels.
+ *
+ * What is saved later is computed with more care than what is recorded, above all the reverb. So
+ * they only have to be alike in every fifth of a second, which sounds from other moments are not:
+ * those differ by twice their power.
+ */
 function holds(whole: Float32Array, part: Float32Array): boolean {
+  const window = 2 * 9_600;
+  // An odd number of frames, which no wave repeats after.
+  const stride = 2 * 13;
+  const windows: [start: number, power: number][] = [];
+  for (let start = 0; start + window <= part.length; start += window) {
+    let power = 0;
+    for (let i = start; i < start + window; i += stride) power += (part[i] ?? NaN) ** 2;
+    windows.push([start, power]);
+  }
+  const isAlike = (place: number) =>
+    windows.every(([start, power]) => {
+      let difference = 0;
+      for (let i = start; i < start + window; i += stride) {
+        difference += ((part[i] ?? NaN) - (whole[place + i] ?? NaN)) ** 2;
+        if (difference > 0.5 * power) return false;
+      }
+      return true;
+    });
   for (let place = 0; place + part.length <= whole.length; place += 2) {
-    const isSame = (sample: number, index: number) =>
-      Math.abs(sample - (whole[place + index] ?? NaN)) < 1e-6;
-    if (part.every(isSame)) return true;
+    if (isAlike(place)) return true;
   }
   return false;
 }

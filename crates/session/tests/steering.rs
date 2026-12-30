@@ -3,7 +3,8 @@
 mod common;
 
 use common::{
-    FADED, Host, SECOND, SEED, UNCHANGED, brightness, engine_at, level, seconds, sparse, tempo,
+    FADED, Host, SECOND, SEED, UNCHANGED, brightness, level, music_at, seconds, set_at, sparse,
+    tempo,
 };
 use soundscape_engine::{
     element::Element,
@@ -46,22 +47,20 @@ fn back() -> [ControlChange; 2] {
 }
 
 fn glide(second: u64, changes: [ControlChange; 2]) -> Changes {
-    changes
-        .map(|c| (seconds(second), Change::Glide(c)))
-        .to_vec()
+    changes.map(|c| (set_at(second), Change::Glide(c))).to_vec()
 }
 
 fn at_once(second: u64, changes: [ControlChange; 2]) -> Changes {
-    changes.map(|c| (seconds(second), Change::Set(c))).to_vec()
+    changes.map(|c| (set_at(second), Change::Set(c))).to_vec()
 }
 
 fn course(second: u64, course: Course) -> Changes {
-    vec![(seconds(second), Change::Course(course))]
+    vec![(set_at(second), Change::Course(course))]
 }
 
 fn moment(changes: &Changes, second: u64) -> Moment {
-    let engine = engine_at(sparse(), changes, seconds(second));
-    engine.moment().expect("the music has begun")
+    let music = music_at(sparse(), changes, set_at(second));
+    music.moment().expect("the music has begun")
 }
 
 fn scene(host: &Host) -> (String, bool) {
@@ -186,7 +185,7 @@ fn seek_into_a_scene_change_goes_on_with_it() {
         sought(host, 14, choice)
     };
     let with_tempo =
-        |second| [glide(10, mine()), vec![(seconds(second), tempo(90).into())]].concat();
+        |second| [glide(10, mine()), vec![(set_at(second), tempo(90).into())]].concat();
     let cases = vec![
         (seek(SeekChoice::ReplayChanges), with_tempo(20)),
         (seek(SeekChoice::KeepCurrent), with_tempo(14)),
@@ -248,7 +247,7 @@ fn scene_changed_and_cancelled_while_paused_leaves_nothing_behind() {
     assert_eq!(scene(&host), ("Mine".to_owned(), true));
     host.tell(Command::CancelSceneChange);
     assert_eq!(scene(&host), (SPARSE.to_owned(), false));
-    host.assert_sounds_like(sparse(), &[(seconds(10), tempo(90))], 3);
+    host.assert_sounds_like(sparse(), &[(set_at(10), tempo(90))], 3);
     assert_eq!(marks(&host), [(0, SPARSE.to_owned())]);
 }
 
@@ -344,7 +343,7 @@ fn staying_is_replayed_kept_or_undone_after_a_seek() {
     let (host, moment) = while_staying();
     assert_eq!(temperature(&host).now.thousandths(), 60);
     let quarter = 15 * 60;
-    assert_eq!(temperature(&host).holds_until, Some(seconds(10 + quarter)));
+    assert_eq!(temperature(&host).holds_until, Some(set_at(10 + quarter)));
     let stay = Course::Stay(moment);
 
     let mut replayed = sought(host, 5, SeekChoice::ReplayChanges);
@@ -352,21 +351,18 @@ fn staying_is_replayed_kept_or_undone_after_a_seek() {
     replayed.assert_sounds_like(sparse(), &course(10, stay), 3);
     assert_eq!(
         temperature(&replayed).holds_until,
-        Some(seconds(10 + quarter))
+        Some(set_at(10 + quarter))
     );
 
     // Doing it during the replay takes the place of doing it at 10 seconds.
     let mut earlier = sought(while_staying().0, 5, SeekChoice::ReplayChanges);
     earlier.tell(Command::StayLikeThis);
     earlier.play(3);
-    assert_eq!(
-        temperature(&earlier).holds_until,
-        Some(seconds(9 + quarter))
-    );
+    assert_eq!(temperature(&earlier).holds_until, Some(set_at(9 + quarter)));
 
     // It stays near the same moment, for as long as if that was the present one.
     let mut kept = sought(while_staying().0, 5, SeekChoice::KeepCurrent);
-    assert_eq!(temperature(&kept).holds_until, Some(seconds(5 + quarter)));
+    assert_eq!(temperature(&kept).holds_until, Some(set_at(5 + quarter)));
     kept.assert_sounds_like(sparse(), &course(5, stay), 3);
 
     let mut restored = sought(while_staying().0, 5, SeekChoice::RestoreEarlier);
@@ -377,10 +373,7 @@ fn staying_is_replayed_kept_or_undone_after_a_seek() {
     let mut within = while_staying().0;
     within.seek(14);
     within.play(FADED);
-    assert_eq!(
-        temperature(&within).holds_until,
-        Some(seconds(10 + quarter))
-    );
+    assert_eq!(temperature(&within).holds_until, Some(set_at(10 + quarter)));
     within.assert_sounds_like(sparse(), &course(10, stay), 3);
 }
 
@@ -461,10 +454,7 @@ fn opened_timeline_goes_on_with_its_scene_and_with_staying() {
     let mut opened = host.reopen();
     assert_eq!(opened.session.time(), seconds(60));
     assert_eq!(scene(&opened), ("Mine".to_owned(), true));
-    assert_eq!(
-        temperature(&opened).holds_until,
-        Some(seconds(53 + 15 * 60))
-    );
+    assert_eq!(temperature(&opened).holds_until, Some(set_at(53 + 15 * 60)));
     assert_eq!(
         marks(&opened),
         [(0, SPARSE.to_owned()), (50, "Mine".to_owned())]

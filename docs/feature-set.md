@@ -30,7 +30,7 @@ The default sound is mostly texture, with a loose pulse, a slow steady bass, bel
 | Muted percussion | Low thuds and kicks, some without a clear pitch, taps, brushed strokes and very muted hats, which sometimes feed the echoes. Rarely a crash or a reverse crash at a very low level. No crisp highs | Off |
 | Rain, surf, gongs | Textures and rare low strikes | Later version |
 
-Effects: a dark reverb, echoes timed to the beat (one of them leans gently to the left and right in turn, and a long one sometimes repeats a single phrase 1, 2 or 4 bars later), a glue that lowers everything a little while the whole is loud, so that the sounds move together, gentle saturation, and a limiter as a safety net.
+Effects: a dark reverb, echoes timed to the beat (one of them leans gently to the left and right in turn, and a long one sometimes repeats a single phrase 1, 2 or 4 bars later, some phrases more faintly than others), a glue that lowers everything a little while the whole is loud, so that the sounds move together, gentle saturation, and a limiter as a safety net.
 
 ## Musical behaviour
 

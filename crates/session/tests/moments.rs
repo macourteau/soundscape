@@ -11,7 +11,6 @@ use soundscape_engine::{
     echo::LongEcho,
     element::Element,
     event::{Event, TimedEvent},
-    mixer::BusId,
     scenes::Scene,
     time::SampleTime,
 };
@@ -71,27 +70,34 @@ fn every_moment_comes_back_with_the_same_music() {
     for block in chosen.into_iter().chain(others) {
         let from = SampleTime(block as u64 * 128);
         let to = from + seconds(COMPARED as u64).0;
-        let (mut engine, log) = host.session.approach(from).finish();
-        assert_eq!(engine.time(), from);
+        let mut approach = host.session.approach(from);
+        let mut silent = 0;
+        while !approach.has_arrived() {
+            approach.step();
+            silent += 1;
+        }
+        // What the long echo repeats there was played 16 seconds before. A silent run as short as
+        // for everything else would miss it.
+        assert!(
+            block != chosen[1] || silent > 16 * SECOND,
+            "{silent} blocks"
+        );
+        let arrival = approach.finish();
+        let mut performer = arrival.performer.expect("something comes before it");
+        assert_eq!((performer.time(), arrival.music.time()), (from, from));
         if chosen.contains(&block) {
-            let in_force = engine.playing().events(from);
+            let in_force = arrival.music.playing().events(from);
             let morphs = |event: &Event| matches!(event, Event::Instrument { gradual: true, .. });
             let repeats = |event: &Event| matches!(event, Event::LongEcho(LongEcho::Opens { .. }));
             assert!(has(&in_force, morphs) && has(&in_force, repeats));
         }
 
-        let (mut again, mut heard, mut repeats) = (Vec::new(), Vec::new(), 0.0_f32);
-        while engine.time() < to {
-            play(&mut engine, &log);
-            again.extend_from_slice(engine.events());
-            heard.push(engine.output().clone());
-            if heard.len() <= 5 * SECOND {
-                repeats = repeats.max(engine.stem(BusId::LongEcho).peak());
-            }
+        let (mut again, mut heard) = (Vec::new(), Vec::new());
+        while performer.time() < to {
+            play(&mut performer, &arrival.changes);
+            again.extend_from_slice(performer.events());
+            heard.push(performer.output().clone());
         }
-        // What the long echo repeats here was played 16 seconds before. A silent run as short as for
-        // everything else would miss it.
-        assert!(block != chosen[1] || repeats > 5e-3, "{repeats}");
         let first = events.iter().filter(|e| (from..to).contains(&e.time));
         assert!(again.iter().eq(first), "events from {from:?}");
         let before = &sound[block..block + COMPARED * SECOND];

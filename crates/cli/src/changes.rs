@@ -103,14 +103,13 @@ fn log(steps: &[Step], seed: u32, scene: Scene) -> Result<Vec<LoggedChange>> {
         eprintln!("Playing up to {} to see what the changes do", last.at);
         let mut session = Session::new(seed, scene.controls(), None, false);
         for step in &steps[..played] {
-            while session.time() < step.start() {
+            while session.composition().time() < step.start() {
                 session.render();
             }
             let done = session.execute(step.command.clone());
             done.with_context(|| step.name())?;
         }
-        session.render();
-        changes = session.replay().changes;
+        changes = session.replay_ahead().changes;
     }
     changes.extend(
         steps[played..]
