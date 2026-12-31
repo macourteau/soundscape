@@ -69,12 +69,9 @@ impl WhiteNoise {
         noise
     }
 
-    pub(crate) const fn rate(&self) -> Rate {
-        self.rate
-    }
-
     /// How strong the noise is at a frequency, next to noise at the rate of the clock.
-    pub(crate) fn strength(&self, hertz: f64) -> f64 {
+    #[cfg(test)]
+    fn strength(&self, hertz: f64) -> f64 {
         if self.rate.is_clock() {
             return 1.0;
         }

@@ -240,7 +240,8 @@ impl Host {
         }
         let difference = 10.0 * (powers[0] / powers[1]).log10();
         println!("{difference:+.2} dB in {for_seconds} s after {now:?}");
-        assert!(difference.abs() < 1.0, "{difference} dB");
+        // The drone began again, and swells in its own way.
+        assert!(difference.abs() < 1.5, "{difference} dB");
         self.assert_logged(changes);
     }
 

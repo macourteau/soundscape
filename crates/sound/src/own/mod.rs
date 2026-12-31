@@ -83,7 +83,14 @@ impl NodeType for OwnInstrument {
     }
 
     fn read(&self, settings: &Values) -> Result<InstrumentId, NodeError> {
-        Ok(InstrumentId::ALL[settings.get(INSTRUMENT)? as usize])
+        let id = InstrumentId::ALL[settings.get(INSTRUMENT)? as usize];
+        if id.build().is_none() {
+            return Err(NodeError::refused(
+                INSTRUMENT,
+                format!("another node plays {id:?}"),
+            ));
+        }
+        Ok(id)
     }
 
     fn describe(&self, id: &InstrumentId, _: &Session) -> Result<NodeDescription, NodeError> {
@@ -233,7 +240,7 @@ impl State {
     fn new(id: InstrumentId, shared: &OwnInstrument) -> Self {
         Self {
             element: id.definition().element,
-            instrument: LiveInstrument::new(id),
+            instrument: LiveInstrument::new(id).expect("settings name no others"),
             music: Music {
                 rate: shared.clock.rate(),
                 chance: shared.chance,

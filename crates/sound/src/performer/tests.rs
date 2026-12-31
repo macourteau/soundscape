@@ -10,7 +10,7 @@ use soundscape_engine::{
     audio::{BLOCK, Gain, SAMPLE_RATE},
     echo::{LongEcho, ShortEcho},
     element::{Element, PerElement},
-    event::Event,
+    event::{Event, Note},
     instruments::{InstrumentId, InstrumentSet},
     mixer::{Smooth, room},
     scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
@@ -26,10 +26,10 @@ use tonemill::{
 use super::*;
 use crate::{
     arrangement,
-    direct::{Direct, difference},
+    direct::{Direct, difference, own},
     own::{self, GIVES_WAY},
     player::MOST_FAULTS,
-    stage::{Double, quality},
+    stage::{Role, doubles, quality},
 };
 
 /// Blocks in a second.
@@ -119,18 +119,19 @@ struct Seen {
 struct Heard {
     /// The node has this place among all that were made.
     node: usize,
-    /// What the node was at the end of the control step.
-    instrument: InstrumentId,
+    /// What the node was at the end of the control step, if it is an own one.
+    instrument: Option<InstrumentId>,
     sample: u64,
     action: NoteAction,
 }
 
 /// Takes the place of an instrument and makes no sound, so that hours take no time. It writes down
-/// its notes.
+/// its notes, if they are those of the composer.
 struct Listens {
     node: usize,
-    instrument: InstrumentId,
-    into: Place<u32>,
+    role: Role,
+    instrument: Option<InstrumentId>,
+    into: Option<Place<u32>>,
     output: Place<AudioOutput>,
     heard: Arc<Mutex<Vec<Heard>>>,
     /// Gives something that is no sound instead.
@@ -139,12 +140,16 @@ struct Listens {
 
 impl Node<f32> for Listens {
     fn begin_step(&mut self, controls: &tonemill::node::Controls<'_, f32>) {
-        self.instrument = InstrumentId::ALL[controls.parameter(self.into).now as usize];
+        let into = self.into.map(|into| controls.parameter(into).now as usize);
+        self.instrument = into.map(|into| InstrumentId::ALL[into]);
     }
 
     fn compute(&mut self, stretch: &mut Stretch<'_, f32>) {
         let notes = stretch.notes().iter();
-        let notes = notes.filter(|event| !matches!(event.action, NoteAction::Chord { .. }));
+        let notes = notes.filter(|event| {
+            let is_chord = matches!(event.action, NoteAction::Chord { .. });
+            !is_chord && !matches!(self.role, Role::Noise(_))
+        });
         let mut heard = self.heard.lock().expect("no other test uses it");
         heard.extend(notes.map(|event| Heard {
             node: self.node,
@@ -178,17 +183,21 @@ fn silent(music: Composition, hertz: u32, is_broken: bool) -> (Performer, Arc<Mu
     let heard = Arc::default();
     let types = |own| {
         let (heard, nodes) = (Arc::clone(&heard), AtomicUsize::new(0));
-        let make = move |instrument, start: &Start<'_>| {
+        let nodes = Arc::new(nodes);
+        doubles(own, move |role, start: &Start<'_>| {
             Ok(Listens {
                 node: nodes.fetch_add(1, Ordering::Relaxed),
-                instrument,
-                into: start.place(own::INTO)?,
+                instrument: None,
+                into: match role {
+                    Role::Own(_) => Some(start.place(own::INTO)?),
+                    _ => None,
+                },
+                role,
                 output: start.place(own::OUT)?,
                 heard: Arc::clone(&heard),
                 is_broken,
             })
-        };
-        graph::types(Double { own, make })
+        })
     };
     (
         Performer::with_types(music, rate(hertz), &[], types, quality(rate(hertz)), |_| {}),
@@ -265,25 +274,39 @@ fn assert_heard(events: &[TimedEvent], heard: &[Heard], clock: Clock) {
                     handed_over[element].push(timed.time);
                 }
             }
+            // Noise has no notes, and tuned noise plays those of the chord.
+            Event::NoteOn(Note { element, .. }) | Event::NoteOff { element, .. }
+                if matches!(element, Element::Noise | Element::TunedNoise) => {}
             Event::NoteOn(note) => {
                 let start = starts.get(&u64::from(note.id.0));
                 let start = start.unwrap_or_else(|| panic!("{clock:?}: nobody hears {note:?}"));
                 assert_eq!(start.sample, sample, "{clock:?}: {note:?}");
-                assert_eq!(start.action, arrangement::start(note), "{clock:?}");
+                let expected = arrangement::start(note);
+                let pitch = |action| match action {
+                    NoteAction::Start { pitch, .. } => Some(pitch),
+                    _ => None,
+                };
+                assert_eq!(pitch(start.action), pitch(expected), "{clock:?}");
+                // Nodes of Tonemill need another velocity.
+                if start.instrument.is_some() {
+                    assert_eq!(start.action, expected, "{clock:?}");
+                }
                 // A node knows what it is at the end of the step, and may begin to turn before.
                 let end = (sample + 1).next_multiple_of(STEP as u64);
                 let later = events[index..].iter();
                 let turns = later
                     .take_while(|timed| clock.sample(timed.time) < end)
-                    .any(|timed| {
-                        let turn = Event::Instrument {
-                            element: note.element,
-                            instrument: start.instrument,
+                    .any(|timed| match timed.event {
+                        Event::Instrument {
+                            element,
+                            instrument,
                             gradual: true,
-                        };
-                        timed.event == turn
+                        } => element == note.element && start.instrument == Some(instrument),
+                        _ => false,
                     });
-                let is_right = turns || current[note.element] == Some(start.instrument);
+                let is_right = turns
+                    || start.instrument.is_none()
+                    || current[note.element] == start.instrument;
                 assert!(is_right, "{clock:?}: {note:?} in {start:?}");
                 began.insert(note.id, (timed.time, start.node));
                 played += 1;
@@ -375,20 +398,28 @@ fn instruments_come_and_go_without_faults() {
     }
 }
 
-/// Every element with one instrument, so that none changes.
+/// The first instrument of an element that is Soundscape's own, if it has one.
+fn first_own(element: Element) -> Option<InstrumentId> {
+    own().find(|id| id.definition().element == element)
+}
+
+/// Every element with one instrument, so that none changes. It is an own one if there is any.
 fn unchanging() -> Controls {
     let mut controls = Scene::Pulse.controls();
     for element in Element::ALL {
-        controls.instruments[element] = every(element).take(1).collect();
+        let id = first_own(element).or_else(|| every(element).next());
+        controls.instruments[element] = id.into_iter().collect();
     }
     controls
 }
 
 /// Goes on with music from where it is, once with a performer and once without a graph, and returns
-/// how far the sounds of all tracks are apart in each second. The first one is left out, as the
-/// output of a core fades in.
+/// how far the sounds of the tracks with own instruments are apart in each second in which they play.
+/// The first one is left out, as the output of a core fades in.
 fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
-    let taps = Element::ALL.map(Tap::Tracks);
+    let elements = Element::ALL.into_iter();
+    let elements = elements.filter(|&element| first_own(element).is_some());
+    let taps: Vec<_> = elements.map(Tap::Tracks).collect();
     let mut performer = Performer::with_types(
         music.clone(),
         rate(hertz),
@@ -421,17 +452,22 @@ fn differences(music: &Composition, hertz: u32, seconds: usize) -> Vec<f64> {
         side.drain(..late);
     }
     let expected = heard(seconds * SECOND, &mut || without.render());
-    let each = (1..seconds).map(|second| {
+    let each = (1..seconds).filter_map(|second| {
         let part = |sound: &[Vec<f32>; 2]| {
             let [start, end] = [second, second + 1].map(|second| second * hertz as usize);
             sound.each_ref().map(|side| side[start..end].to_vec())
         };
-        difference(&part(&sound), &part(&expected))
+        let expected = part(&expected);
+        let plays = expected.iter().flatten().any(|sample| sample.abs() > 0.003);
+        plays.then(|| difference(&part(&sound), &expected))
     });
-    each.collect()
+    let each: Vec<_> = each.collect();
+    assert!(each.len() > seconds / 2, "{} seconds of sound", each.len());
+    each
 }
 
-/// Plays music in which every element has one instrument, which may turn into another one.
+/// Plays music in which every element has one instrument, which may turn into another one. Only own
+/// instruments are heard.
 struct Without {
     music: Composition,
     clock: Clock,
@@ -485,8 +521,10 @@ impl Without {
             match timed.event {
                 Event::Instrument { gradual: true, .. } => {}
                 Event::Instrument { instrument, .. } => {
-                    self.instruments
-                        .push(Direct::new(instrument, clock, chance));
+                    if own().any(|id| id == instrument) {
+                        self.instruments
+                            .push(Direct::new(instrument, clock, chance));
+                    }
                 }
                 // A node knows only the tick that is nearest to the sample.
                 _ => {
@@ -539,11 +577,11 @@ fn instruments_follow_brightness_and_tempo_as_they_do_without_a_graph() {
 
 #[test]
 fn instruments_that_turn_into_others_go_on_from_where_they_are() {
-    for element in [Element::Pads, Element::Drone, Element::Bells] {
+    for element in [Element::Bells, Element::Leads] {
         let mut controls = unchanging();
         controls.temperature = amount(1000);
-        let id = every(element).next().expect("the element has one");
-        let into = every(element).find(|&other| other != id && id.resembles(other));
+        let id = first_own(element).expect("the element has one");
+        let into = own().find(|&other| other != id && id.resembles(other));
         controls.instruments[element] = [Some(id), into].into_iter().flatten().collect();
 
         let mut music = Composition::new(3, controls);

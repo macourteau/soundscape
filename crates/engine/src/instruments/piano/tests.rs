@@ -536,7 +536,7 @@ fn sound_is_the_same_at_every_rate() {
 #[test]
 fn stretched_tuning_goes_with_chords_that_are_tuned_exactly() {
     let pads = InstrumentId::ALL.into_iter();
-    let pads = pads.filter(|id| id.definition().element == Element::Pads);
+    let pads = pads.filter(|id| id.definition().element == Element::Pads && id.build().is_some());
     let echoes = [
         (60, ShortEcho::Steady),
         (60, ShortEcho::PingPong),

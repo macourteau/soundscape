@@ -20,7 +20,7 @@ use tonemill::{
 use super::*;
 use crate::{
     arrangement,
-    direct::{Direct, difference},
+    direct::{Direct, difference, own},
     player::STEP,
 };
 
@@ -296,15 +296,14 @@ fn rate(hertz: u32) -> Rate {
 
 /// Another instrument that it can turn into.
 fn partner(id: InstrumentId) -> Option<InstrumentId> {
-    let mut every = InstrumentId::ALL.into_iter();
-    every.find(|&other| other != id && id.resembles(other))
+    own().find(|&other| other != id && id.resembles(other))
 }
 
 #[test]
 fn instruments_sound_as_they_do_without_a_graph() {
     // Control steps are shorter than a block at the last rate, and longer at the two before.
     for hertz in [48_000, 44_100, 8_000, 192_000] {
-        for id in InstrumentId::ALL {
+        for id in own() {
             let apart = Take::of(id, rate(hertz)).difference();
             let least = if hertz == 48_000 { -140.0 } else { -90.0 };
             assert!(apart < least, "{id:?} at {hertz} Hz: {apart:.1} dB");
@@ -317,7 +316,7 @@ fn instruments_sound_as_they_do_without_a_graph() {
 #[test]
 fn instruments_turn_into_others_as_they_do_without_a_graph() {
     for hertz in [48_000, 44_100, 8_000] {
-        for id in InstrumentId::ALL {
+        for id in own() {
             let Some(into) = partner(id) else {
                 continue;
             };
@@ -330,8 +329,27 @@ fn instruments_turn_into_others_as_they_do_without_a_graph() {
 }
 
 #[test]
+fn settings_name_no_instrument_that_another_node_plays() {
+    let node_type = Take::of(InstrumentId::Velvet, Rate::CLOCK).node_type();
+    let graph = |id| {
+        let node = NodeSpec::new(NAME).with_setting(INSTRUMENT, number_of(id));
+        let mut graph = Graph::default();
+        graph.nodes.insert(NODE, node);
+        graph
+    };
+    let is_taken = |id| {
+        let mut types = Registry::new();
+        types.insert(node_type).expect("the only type");
+        let session = Session::new(node_type.clock.sample_rate());
+        Core::<f32>::new(session, types).start(&graph(id)).is_ok()
+    };
+    assert!(is_taken(InstrumentId::Velvet));
+    assert!(!is_taken(InstrumentId::Sub));
+}
+
+#[test]
 fn nothing_allocates() {
-    for id in InstrumentId::ALL {
+    for id in own() {
         for hertz in [48_000, 8_000] {
             let mut take = Take::of(id, rate(hertz));
             take.turns = partner(id).map(|into| (into, SampleTime(BEGINS.0 - MORPH / 2)));
@@ -346,7 +364,7 @@ fn nothing_allocates() {
 
 #[test]
 fn note_that_gives_way_falls_faster_than_a_released_one() {
-    let take = Take::of(InstrumentId::Sub, Rate::CLOCK);
+    let take = Take::of(InstrumentId::Velvet, Rate::CLOCK);
     let [gives_way, released] = [GIVES_WAY, Amount::HALF].map(|velocity| {
         let mut state = State::new(take.id, &take.node_type());
         let mut last = StereoBlock::SILENCE;
@@ -385,7 +403,7 @@ fn note_that_gives_way_falls_faster_than_a_released_one() {
 
 #[test]
 fn state_goes_on_after_it_was_stored() {
-    for id in InstrumentId::ALL {
+    for id in own() {
         let take = Take::of(id, Rate::CLOCK);
         let turn = partner(id).map_or(Turn::none(id), |into| Turn {
             from: id,

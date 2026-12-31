@@ -4,15 +4,18 @@ mod common;
 
 use common::{
     FADED, Host, SECOND, UNCHANGED, brightness, level, music_at, performer_at, performer_of,
-    play_block, play_until, seconds, set_at, sparse, tempo,
+    play_block, play_until, power, seconds, set_at, sparse, tempo,
 };
 use soundscape_engine::{
+    Composition,
     audio::{BLOCK, Gain, StereoBlock},
     element::Element,
-    scenes::{Change, ControlChange},
+    event::{Event, TimedEvent},
+    instruments::MORPH,
+    scenes::{Change, ControlChange, Scene},
     time::SampleTime,
 };
-use soundscape_session::{Command, CommandError, Offer, SeekChoice, Update, Work};
+use soundscape_session::{Command, CommandError, Offer, SeekChoice, Session, Update, Work};
 use soundscape_sound::Quality;
 
 const DRONE_OFF: u16 = 0;
@@ -629,4 +632,51 @@ fn work_is_done_in_small_steps() {
     }
     assert!(steps >= 6 * SECOND, "{steps} steps");
     assert!(!host.session.has_work());
+}
+
+/// The power of an element that plays alone, for a minute from the middle of its first morph on: when
+/// playback gets there, and after a seek to that moment.
+fn powers_in_a_morph(seed: u32, only: Element) -> [f64; 2] {
+    const COMPARED: usize = 60;
+    let mut controls = Scene::Everyday.controls();
+    controls.temperature = 1000.try_into().expect("a valid amount");
+    for element in Element::ALL.into_iter().filter(|element| *element != only) {
+        controls.apply(level(element, 0)).expect("a valid change");
+    }
+    let mut music = Composition::new(seed, controls);
+    let is_morph = |timed: &&TimedEvent| matches!(timed.event, Event::Instrument { element, gradual: true, .. } if element == only);
+    let begins = loop {
+        if let Some(morph) = music.write().events.iter().find(is_morph) {
+            break morph.time;
+        }
+    };
+    let middle = (begins + MORPH / 2).0 / seconds(1).0;
+    let mut host = Host::of(Session::new(seed, controls, None, true));
+    host.play(middle as usize + FADED);
+    let before = power(&host.play(COMPARED));
+    host.seek(middle);
+    host.work();
+    host.play(FADED);
+    [before, power(&host.play(COMPARED))]
+}
+
+/// Each piece begins its notes again and swells in its own way, so one alone says little.
+fn check_seeks_into_morphs(only: Element) {
+    let pieces = [3, 4, 5].map(|seed| {
+        let [before, after] = powers_in_a_morph(seed, only);
+        10.0 * (after / before).log10()
+    });
+    let louder = pieces.iter().sum::<f64>() / 3.0;
+    println!("{only:?}: {louder:+.2} dB, {pieces:+.2?}");
+    assert!(louder.abs() < 1.0, "{only:?}: {louder:+.2} dB, {pieces:?}");
+}
+
+#[test]
+fn a_drone_is_as_loud_after_a_seek_into_a_morph() {
+    check_seeks_into_morphs(Element::Drone);
+}
+
+#[test]
+fn pads_are_as_loud_after_a_seek_into_a_morph() {
+    check_seeks_into_morphs(Element::Pads);
 }

@@ -24,12 +24,6 @@ impl Pitch {
     pub const fn class(self) -> PitchClass {
         PitchClass(self.0 % 12)
     }
-
-    /// The pitch that is nearest to a frequency. No tuning may be half a semitone or more away from
-    /// equal temperament.
-    pub(crate) fn nearest(hertz: f64) -> Self {
-        Self((69.0 + 12.0 * (hertz / 440.0).log2()).round() as u8)
-    }
 }
 
 /// A note name without its octave: 0 is C, 11 is B.

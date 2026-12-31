@@ -108,18 +108,19 @@ impl Default for Tuned {
 }
 
 impl LiveInstrument {
-    /// A silent instrument, which has to be [tuned](Self::tune) before it plays.
+    /// A silent instrument, which has to be [tuned](Self::tune) before it plays. None if its method is
+    /// [not in this crate](InstrumentId::build).
     ///
     /// The first one computes what all instruments share, which allocates memory. Nothing else here
     /// does.
     #[must_use]
-    pub fn new(id: InstrumentId) -> Self {
+    pub fn new(id: InstrumentId) -> Option<Self> {
         LazyLock::force(&WAVES);
-        Self {
-            instrument: id.build(),
+        Some(Self {
+            instrument: id.build()?,
             accent: Glide::default(),
             tuned: Tuned::default(),
-        }
+        })
     }
 
     /// Lets the settings drift to where they are at a moment, for every block that it plays. `turn`
@@ -134,13 +135,6 @@ impl LiveInstrument {
             stretch: Some(stretch),
             profile: turn(time).profile(chance, time),
         };
-    }
-
-    /// The settings that the next note gets.
-    #[cfg(test)]
-    #[must_use]
-    const fn profile(&self) -> &Profile {
-        &self.tuned.profile
     }
 
     /// Starts a note on the next sample rendered. `brightness` is the listener's control.
@@ -214,12 +208,7 @@ mod tests {
     fn settings_drift_slowly_between_their_limits() {
         let settings = |id: InstrumentId| -> Vec<Profile> {
             let chance = Chance::new(1);
-            let mut instrument = LiveInstrument::new(id);
-            let profile = |second| {
-                let now = SampleTime(seconds(second));
-                instrument.tune(chance, now, |_| Turn::none(id));
-                *instrument.profile()
-            };
+            let profile = |second| Turn::none(id).profile(chance, SampleTime(seconds(second)));
             (0..3600).map(profile).collect()
         };
         let check = |settings: &[f32], limits: Range<f32>| {
@@ -232,7 +221,7 @@ mod tests {
             assert!(fastest.fold(0.0, f32::max) < width * 0.025);
         };
         let noise = settings(InstrumentId::Brown).into_iter();
-        check(&noise.map(|p| p.slope).collect::<Vec<_>>(), 0.65..1.05);
+        check(&noise.map(|p| p.slope).collect::<Vec<_>>(), 0.5..0.93);
         let bass = settings(InstrumentId::Round);
         let longer = |limit: f32| limit.exp2();
         let releases: Vec<_> = bass.iter().map(|p| p.release).collect();

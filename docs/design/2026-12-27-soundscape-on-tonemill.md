@@ -21,7 +21,7 @@
 
 The move goes in small steps, each compared with the sound before it. Comparing is the way to find mistakes. A difference that has a known cause and sounds at least as good may stay.
 
-Soundscape's own instruments become one node type around the code they have today, so graph and mixer can move first. In a trial, all 59 gave the same samples as nodes as they do directly. They are exchanged for Tonemill's afterwards, a group at a time, until none is left. The held sounds (noise, tuned noise, drones, pads and most basses) move to Tonemill with the code they have today, as three nodes that anybody can use. The others get values for nodes that Tonemill has. A group goes live when the owner likes it at least as much.
+Soundscape's own instruments become one node type around the code they have today, so graph and mixer can move first. In a trial, all 59 gave the same samples as nodes as they do directly. They are exchanged for Tonemill's afterwards, a group at a time, until none is left. The held sounds (noise, tuned noise, drones, pads and most basses) move to Tonemill as three nodes that anybody can use, written from the code they have today. The performer derives the values of these nodes from the profile of the instrument, so its slow drift and its turn into another one go the same way. The others get values for nodes that Tonemill has. A group goes live when the owner likes it at least as much.
 
 **Composer.** It writes events in blocks of 128 ticks and knows nothing of nodes. Its state is small, about 0.6 KB in the trial against 1.1 MB for that of the whole engine.
 
@@ -152,7 +152,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | The page keeps its speed, and may grow in size | A limit on size; a lower speed | The owner accepts the size if it cannot be lowered. Slow playing would make seeks slower and leave older laptops without reserve |
 | Morph only within one node type, otherwise hand over | Fade between two nodes over three minutes; exchange whole families together | For three minutes, two instruments would play every note against each other. Whole families would tie the choice of one instrument to that of all its neighbors |
 | No node types of Soundscape's own | Keep the own instrument for what Tonemill lacks | What is missing is useful to others too, and then it is maintained in one place |
-| Held sounds move to Tonemill with today's code | Tonemill's synthesizer | Pads would cost three to five times as much, chords would tremble, and most morphs would be lost |
+| Held sounds move to Tonemill as nodes written from today's code | Tonemill's synthesizer | Pads would cost three to five times as much, chords would tremble, and most morphs would be lost |
 | Bells and plucked leads on Tonemill's `struck`, once its partials are parameters and settle on the notes of the chord | Partials as a setting, so that these instruments hand over | The owner wants to keep the slow change |
 | The node that measures the usual level becomes a general one in Tonemill | The performer computes the threshold; Tonemill's follower on the mix | Computed from a fixed power for each element, the glue is off by up to 4 dB when few elements play. The same drum kit is 17 dB louder with one pattern than with another. A follower lags behind a slider |
 | Names, links and saved scenes may stop fitting | Aliases, old numbers and translations | The page is young, and each of them would cost code in every group |

@@ -22,7 +22,7 @@ use tonemill::{
     Amount, Bars, Chord, Meter, NoteAction, Pitch, Position, Tempo,
     curve::{Curve, Point, Shape},
     edit::Change,
-    graph::{EdgeId, NodeId},
+    graph::{EdgeId, NodeId, NodeSpec},
     parameter::{Key, ParameterType, Value},
     unit::Ratio,
 };
@@ -31,8 +31,9 @@ use crate::{
     clock::{Clock, SECOND},
     echoes::{self, Phrase},
     graph::Place,
+    held::Held,
     mixer::Mixer,
-    own::{BRIGHTNESS, FROM, GIVES_WAY, INTO, PING_PONG, PROGRESS, number_of},
+    own::{self, BRIGHTNESS, FROM, GIVES_WAY, INTO, PING_PONG, PROGRESS, number_of},
     sends::Sends,
 };
 
@@ -88,6 +89,8 @@ pub(crate) struct Arrangement {
     mixer: Mixer,
     tracks: PerElement<Tracks>,
     harmony: Option<HarmonicPlan>,
+    /// Where the last block began.
+    now: Transport,
     brightness: Smooth,
     /// The value of the last block.
     bright: f32,
@@ -136,6 +139,8 @@ struct Track {
     /// When it has faded out, once it does.
     fades_until: Option<SampleTime>,
     sends: Sends,
+    /// What moves the values of its node, unless it is one of the own instruments.
+    values: Option<Held>,
     /// The phrase to which its notes belong.
     phrase: Option<Phrase>,
 }
@@ -167,6 +172,7 @@ impl Arrangement {
             mixer: Mixer::new(chance, controls, now.time()),
             tracks: PerElement::from_fn(|_| Tracks::default()),
             harmony: None,
+            now,
             brightness: Smooth::new(brightness),
             bright: brightness,
             echo: ShortEcho::default(),
@@ -190,6 +196,7 @@ impl Arrangement {
 
     /// Adds what a block needs. Blocks come one after the other, without gaps.
     pub(crate) fn follow(&mut self, block: &WrittenBlock<'_>) {
+        self.now = block.start;
         let now = block.start.time();
         if self.transport.tempo(self.clock.time(now)) != tempo(block.start) {
             let time = self.clock.time(now);
@@ -210,6 +217,7 @@ impl Arrangement {
         // They are open when a note begins.
         self.open_sends(block.events);
         self.move_sends(now);
+        self.move_held(block.start);
         for timed in block.events {
             self.follow_event(timed, timed.time);
         }
@@ -233,8 +241,11 @@ impl Arrangement {
             Event::Harmony(plan) => {
                 self.harmony = Some(plan);
                 let action = harmony(&plan, self.clock);
-                for node in self.nodes() {
+                for node in self.nodes(Held::hears_harmony) {
                     self.send(now, Message::Note(node, action));
+                }
+                for element in Element::ALL {
+                    self.hold_chord(element, now);
                 }
             }
             Event::Instrument {
@@ -266,6 +277,15 @@ impl Arrangement {
         let until = since + MORPH;
         track.turns = Some((from, until));
         track.sends.instrument_changed();
+        if let Some(values) = &mut track.values {
+            let time = self.now.time();
+            let profile = turn(track.turns, into, time).profile(self.mixer.chance(), time);
+            let messages = &mut self.messages;
+            values.turn(self.now, &profile, self.bright, |message| {
+                messages.push_back(TimedMessage { time: now, message });
+            });
+            return;
+        }
         let node = track.place.node;
         let progress = (now - since) as f64 / MORPH as f64;
         let curve = self.curve(now, progress, until, 1.0);
@@ -341,6 +361,22 @@ impl Arrangement {
         let tracks = &mut self.tracks[element];
         let place = Place::of(element, tracks.count);
         tracks.count += 1;
+        let turn = turn(turns, instrument, now);
+        let (values, node) = if Held::plays(instrument) {
+            let chance = self.mixer.chance();
+            let profile = |time| self::turn(turns, instrument, time).profile(chance, time);
+            let (values, node) = Held::new(place.node, instrument, self.now, profile, self.bright);
+            (Some(values), node)
+        } else {
+            let node = NodeSpec::new(own::NAME)
+                .with_setting(own::INSTRUMENT, number_of(instrument))
+                .with_value(BRIGHTNESS, Ratio(self.bright.into()))
+                .with_value(PING_PONG, self.echo == ShortEcho::PingPong)
+                .with_value(FROM, number_of(turn.from))
+                .with_value(INTO, number_of(turn.into))
+                .with_value(PROGRESS, Ratio(turn.progress.into()));
+            (None, node)
+        };
         let mut track = Track {
             place,
             instrument,
@@ -350,31 +386,24 @@ impl Arrangement {
             rings_until: now + RINGS,
             fades_until: None,
             sends: Sends::new(place, phrase.is_some()),
+            values,
             phrase,
         };
         track.follow_sends(&self.mixer, element, tracks.opened, now, |_| {});
-        let turn = turn(turns, instrument, now);
         let sends = track.sends.known().map(|(id, _, gain)| (id, gain));
-        let added = place.added(
-            instrument,
-            |node| {
-                node.with_value(BRIGHTNESS, Ratio(self.bright.into()))
-                    .with_value(PING_PONG, self.echo == ShortEcho::PingPong)
-                    .with_value(FROM, number_of(turn.from))
-                    .with_value(INTO, number_of(turn.into))
-                    .with_value(PROGRESS, Ratio(turn.progress.into()))
-            },
-            sends,
-            phrase,
-        );
+        let added = place.added(node, sends, phrase);
+        let (is_own, hears_harmony) = match &track.values {
+            Some(values) => (false, values.hears_harmony()),
+            None => (true, true),
+        };
         tracks.list.push(track);
         self.send(now, Message::Edit(added));
-        if let Some((_, until)) = turns {
+        if let Some((_, until)) = turns.filter(|_| is_own) {
             let curve = self.curve(now, turn.progress.into(), until, 1.0);
             let progress = Parameter::new(place.node, PROGRESS);
             self.send(now, Message::Curve(progress, curve));
         }
-        if let Some(plan) = self.harmony {
+        if let Some(plan) = self.harmony.filter(|_| hears_harmony) {
             self.send(now, Message::Note(place.node, harmony(&plan, self.clock)));
         }
     }
@@ -396,6 +425,39 @@ impl Arrangement {
         for (element, tracks) in self.tracks.iter_mut() {
             for track in &mut tracks.list {
                 track.follow_sends(&self.mixer, element, tracks.opened, now, |message| {
+                    messages.push_back(TimedMessage { time: now, message });
+                });
+            }
+        }
+    }
+
+    /// Moves the values of the held sounds to where they are in the block that starts now.
+    fn move_held(&mut self, now: Transport) {
+        let chance = self.mixer.chance();
+        let messages = &mut self.messages;
+        let time = now.time();
+        for (_, tracks) in self.tracks.iter_mut() {
+            for track in &mut tracks.list {
+                let Some(values) = &mut track.values else {
+                    continue;
+                };
+                let profile =
+                    |time| turn(track.turns, track.instrument, time).profile(chance, time);
+                let is_playing = !track.held.is_empty();
+                values.follow(now, profile, self.bright, is_playing, |message| {
+                    messages.push_back(TimedMessage { time, message });
+                });
+            }
+        }
+    }
+
+    /// Lets tuned noise that is held play the notes of the present chord.
+    fn hold_chord(&mut self, element: Element, now: SampleTime) {
+        let messages = &mut self.messages;
+        for track in &mut self.tracks[element].list {
+            let plan = self.harmony.as_ref().filter(|_| !track.held.is_empty());
+            if let Some(values) = &mut track.values {
+                values.hold(plan.map(|plan| &plan.chord), |message| {
                     messages.push_back(TimedMessage { time: now, message });
                 });
             }
@@ -473,19 +535,31 @@ impl Arrangement {
         let Some((track, others)) = self.tracks[note.element].list.split_last_mut() else {
             return;
         };
-        let player = track.place.node;
+        let mut messages = Vec::new();
+        if note.element.is_one_player() {
+            // Within an own node, notes give way by themselves.
+            let current = Some(&mut *track).filter(|track| track.values.is_some());
+            for track in others.iter_mut().chain(current) {
+                let release = track
+                    .values
+                    .as_mut()
+                    .and_then(|values| values.give_way(now));
+                messages.extend(release);
+                let last = track.last.take();
+                messages.extend(last.map(|id| Message::Note(track.place.node, end(id, GIVES_WAY))));
+            }
+        }
         track.held.push((note.id, now));
         track.last = Some(note.id);
-        // Within a node, notes give way by themselves.
-        let ends: Vec<_> = others
-            .iter_mut()
-            .filter(|_| note.element.is_one_player())
-            .filter_map(|other| Some((other.place.node, other.last.take()?)))
-            .collect();
-        for (other, id) in ends {
-            self.send(now, Message::Note(other, end(id, GIVES_WAY)));
+        let action = match &track.values {
+            Some(values) => values.plays_notes().then(|| values.start(note)),
+            None => Some(start(note)),
+        };
+        messages.extend(action.map(|action| Message::Note(track.place.node, action)));
+        for message in messages {
+            self.send(now, message);
         }
-        self.send(now, Message::Note(player, start(note)));
+        self.hold_chord(note.element, now);
     }
 
     fn end_note(&mut self, element: Element, id: NoteId, now: SampleTime) {
@@ -495,8 +569,12 @@ impl Arrangement {
             };
             let (_, start) = track.held.swap_remove(place);
             track.release(start, now);
+            let plays_it = track.values.as_ref().is_none_or(Held::plays_notes);
             let node = track.place.node;
-            self.send(now, Message::Note(node, end(id, Amount::HALF)));
+            if plays_it {
+                self.send(now, Message::Note(node, end(id, Amount::HALF)));
+            }
+            self.hold_chord(element, now);
             return;
         }
     }
@@ -510,9 +588,9 @@ impl Arrangement {
         }
     }
 
-    /// Sends a value to all instruments.
+    /// Sends a value to all own instruments.
     fn send_value<T: ParameterType>(&mut self, now: SampleTime, key: Key<T>, value: T) {
-        for node in self.nodes() {
+        for node in self.nodes(|_| false) {
             self.send(now, Message::Value(Parameter::new(node, key), value.into()));
         }
     }
@@ -521,9 +599,10 @@ impl Arrangement {
         self.messages.push_back(TimedMessage { time, message });
     }
 
-    /// The nodes of all tracks.
-    fn nodes(&self) -> Vec<NodeId> {
+    /// The nodes of all own instruments, and of those held sounds that this picks.
+    fn nodes(&self, picks: impl Fn(&Held) -> bool) -> Vec<NodeId> {
         let tracks = self.tracks.iter().flat_map(|(_, tracks)| &tracks.list);
+        let tracks = tracks.filter(|track| track.values.as_ref().is_none_or(&picks));
         tracks.map(|track| track.place.node).collect()
     }
 

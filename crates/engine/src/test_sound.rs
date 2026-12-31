@@ -418,6 +418,22 @@ impl Recording {
         amplitude(&self.left, hertz) as f32
     }
 
+    /// How loud the ear finds each third of an octave from 40 Hz, about.
+    pub fn colors(&self) -> [f64; 30] {
+        const LENGTH: usize = 1 << 14;
+        let mut powers = [0.0; 30];
+        for part in self.left.as_chunks::<LENGTH>().0.iter().step_by(4) {
+            for (bin, power) in spectrum(part).into_iter().enumerate() {
+                let hertz = bin as f64 * f64::from(SAMPLE_RATE) / LENGTH as f64;
+                let third = ((hertz / 40.0).log2() * 3.0).floor();
+                if (0.0..30.0).contains(&third) {
+                    powers[third as usize] += power;
+                }
+            }
+        }
+        powers.map(|power| power.powf(0.23))
+    }
+
     /// Loudness in LUFS over the whole recording, without gates (ITU-R BS.1770).
     pub fn loudness(&self) -> f32 {
         in_lufs(&self.weighted_powers(&Self::loudness_filters()))
@@ -474,6 +490,12 @@ const EAR_HIGH_PASSES: [f64; 4] = [20.6, 20.6, 107.7, 737.9];
 const EAR_LOW_PASSES: [f64; 2] = [12_194.0; 2];
 /// It leaves 1 kHz as it is, where the filters take 2 dB.
 const EAR_GAIN: f64 = 1.2589;
+
+/// How differently two sounds are colored, from 0 to 2.
+pub fn distance(a: &[f64; 30], b: &[f64; 30]) -> f64 {
+    let apart: f64 = a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum();
+    2.0 * apart / a.iter().chain(b).sum::<f64>()
+}
 
 /// How loud a tone is to the ear at a low volume compared with one at 1 kHz: the A-weighting as a
 /// factor.
