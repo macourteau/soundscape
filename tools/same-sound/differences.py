@@ -87,8 +87,9 @@ def compare(a, b, notes, mix, end, trembles=True):
         return "exact", -200.0, {}, []
     if count < longest:
         a, b = [np.pad(x, [(0, 0), (0, longest - x.shape[1])]) for x in (a, b)]
-        mix = np.pad(mix, [(0, 0), (0, max(longest - mix.shape[1], 0))])
-    mix = mix[:, :longest]
+    # The mix is that of the first build. It can be the shorter one although both stems are as long: a stem
+    # that only the second build has is compared with silence of its length.
+    mix = np.pad(mix, [(0, 0), (0, max(longest - mix.shape[1], 0))])[:, :longest]
     fa, fb = d.spectra(a), d.spectra(b)
     sa, sb, sm = d.slow_powers(fa), d.slow_powers(fb), d.slow_powers(d.spectra(mix))
     pa, pb, pm = [x[0] + x[1] for x in (sa, sb, sm)]
