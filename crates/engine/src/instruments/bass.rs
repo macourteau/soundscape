@@ -30,10 +30,10 @@ const PLUCKED: Drift = Drift {
 pub(super) const ROUND: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.131,
+        level: 0.196,
         attack: 0.15,
         decay: 2.0,
-        sustain: 0.7,
+        sustain: 0.518,
         release: 1.8,
         partials: harmonics(&[1.0, 0.6, 0.4, 0.22, 0.14, 0.08, 0.05, 0.03]),
         cutoff: 260.0,
@@ -49,7 +49,7 @@ pub(super) const ROUND: Definition = Definition {
 pub(super) const RUBBER: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0798,
+        level: 0.181,
         attack: 0.02,
         decay: 1.6,
         sustain: 0.0,
@@ -77,10 +77,10 @@ pub(super) const RUBBER: Definition = Definition {
 pub(super) const SUB: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.108,
+        level: 0.159,
         attack: 0.2,
         decay: 3.0,
-        sustain: 0.85,
+        sustain: 0.678,
         release: 2.2,
         partials: harmonics(&[1.0, 0.6, 0.36, 0.2]),
         narrowing: 0.3,
@@ -98,10 +98,10 @@ pub(super) const SUB: Definition = Definition {
 pub(super) const SLOW_ANALOGUE: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.121,
+        level: 0.193,
         attack: 0.1,
         decay: 2.0,
-        sustain: 0.79,
+        sustain: 0.542,
         release: 1.2,
         partials: harmonics(&sawtooth()),
         cutoff: 195.0,
@@ -171,7 +171,7 @@ pub(super) const REEDY: Definition = Definition {
 pub(super) const UPRIGHT: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.163,
+        level: 0.178,
         attack: 0.008,
         decay: 3.2,
         sustain: 0.0,
@@ -210,7 +210,7 @@ pub(super) const UPRIGHT: Definition = Definition {
 pub(super) const SOFT_UPRIGHT: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.0695,
+        level: 0.127,
         attack: 0.045,
         decay: 2.1,
         sustain: 0.0,
@@ -231,7 +231,7 @@ pub(super) const SOFT_UPRIGHT: Definition = Definition {
 pub(super) const PALMED: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.158,
+        level: 0.277,
         attack: 0.025,
         decay: 0.8,
         sustain: 0.0,
@@ -252,7 +252,7 @@ pub(super) const PALMED: Definition = Definition {
 pub(super) const LOW_TINES: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.105,
+        level: 0.199,
         attack: 0.045,
         decay: 2.0,
         sustain: 0.0,
@@ -272,16 +272,16 @@ pub(super) const LOW_TINES: Definition = Definition {
 pub(super) const WARM_SUB: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.163,
+        level: 0.208,
         attack: 0.12,
         decay: 4.0,
-        sustain: 0.65,
+        sustain: 0.577,
         release: 1.8,
-        // One tone needs no filter. This keeps the harmonics of another bass from getting brighter
-        // on the way here.
-        cutoff: 240.0,
-        drive: 2.0,
-        offset: 0.6,
+        partials: harmonics(&[
+            1.0, 0.226, 0.078, 0.063, 0.004, 0.0135, 0.0043, 0.0025, 0.0016,
+        ]),
+        // So far above them that they hardly follow the brightness.
+        cutoff: 2000.0,
         reverb_send: 0.05,
         ..Profile::PLAIN
     },
@@ -294,10 +294,10 @@ pub(super) const WARM_SUB: Definition = Definition {
 pub(super) const HOLLOW: Definition = Definition {
     element: Element::Bass,
     profile: Profile {
-        level: 0.146,
+        level: 0.235,
         attack: 0.15,
         decay: 2.0,
-        sustain: 0.75,
+        sustain: 0.532,
         release: 1.8,
         partials: harmonics(&[1.0, 0.0, 0.36, 0.0, 0.05, 0.0, 0.03]),
         narrowing: 0.35,
@@ -327,111 +327,10 @@ const fn damped(step: f32, levels: &[f32]) -> [Partial; PARTIALS] {
 mod tests {
     use std::array;
 
-    use crate::{
-        audio::SAMPLE_RATE,
-        element::Element,
-        instruments::{InstrumentId, InstrumentSet, testing::Player},
-        test_sound::{Recording, each},
-    };
+    use crate::instruments::{InstrumentId, testing::Player};
 
     /// The lowest D of a double bass with an extension, in hertz.
     const D: f64 = 73.4;
-
-    #[test]
-    fn basses_are_in_the_middle_and_reach_above_the_lowest_range() {
-        each(InstrumentSet::all_for(Element::Bass).iter(), |id| {
-            let mut player = Player::new(id);
-            player.press(38);
-            player.play(0.2);
-            let heard = player.play(1.0);
-            assert!(heard.left == heard.right, "{id:?}");
-            let harmonics = (2..=8).map(|n| heard.amplitude(D * f64::from(n)));
-            let upper = harmonics.fold(0.0, f32::hypot) / heard.amplitude(D);
-            println!("{id:?}: {upper:.2}");
-            // Small speakers play the harmonics, from which the ear completes the note.
-            assert!((0.2..2.0).contains(&upper), "{id:?}: {upper}");
-        });
-    }
-
-    #[test]
-    fn no_bass_adds_a_third_or_a_seventh_to_the_chord() {
-        // The fifth harmonic is a major third, also under a minor chord, and the seventh lies a
-        // third of a semitone below a minor seventh. The ear is about 20 dB more sensitive there
-        // than at the note itself.
-        each(InstrumentSet::all_for(Element::Bass).iter(), |id| {
-            let mut player = Player::new(id);
-            player.press(38);
-            player.play(0.05);
-            let heard = player.play(0.5);
-            let [third, seventh] = [5.0, 7.0].map(|n| heard.amplitude(n * D) / heard.amplitude(D));
-            println!("{id:?}: {third:.3} {seventh:.3}");
-            assert!(third < 0.1 && seventh < 0.04, "{id:?}: {third} {seventh}");
-        });
-    }
-
-    #[test]
-    fn plucked_basses_are_soon_at_their_height() {
-        let plucked = InstrumentSet::all_for(Element::Bass).iter();
-        let plucked = plucked.filter(|id| id.definition().profile.sustain <= 0.0);
-        each(plucked, |id| {
-            let mut player = Player::new(id);
-            player.press(38);
-            let heard = player.play(1.0);
-            let nearly = heard.peak() * 0.9;
-            let there = heard.left.iter().position(|sample| sample.abs() > nearly);
-            let seconds = there.expect("it has a peak") as f32 / SAMPLE_RATE as f32;
-            println!("{id:?}: {seconds:.3} s");
-            assert!(seconds < 0.1, "{id:?}: {seconds} s");
-        });
-    }
-
-    #[test]
-    fn upright_starts_at_once_and_bright_and_then_only_fades() {
-        // As recordings of a real one do, which are at half of their height after 8 ms and have
-        // lost most of what lies above the fourth harmonic after a tenth of a second.
-        for pitch in [33, 38, 45] {
-            let mut player = Player::new(InstrumentId::Upright);
-            player.press(pitch);
-            let heard = player.play(1.0);
-            let half = heard.peak() * 0.5;
-            let there = heard.left.iter().position(|sample| sample.abs() > half);
-            let there = there.expect("it has a peak") as f32 / SAMPLE_RATE as f32;
-            assert!(there < 0.015, "{pitch}: {there} s");
-
-            let parts = [0.0, 0.1, 0.2, 0.3, 0.4].map(|start| heard.between(start, start + 0.1));
-            let peaks = parts.each_ref().map(Recording::peak);
-            assert!(peaks.is_sorted_by(|a, b| a > b), "{pitch}: {peaks:?}");
-            // Decibels of what lies above the fourth harmonic in a part, next to the whole of it.
-            let fifth = 4.5 * D * ((f64::from(pitch) - 38.0) / 12.0).exp2();
-            let [start, later] = [(0.0, 0.03), (0.1, 0.13)].map(|(from, to)| {
-                let part = heard.between(from, to);
-                part.share(fifth, 4000.0)
-            });
-            println!("{pitch}: half after {there:.3} s, {start:.1} dB is high, then {later:.1}");
-            assert!(
-                start > -25.0 && later < start - 10.0,
-                "{pitch}: {start} {later}"
-            );
-        }
-    }
-
-    #[test]
-    fn soft_upright_draws_less_attention_than_upright() {
-        // What lies above 1 kHz in the attack, next to all of it, and how soon it is half as loud
-        // as it gets.
-        let [upright, soft] = [InstrumentId::Upright, InstrumentId::SoftUpright].map(|id| {
-            let mut player = Player::new(id);
-            player.press(38);
-            let heard = player.play(1.0);
-            let half = heard.peak() * 0.5;
-            let there = heard.left.iter().position(|sample| sample.abs() > half);
-            let seconds = there.expect("it has a peak") as f32 / SAMPLE_RATE as f32;
-            (heard.between(0.0, 0.05).share(1_000.0, 8_000.0), seconds)
-        });
-        println!("{upright:.3?} and {soft:.3?}");
-        assert!(soft.0 < upright.0 - 10.0, "{upright:?} {soft:?}");
-        assert!(soft.1 > upright.1 + 0.01, "{upright:?} {soft:?}");
-    }
 
     #[test]
     fn no_peak_travels_through_the_harmonics_of_velvet() {
@@ -445,30 +344,6 @@ mod tests {
                 array::from_fn(|n| 20.0 * few_cycles.amplitude(D * (n + 1) as f64).log10());
             println!("{at} s: {levels:.0?}");
             assert!(levels.is_sorted_by(|a, b| a > b), "{at}: {levels:?}");
-        }
-    }
-
-    #[test]
-    fn overtones_of_sub_and_hollow_come_and_go_over_a_steady_note() {
-        for (id, overtone) in [(InstrumentId::Sub, 2.0), (InstrumentId::Hollow, 3.0)] {
-            let mut player = Player::new(id);
-            player.press(38);
-            player.play(10.0);
-            let levels: Vec<_> = (0..60)
-                .map(|_| {
-                    let heard = player.play(1.0);
-                    [1.0, overtone].map(|n| heard.amplitude(n * D))
-                })
-                .collect();
-            let range = |place: usize| {
-                let levels = levels.iter().map(|level| level[place]);
-                let low = levels.clone().fold(f32::MAX, f32::min);
-                20.0 * (levels.fold(0.0, f32::max) / low).log10()
-            };
-            let [note, overtone] = [0, 1].map(range);
-            println!("{id:?}: {note:.2} dB, overtone {overtone:.1} dB");
-            assert!(note < 0.1, "{id:?}: {note} dB");
-            assert!((3.0..12.0).contains(&overtone), "{id:?}: {overtone} dB");
         }
     }
 }

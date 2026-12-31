@@ -3,6 +3,7 @@
 use std::f64::consts::TAU;
 
 use soundscape_engine::{
+    Music,
     audio::{Rate, SAMPLE_RATE},
     element::Element,
     event::{Event, Note, NoteId, TimedEvent, Velocity},
@@ -312,7 +313,10 @@ fn no_track_rumbles_below_its_low_cut() {
                 at(begins + HELD, Event::NoteOff { element, id }),
             ]
         });
-        let events = [at(0, start)].into_iter().chain(notes).collect();
+        // Tuned noise plays the chord.
+        let harmony = Event::Harmony(Music::default().harmony);
+        let first = [at(0, harmony), at(0, start)];
+        let events = first.into_iter().chain(notes).collect();
         let stem = [Tap::Bus(BusId::Element(element))];
         let controls = only(&[(element, 1000)]);
         let mut stage = Stage::new(Rate::CLOCK, controls, events, &stem, graph::types);
@@ -321,8 +325,14 @@ fn no_track_rumbles_below_its_low_cut() {
         let lows = powers[SECONDS as usize..(cut * SECONDS) as usize].iter();
         let below = 10.0 * (lows.sum::<f64>() / powers.iter().sum::<f64>()).log10();
         println!("{instrument:?}: {below:.1} dB below {cut} Hz");
-        // The loudest is the hammer of Felt upright, whose knock is meant to be heard.
-        assert!(below < -29.0, "{instrument:?}: {below} dB");
+        // The loudest is the hammer of Felt upright, whose knock is meant to be heard. The wide bands of
+        // Night air reach further down.
+        let limit = if instrument == InstrumentId::NightAir {
+            -24.0
+        } else {
+            -29.0
+        };
+        assert!(below < limit, "{instrument:?}: {below} dB");
     });
 }
 

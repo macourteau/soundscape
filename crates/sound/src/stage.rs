@@ -17,6 +17,12 @@ use tonemill::{
         Activity, AudioOutput, MakeNode, Node, NodeDescription, NodeError, NodeType, Place,
         Session, Start, Stretch,
     },
+    nodes::{
+        additive::{self, Additive, Beating},
+        noise::Noise,
+        synthesizer::StartPhase,
+        tuned_noise::TunedNoise,
+    },
     parameter::{Descriptions, Values},
     profile::Profile,
     registry::Registry,
@@ -215,47 +221,110 @@ pub(crate) fn instrument(element: Element) -> TimedEvent {
     }
 }
 
-/// Something that takes the place of the own instrument in the graph.
-pub(crate) struct Double<M> {
-    pub(crate) own: OwnInstrument,
-    pub(crate) make: M,
+/// Something that takes the place of a node type for instruments in the graph.
+struct Double<T, M> {
+    real: T,
+    /// Makes a node for what the settings say.
+    make: M,
 }
 
-impl<M> NodeType for Double<M>
+impl<T, M> NodeType for Double<T, M>
 where
+    T: NodeType,
     M: Send + Sync + 'static,
 {
-    type Settings = InstrumentId;
+    type Settings = T::Settings;
 
     fn name(&self) -> &'static str {
-        self.own.name()
+        self.real.name()
     }
 
     fn text(&self) -> &'static str {
-        self.own.text()
+        self.real.text()
     }
 
     fn settings(&self) -> Result<Descriptions, NodeError> {
-        self.own.settings()
+        self.real.settings()
     }
 
-    fn read(&self, settings: &Values) -> Result<InstrumentId, NodeError> {
-        self.own.read(settings)
+    fn read(&self, settings: &Values) -> Result<T::Settings, NodeError> {
+        self.real.read(settings)
     }
 
-    fn describe(&self, id: &InstrumentId, session: &Session) -> Result<NodeDescription, NodeError> {
-        self.own.describe(id, session)
+    fn describe(&self, of: &T::Settings, session: &Session) -> Result<NodeDescription, NodeError> {
+        self.real.describe(of, session)
     }
 }
 
-impl<M, N> MakeNode<f32> for Double<M>
+impl<T, M, N> MakeNode<f32> for Double<T, M>
 where
-    M: Fn(InstrumentId, &Start<'_>) -> Result<N, NodeError> + Send + Sync + 'static,
+    T: NodeType,
+    M: Fn(&T::Settings, &Start<'_>) -> Result<N, NodeError> + Send + Sync + 'static,
     N: Node<f32>,
 {
-    fn make(&self, id: &InstrumentId, start: &Start<'_>) -> Result<impl Node<f32>, NodeError> {
-        (self.make)(*id, start)
+    fn make(&self, of: &T::Settings, start: &Start<'_>) -> Result<impl Node<f32>, NodeError> {
+        (self.make)(of, start)
     }
+}
+
+/// What the place that a double takes tells about the instrument.
+#[derive(Debug)]
+pub(crate) enum Role {
+    /// It is an own one.
+    Own(InstrumentId),
+    /// It is made of partials. Drones and basses have a value of their own here.
+    Partials(Place<Beating>, Place<StartPhase>),
+    /// The only node type of an element.
+    Noise(Element),
+}
+
+impl Role {
+    /// The element that the node plays, by its values in a control step.
+    fn element(&self, controls: &tonemill::node::Controls<'_, f32>) -> Element {
+        match *self {
+            Self::Own(id) => id.definition().element,
+            Self::Noise(element) => element,
+            Self::Partials(beating, start_phase) => {
+                if controls.parameter(beating).now == Beating::GivesWayToChord {
+                    Element::Drone
+                } else if controls.parameter(start_phase).now == StartPhase::Fixed {
+                    Element::Bass
+                } else {
+                    Element::Pads
+                }
+            }
+        }
+    }
+}
+
+/// The node types of the graph with doubles for all instruments.
+pub(crate) fn doubles<N: Node<f32>>(
+    own: OwnInstrument,
+    make: impl Fn(Role, &Start<'_>) -> Result<N, NodeError> + Clone + Send + Sync + 'static,
+) -> Registry<f32> {
+    let [partials, tuned, noise] = [make.clone(), make.clone(), make.clone()];
+    crate::graph::types_with(
+        Double {
+            real: own,
+            make: move |id: &InstrumentId, start: &Start<'_>| make(Role::Own(*id), start),
+        },
+        Double {
+            real: Additive,
+            make: move |_: &_, start: &Start<'_>| {
+                let beating = start.place(additive::BEATING)?;
+                let start_phase = start.place(additive::START_PHASE)?;
+                partials(Role::Partials(beating, start_phase), start)
+            },
+        },
+        Double {
+            real: TunedNoise,
+            make: move |_: &_, start: &Start<'_>| tuned(Role::Noise(Element::TunedNoise), start),
+        },
+        Double {
+            real: Noise,
+            make: move |(): &_, start: &Start<'_>| noise(Role::Noise(Element::Noise), start),
+        },
+    )
 }
 
 /// Lets every instrument play a sound that follows from its element and the time in seconds.
@@ -263,24 +332,30 @@ pub(crate) fn playing(
     sound: impl Fn(Element, f64) -> [f64; 2] + Copy + Send + Sync + 'static,
 ) -> impl FnOnce(OwnInstrument) -> Registry<f32> {
     move |own| {
-        let make = move |id: InstrumentId, start: &Start<'_>| {
+        doubles(own, move |role, start| {
             Ok(Sounds {
-                element: id.definition().element,
+                role,
+                element: Element::Noise,
                 sound,
                 output: start.place(own::OUT)?,
             })
-        };
-        crate::graph::types(Double { own, make })
+        })
     }
 }
 
 struct Sounds<F> {
+    role: Role,
+    /// Known from the start of the first control step on.
     element: Element,
     sound: F,
     output: Place<AudioOutput>,
 }
 
 impl<F: Fn(Element, f64) -> [f64; 2] + Send + 'static> Node<f32> for Sounds<F> {
+    fn begin_step(&mut self, controls: &tonemill::node::Controls<'_, f32>) {
+        self.element = self.role.element(controls);
+    }
+
     fn compute(&mut self, stretch: &mut Stretch<'_, f32>) {
         let rate = f64::from(stretch.session().rate().hz());
         let first = stretch.sample();
@@ -303,14 +378,13 @@ pub(crate) fn striking(
     sound: impl Fn(u8, f64) -> [f64; 2] + Copy + Send + Sync + 'static,
 ) -> impl FnOnce(OwnInstrument) -> Registry<f32> {
     move |own| {
-        let make = move |_, start: &Start<'_>| {
+        doubles(own, move |_, start| {
             Ok(Strikes {
                 sound,
                 notes: Vec::new(),
                 output: start.place(own::OUT)?,
             })
-        };
-        crate::graph::types(Double { own, make })
+        })
     }
 }
 

@@ -226,6 +226,9 @@ fn a_repeated_bass_note_is_heard_as_another_one() {
 /// Without a gain that makes room, the limiter takes 4 dB at once.
 #[test]
 fn the_master_does_not_pump_with_every_level_at_its_maximum() {
-    let passage = Passage::of_everything(InstrumentId::Rubber, 1000);
-    assert_has_no(Kind::Pumping, None, &passage);
+    // Palmed makes the limiter work harder than Rubber.
+    for bass in [InstrumentId::Rubber, InstrumentId::Palmed] {
+        let passage = Passage::of_everything(bass, 1000);
+        assert_has_no(Kind::Pumping, None, &passage);
+    }
 }

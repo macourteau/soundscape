@@ -30,7 +30,7 @@ impl Player {
         LazyLock::force(&WAVES);
         let definition = id.definition();
         Self {
-            instrument: id.build(),
+            instrument: id.build().expect("its method is in this crate"),
             profile: definition.profile,
             music: Music::default(),
             element: definition.element,

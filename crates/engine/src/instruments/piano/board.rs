@@ -5,14 +5,10 @@ use std::{array, f32::consts::PI};
 
 use serde::{Deserialize, Serialize};
 
-use super::{
-    super::{Profile, noise::step},
-    choice,
-    strings::stretch,
-};
+use super::{super::Profile, choice, strings::stretch};
 use crate::{
     audio::{MOST, Rate, flush},
-    dsp::{Place, PlacedSines},
+    dsp::{Place, PlacedSines, step},
     echo::ShortEcho,
     harmony::{Chord, Pitch},
     music::Music,

@@ -27,12 +27,18 @@ pub(crate) struct Direct {
     last: Option<Pitch>,
 }
 
+/// The instruments that can play here, those whose method the engine has.
+pub(crate) fn own() -> impl Iterator<Item = InstrumentId> {
+    let every = InstrumentId::ALL.into_iter();
+    every.filter(|id| id.build().is_some())
+}
+
 impl Direct {
     pub(crate) fn new(id: InstrumentId, clock: Clock, chance: Chance) -> Self {
         Self {
             id,
             element: id.definition().element,
-            instrument: LiveInstrument::new(id),
+            instrument: LiveInstrument::new(id).expect("one of the engine's"),
             turns: None,
             music: Music {
                 rate: clock.rate(),

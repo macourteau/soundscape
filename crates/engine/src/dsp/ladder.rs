@@ -2,7 +2,7 @@ use std::array;
 
 use serde::{Deserialize, Serialize};
 
-use super::{SlowHighPass, curve::without_average, warped};
+use super::warped;
 use crate::audio::{Rate, flush};
 
 /// Sounds filtered side by side.
@@ -31,7 +31,8 @@ type Lanes = [f32; VOICES];
 /// such tones 85 dB below itself.
 ///
 /// The curves are even, but even and odd harmonics together still make a constant, up to a fifth as
-/// strong as the sound. It is taken out as by a [`SlowHighPass`](super::SlowHighPass).
+/// strong as the sound. A slow high-pass takes it out and leaves what can be heard: the sounds lose 3 dB
+/// at 7.6 Hz and 0.15 dB at 41 Hz.
 ///
 /// All four together cost about 2 ms per second of sound, hardly more than one alone, because each
 /// stage waits for the one before.
@@ -69,18 +70,20 @@ struct Pace {
     steps: u32,
     /// How many of them there are in a second.
     rate: Rate,
-    /// How much of the constant is [`kept`](SlowHighPass::kept) at each.
+    /// Share of the average, which is the constant, that is left after each.
     kept: f32,
 }
 
 impl Pace {
     fn new(rate: Rate) -> Self {
+        /// Share of the average that is left after a tick.
+        const KEPT: f32 = 0.999;
         let steps = (rate.per_tick().recip().round() as u32).max(1);
         let rate = Rate::new(rate.hertz() * steps).unwrap_or(rate);
         Self {
             steps,
             rate,
-            kept: SlowHighPass::kept(rate),
+            kept: KEPT.powf(rate.per_tick().recip() as f32),
         }
     }
 
@@ -254,7 +257,8 @@ impl Ladder {
             }
         }
         for lane in 0..VOICES {
-            low[lane] = without_average(low[lane], &mut average[lane], pace.kept);
+            average[lane] = average[lane] * pace.kept + low[lane] * (1.0 - pace.kept);
+            low[lane] -= average[lane];
         }
         low
     }

@@ -30,6 +30,7 @@ What is played, and by which instrument, is in `crates/engine/src`. What happens
 | --- | --- |
 | Levels, reverb, echo and the instruments of a scene | `engine/src/scenes/values.rs` |
 | An instrument: partials, envelope, filter, sends, width | the file of its element in `engine/src/instruments/` (`pads.rs`, `bells.rs`, …), `piano/` and `electric_piano.rs` there |
+| What a profile means for the nodes of Tonemill that play noise, drones, pads and most basses | `sound/src/held/values.rs` |
 | Drum patterns, harmony, melodies, how often something plays | `engine/src/composer/` |
 | Low cuts, moving bands, room for the leads | `sound/src/bands.rs` |
 | Echoes and the reverb | `sound/src/echoes.rs`, `sound/src/reverb.rs` |

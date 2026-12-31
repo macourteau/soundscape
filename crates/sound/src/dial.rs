@@ -2,8 +2,8 @@
 
 use tonemill::{
     graph::{EdgeId, NodeId},
-    parameter::Key,
-    unit::{Decibels, Hertz, Plain, Ratio},
+    parameter::{Key, Value},
+    unit::{Decibels, Hertz, Plain, Ratio, Unit},
 };
 
 use crate::arrangement::{Message, Parameter};
@@ -23,9 +23,7 @@ pub(crate) struct Dial {
 #[derive(Debug)]
 enum Of {
     Gain(EdgeId),
-    Hertz(Parameter),
-    Decibels(Parameter),
-    Plain(Parameter),
+    Number(Parameter, Unit),
 }
 
 impl Dial {
@@ -42,15 +40,20 @@ impl Dial {
     }
 
     pub(crate) const fn hertz(node: NodeId, key: Key<Hertz>) -> Self {
-        Self::new(Of::Hertz(Parameter::new(node, key)))
+        Self::number(Parameter::new(node, key), Unit::Hertz)
     }
 
     pub(crate) const fn decibels(node: NodeId, key: Key<Decibels>) -> Self {
-        Self::new(Of::Decibels(Parameter::new(node, key)))
+        Self::number(Parameter::new(node, key), Unit::Decibels)
     }
 
     pub(crate) const fn plain(node: NodeId, key: Key<Plain>) -> Self {
-        Self::new(Of::Plain(Parameter::new(node, key)))
+        Self::number(Parameter::new(node, key), Unit::Plain)
+    }
+
+    /// A number in this unit.
+    pub(crate) const fn number(parameter: Parameter, unit: Unit) -> Self {
+        Self::new(Of::Number(parameter, unit))
     }
 
     const fn new(of: Of) -> Self {
@@ -72,7 +75,7 @@ impl Dial {
         let rests = value.to_bits() == self.last.to_bits();
         self.last = value;
         let close = match self.of {
-            Of::Decibels(_) => Self::CLOSE_DECIBELS,
+            Of::Number(_, Unit::Decibels) => Self::CLOSE_DECIBELS,
             _ => Self::CLOSE * self.told.abs(),
         };
         let is_told = if rests {
@@ -87,9 +90,10 @@ impl Dial {
         let value = f64::from(value);
         Some(match self.of {
             Of::Gain(edge) => Message::Gain(edge, Ratio(value)),
-            Of::Hertz(parameter) => Message::Value(parameter, Hertz(value).into()),
-            Of::Decibels(parameter) => Message::Value(parameter, Decibels(value).into()),
-            Of::Plain(parameter) => Message::Value(parameter, Plain(value).into()),
+            Of::Number(parameter, unit) => {
+                let number = value;
+                Message::Value(parameter, Value::Number { number, unit })
+            }
         })
     }
 }

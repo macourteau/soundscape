@@ -14,12 +14,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Instrument, PARTIALS, Partial, Profile, Unison, quietest,
-    unison::{as_loud, openness, strength_at},
+    unison::{COMPANIONS, as_loud, openness, strength_at},
 };
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
     chance::Chance,
-    dsp::{COMPANIONS, DecayingSines, Pickup, Swells, ease},
+    dsp::{DecayingSines, Pickup, Swells, ease},
     event::{Note, NoteId},
     harmony::{Pitch, PitchClass},
     music::Music,
@@ -539,7 +539,7 @@ mod tests {
     use crate::{
         element::Element,
         harmony::Chord,
-        instruments::{AnyInstrument, testing::Player},
+        instruments::{AnyInstrument, Method, testing::Player},
         test_sound::{Recording, each},
         time::SampleTime,
     };
@@ -547,7 +547,7 @@ mod tests {
     /// The instruments of this method.
     fn all() -> impl Iterator<Item = InstrumentId> {
         let every = InstrumentId::ALL.into_iter();
-        every.filter(|id| matches!(id.build(), AnyInstrument::Struck(_)))
+        every.filter(|id| id.method() == Method::Struck)
     }
 
     const D4: u8 = 62;

@@ -1,14 +1,13 @@
 //! The graph that plays the music.
 
-use soundscape_engine::{
-    echo::ShortEcho, element::Element, instruments::InstrumentId, mixer::BusId,
-};
+use soundscape_engine::{echo::ShortEcho, element::Element, mixer::BusId};
 use tonemill::{
     edit::Change,
     graph::{CvAction, Edge, EdgeId, End, Graph, NodeId, NodeSpec, Target},
     node::MakeNode,
     nodes::{
         self,
+        additive::Additive,
         basic::{
             convert::Convert,
             mix::{self, Mix},
@@ -17,9 +16,11 @@ use tonemill::{
         delay::{self, Delay},
         equalizer::{self, Equalizer},
         limiter::{self, Limiter},
+        noise::Noise,
         reverb::Reverb,
         saturation::{self, Saturation},
         sink,
+        tuned_noise::TunedNoise,
     },
     registry::Registry,
     unit::Ratio,
@@ -100,9 +101,22 @@ pub(crate) const fn short_echo(id: BusId) -> Option<ShortEcho> {
 
 /// The node types that the graph uses.
 pub(crate) fn types(own: impl MakeNode<f32>) -> Registry<f32> {
+    types_with(own, Additive, TunedNoise, Noise)
+}
+
+/// The same with these for all instruments.
+pub(crate) fn types_with(
+    own: impl MakeNode<f32>,
+    additive: impl MakeNode<f32>,
+    tuned_noise: impl MakeNode<f32>,
+    noise: impl MakeNode<f32>,
+) -> Registry<f32> {
     let mut types = Registry::new();
     types
         .insert(own)
+        .and_then(|()| types.insert(additive))
+        .and_then(|()| types.insert(tuned_noise))
+        .and_then(|()| types.insert(noise))
         .and_then(|()| types.insert(Mix))
         .and_then(|()| types.insert(Equalizer))
         .and_then(|()| types.insert(Delay::default()))
@@ -302,17 +316,14 @@ impl Place {
         EdgeId::from_name(&format!("{element:?} {number} to {to:?}"))
     }
 
-    /// What adds a track with an instrument, as it is with these values of its parameters. It
-    /// sends this much to shared effects, and what goes to the long echo belongs to this phrase.
+    /// What adds a track with the node of its instrument. It sends this much to shared effects, and
+    /// what goes to the long echo belongs to this phrase.
     pub(crate) fn added(
         self,
-        instrument: InstrumentId,
-        with_values: impl FnOnce(NodeSpec) -> NodeSpec,
+        node: NodeSpec,
         sends: impl IntoIterator<Item = (BusId, Ratio)>,
         phrase: Option<Phrase>,
     ) -> Vec<Change> {
-        let node =
-            NodeSpec::new(own::NAME).with_setting(own::INSTRUMENT, own::number_of(instrument));
         // No other track has this place, at any bus.
         let input = self.number * Element::ALL.len() as u32 + self.element as u32;
         let edge = |id, to, gain| Change::AddEdge {
@@ -330,7 +341,7 @@ impl Place {
         });
         let node = Change::AddNode {
             id: self.node,
-            node: with_values(node),
+            node,
             group: None,
         };
         [node, to_bus].into_iter().chain(sends).collect()

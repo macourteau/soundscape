@@ -6,6 +6,9 @@ use crate::{Transport, dsp::LowPassResponse};
 /// The most partials a sound is described with.
 pub const PARTIALS: usize = 16;
 
+/// Octaves by which the filter opens while the brightness goes from 0 to 1.
+pub const BRIGHTNESS_RANGE: f32 = 3.0;
+
 /// The settings of a synthesis method that make it a particular instrument.
 ///
 /// Everything that may drift, or change while one instrument becomes another, is here. A method
@@ -47,9 +50,6 @@ pub struct Profile {
     /// How far the partials are those of a pulse wave whose width moves slowly, from 0, not at all,
     /// to 1.
     pub narrowing: f32,
-    /// What stays level while the width of that pulse moves: at 0 the first partial, and at 1 the
-    /// power of all, so that the sound is about as loud at any width.
-    pub evenness: f32,
     /// The waveforms that a filtered sound starts from, in place of the partials.
     pub waves: Waves,
     /// Slightly detuned copies of each note that come and go. [`detune`](Self::detune) is their
@@ -126,7 +126,6 @@ impl Profile {
         detune: 0.0,
         air: 0.0,
         narrowing: 0.0,
-        evenness: 0.0,
         waves: Waves::NONE,
         unison: Unison::NONE,
         kit: &Kit::NONE,
@@ -185,15 +184,11 @@ impl Profile {
         let ratio = |from: f32, to: f32| from * (to / from).powf(progress);
         let from = self;
         // Without a drive the offset means nothing. If it moved along with the drive, the even
-        // harmonics would come in so late that the sound has hardly any halfway. The evenness means
-        // nothing without a narrowing.
-        let with = |amount: fn(&Self) -> f32, setting: fn(&Self) -> f32| match (
-            amount(from) > 0.0,
-            amount(to) > 0.0,
-        ) {
-            (true, false) => setting(from),
-            (false, true) => setting(to),
-            _ => line(setting(from), setting(to)),
+        // harmonics would come in so late that the sound has hardly any halfway.
+        let offset = match (from.drive > 0.0, to.drive > 0.0) {
+            (true, false) => from.offset,
+            (false, true) => to.offset,
+            _ => line(from.offset, to.offset),
         };
         Self {
             level: ratio(from.level, to.level),
@@ -208,7 +203,6 @@ impl Profile {
             detune: line(from.detune, to.detune),
             air: line(from.air, to.air),
             narrowing: line(from.narrowing, to.narrowing),
-            evenness: with(|p| p.narrowing, |p| p.evenness),
             waves: Waves {
                 sawtooth: line(from.waves.sawtooth, to.waves.sawtooth),
                 triangle: line(from.waves.triangle, to.waves.triangle),
@@ -225,7 +219,7 @@ impl Profile {
                 knock: line(from.case.knock, to.case.knock),
             },
             drive: line(from.drive, to.drive),
-            offset: with(|p| p.drive, |p| p.offset),
+            offset,
             tolerance: line(from.tolerance, to.tolerance),
             glide: ratio(from.glide, to.glide),
             cutoff: ratio(from.cutoff, to.cutoff),
@@ -245,7 +239,8 @@ impl Profile {
     }
 
     /// Octaves by which the tide opens the filter at a moment.
-    pub(super) fn tide(&self, transport: Transport) -> f32 {
+    #[must_use]
+    pub fn tide(&self, transport: Transport) -> f32 {
         // Even at the fastest tempo it takes eight seconds, far too slow to be heard as a pulse.
         const BARS: u32 = 4;
         -self.tide * (transport.phase(BARS) * TAU).cos() as f32
@@ -253,8 +248,6 @@ impl Profile {
 
     /// The cutoff of the filter as far open as the brightness says, and by some octaves more.
     pub(super) fn open_cutoff(&self, octaves: f32) -> f32 {
-        /// Octaves that the filter opens while the brightness goes from 0 to 1.
-        const BRIGHTNESS_RANGE: f32 = 3.0;
         let octaves = octaves + (self.brightness - 0.5) * BRIGHTNESS_RANGE;
         self.cutoff * octaves.exp2()
     }
@@ -328,7 +321,8 @@ fn blend_level(from: f32, to: f32, progress: f32) -> f32 {
 }
 
 /// Whether two ratios are those of the same partial.
-pub(super) fn same_ratio(a: f32, b: f32) -> bool {
+#[must_use]
+pub fn same_ratio(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
 }
 
@@ -446,7 +440,9 @@ impl Partial {
         }
     }
 
-    pub(super) fn is_heard(&self) -> bool {
+    /// Whether it makes any sound.
+    #[must_use]
+    pub fn is_heard(&self) -> bool {
         self.level > 0.0
     }
 
@@ -536,22 +532,6 @@ mod tests {
             for (from, to) in [(&clean, &driven), (&driven, &clean)] {
                 let offset = from.blend(to, progress).offset;
                 assert!((offset - 0.6).abs() < 1e-6, "{offset} at {progress}");
-            }
-        }
-    }
-
-    #[test]
-    fn narrowing_that_only_one_profile_has_keeps_its_evenness() {
-        let plain = Profile::PLAIN;
-        let narrowed = Profile {
-            narrowing: 1.0,
-            evenness: 1.0,
-            ..plain
-        };
-        for progress in [0.1, 0.5, 0.9] {
-            for (from, to) in [(&plain, &narrowed), (&narrowed, &plain)] {
-                let evenness = from.blend(to, progress).evenness;
-                assert!((evenness - 1.0).abs() < 1e-6, "{evenness} at {progress}");
             }
         }
     }

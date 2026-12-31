@@ -13,13 +13,12 @@ use std::f64::consts::TAU;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Definition, Drift, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote, noise::step,
-    struck::Struck,
+    Definition, Drift, Instrument, PARTIALS, Partial, Profile, held_note::HeldNote, struck::Struck,
 };
 use crate::{
     audio::{Rate, SAMPLE_RATE, StereoMut},
     chance::Chance,
-    dsp::{LowPasses, WhiteNoise, ease, spread},
+    dsp::{LowPasses, WhiteNoise, ease, spread, step},
     element::Element,
     event::{Note, NoteId},
     harmony::Pitch,

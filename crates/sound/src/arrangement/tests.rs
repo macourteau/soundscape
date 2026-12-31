@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use soundscape_engine::{
     Music,
     audio::Rate,
@@ -6,10 +8,13 @@ use soundscape_engine::{
     instruments::InstrumentSet,
     scenes::{Controls, Scene},
 };
-use tonemill::graph::Owner;
+use tonemill::{graph::Owner, nodes::additive};
 
 use super::*;
-use crate::{direct::Direct, stage::fixed};
+use crate::{
+    direct::{Direct, own},
+    stage::fixed,
+};
 
 /// The music of one element, told block by block, and what the core is told.
 struct Part {
@@ -362,6 +367,164 @@ fn phrase_goes_on_with_the_instrument_as_far_as_it_has_turned() {
     assert!(goes_on);
 }
 
+/// A held note goes along, because its node stays and gets the values of the other instrument.
+#[test]
+fn held_instrument_turns_into_another_one_by_its_values() {
+    /// The last value of each parameter of the first track.
+    fn values(part: &Part) -> HashMap<(&'static str, u32), Value> {
+        let track = Place::of(Element::Pads, 0).node;
+        let mut values = HashMap::new();
+        for timed in &part.messages {
+            if let Message::Value(Parameter { node, name, place }, value) = &timed.message
+                && *node == track
+            {
+                values.insert((*name, *place), value.clone());
+            }
+        }
+        values
+    }
+    let [a, b] = [InstrumentId::BreathFlutes, InstrumentId::WarmAnalogue];
+    let gradual = Event::Instrument {
+        element: Element::Pads,
+        instrument: b,
+        gradual: true,
+    };
+    let mut turning = Part::new();
+    turning.block(&[sudden(Element::Pads, a), note(Element::Pads, 1)]);
+    turning.block(&[gradual]);
+    turning.wait(MORPH / SECOND + 10);
+    let mut other = Part::new();
+    other.block(&[sudden(Element::Pads, b), note(Element::Pads, 1)]);
+    other.block(&[]);
+    other.wait(MORPH / SECOND + 10);
+    assert_eq!(turning.nodes().len(), 1);
+    let turned = values(&turning);
+    assert!(turned.len() > 20, "{turned:?}");
+    for (key, expected) in values(&other) {
+        if let (Some(Value::Number { number, .. }), Value::Number { number: end, .. }) =
+            (turned.get(&key), expected)
+        {
+            // A dial leaves out steps that nobody hears, and nobody hears what is below -60 dB.
+            let [number, end] = [*number, end].map(|number: f64| number.max(-60.0));
+            let is_there = (number - end).abs() <= 0.05 + 0.01 * end.abs();
+            assert!(is_there, "{key:?}: {number} and not {end}");
+        }
+    }
+}
+
+/// The velocity with which a note starts.
+fn velocity(part: &Part, number: u32) -> f64 {
+    let velocity = part.messages.iter().find_map(|timed| match timed.message {
+        Message::Note(_, NoteAction::Start { id, velocity, .. }) if id.0 == u64::from(number) => {
+            Some(velocity.get())
+        }
+        _ => None,
+    });
+    velocity.expect("the note starts")
+}
+
+#[test]
+fn note_that_starts_with_a_turning_instrument_is_as_loud_as_a_later_one() {
+    for (element, a, b) in [
+        (
+            Element::Pads,
+            InstrumentId::BreathFlutes,
+            InstrumentId::WarmAnalogue,
+        ),
+        (Element::Bass, InstrumentId::Round, InstrumentId::Sub),
+    ] {
+        let turns = Event::Instrument {
+            element,
+            instrument: b,
+            gradual: true,
+        };
+        // Where a performer joins in the middle of the way.
+        let middle = MORPH / 2 / BLOCK as u64;
+        let events = [
+            (0, sudden(element, a)),
+            (0, turns),
+            (middle, note(element, 1)),
+        ];
+        let events = events.map(|(block, event)| {
+            let time = SampleTime(block * BLOCK as u64);
+            TimedEvent { time, event }
+        });
+        let mut joined = Part::after(middle, &events, Rate::CLOCK);
+        joined.block(&[note(element, 2)]);
+        // And where the way begins in the block of the note.
+        let mut turning = Part::new();
+        turning.block(&[sudden(element, a)]);
+        turning.wait(1);
+        turning.block(&[turns, note(element, 1)]);
+        turning.block(&[note(element, 2)]);
+        for part in [joined, turning] {
+            let [first, second] = [1, 2].map(|id| velocity(&part, id));
+            assert!(
+                (first - second).abs() < 0.002,
+                "{element:?}: {first} {second}"
+            );
+        }
+    }
+}
+
+/// The note before gives way as fast as the instrument plays at that moment, halfway from one to the other.
+#[test]
+fn a_bass_note_gives_way_in_the_time_of_the_turning_instrument() {
+    /// The times of release that the node is told.
+    fn releases(part: &Part, since: usize) -> Vec<f64> {
+        let of = |timed: &TimedMessage| match &timed.message {
+            Message::Value(Parameter { name, .. }, Value::Number { number, .. })
+                if *name == additive::RELEASE.name() =>
+            {
+                Some(*number)
+            }
+            _ => None,
+        };
+        part.messages[since..].iter().filter_map(of).collect()
+    }
+    let [a, b] = [InstrumentId::SlowAnalogue, InstrumentId::Sub];
+    let turns = Event::Instrument {
+        element: Element::Bass,
+        instrument: b,
+        gradual: true,
+    };
+    let middle = MORPH / 2 / BLOCK as u64;
+    let begun = |events: &[Event]| {
+        let time = SampleTime(0);
+        let events: Vec<_> = events
+            .iter()
+            .map(|&event| TimedEvent { time, event })
+            .collect();
+        let mut part = Part::after(middle, &events, Rate::CLOCK);
+        part.block(&[note(Element::Bass, 1)]);
+        part.wait(1);
+        part
+    };
+    // While it gives way, and afterwards.
+    let times = |mut part: Part, events: &[Event]| {
+        let since = part.messages.len();
+        part.block(events);
+        let short = *releases(&part, since).last().expect("it gives way");
+        part.wait(2);
+        let usual = *releases(&part, since).last().expect("the usual time");
+        assert!(short < usual * 0.5, "{short} {usual}");
+        [short, usual]
+    };
+    let next = note(Element::Bass, 2);
+    let first = times(begun(&[sudden(Element::Bass, a)]), &[next]);
+    let second = times(begun(&[sudden(Element::Bass, b)]), &[next]);
+    let halfway = times(begun(&[sudden(Element::Bass, a), turns]), &[next]);
+    // The way can also begin in the block of the note.
+    let at_first = times(begun(&[sudden(Element::Bass, a)]), &[turns, next]);
+    println!("{first:.3?} {halfway:.3?} {second:.3?}, at first {at_first:.3?}");
+    for time in 0..2 {
+        let [first, second, halfway, at_first] =
+            [first, second, halfway, at_first].map(|times| times[time]);
+        assert!(halfway > first * 1.15 && halfway < second / 1.15);
+        assert!((at_first / first - 1.0).abs() < 0.05);
+    }
+}
+
 #[test]
 fn outgoing_instrument_hears_of_chords() {
     let mut part = Part::new();
@@ -373,12 +536,12 @@ fn outgoing_instrument_hears_of_chords() {
     assert_eq!(part.told_of_chord(before), part.nodes());
 }
 
-/// Two instruments that can turn into each other, the first of which rings longer after a note that
+/// Two own instruments that can turn into each other, the first of which rings longer after a note that
 /// was held for as long as that takes.
 fn turning() -> (Element, [InstrumentId; 2]) {
-    let pairs = InstrumentId::ALL.iter().flat_map(|&a| {
-        let others = InstrumentId::ALL.iter().filter(move |&&b| a.resembles(b));
-        others.map(move |&b| (a.definition().element, [a, b]))
+    let pairs = own().flat_map(|a| {
+        let others = own().filter(move |&b| a.resembles(b));
+        others.map(move |b| (a.definition().element, [a, b]))
     });
     let rings = |id: InstrumentId| id.faded(SampleTime(0), SampleTime(MORPH)).0;
     let longer = pairs.max_by_key(|&(_, [a, b])| rings(a).saturating_sub(rings(b)));
@@ -519,7 +682,7 @@ fn notes_are_tuned_to_another_echo_once_the_sends_are_there() {
 #[test]
 fn nothing_is_heard_of_a_note_when_its_instrument_leaves() {
     let clock = Clock::new(SampleTime(0), Rate::new(8_000).expect("a rate"));
-    for id in InstrumentId::ALL {
+    for id in own() {
         let element = id.definition().element;
         let end = SampleTime(4 * SECOND);
         let loud = |pitch| Note {

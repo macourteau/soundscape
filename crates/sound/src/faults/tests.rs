@@ -403,6 +403,9 @@ fn sound_that_only_two_speakers_have_is_found() {
                 &alone(part.element, &opposite),
                 None,
             );
+        }
+        // Each tone of a drone sways between the sides, which leaves something of it.
+        if part.element == Element::Bass {
             assert_flags(Kind::ToneLostInMono, &alone(part.element, &opposite), None);
         }
     }

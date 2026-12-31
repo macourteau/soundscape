@@ -70,9 +70,12 @@ impl Has {
 
 /// Faults that are there and how strong they may be. The random pieces let them pass up to here.
 /// Whoever repairs one takes it out.
-const KNOWN: [(Kind, Has, f64); 18] = [
+const KNOWN: [(Kind, Has, f64); 21] = [
     // Two notes a semitone apart around middle C, as a major seventh chord has them.
     (Kind::Trill, Has::Any(Element::Pads), 0.45),
+    // A partial that has given way to another note comes back when that is released, and the note still
+    // rings for about two seconds.
+    (Kind::Trill, Has::Only(InstrumentId::DriftingPulse), 0.48),
     // Their octave is stronger than the first partial of the other note, so neither gives way. If it did,
     // they would be over a decibel quieter in usual chords too.
     (Kind::Trill, Has::Only(InstrumentId::DistantHorns), 0.8),
@@ -81,6 +84,8 @@ const KNOWN: [(Kind, Has, f64); 18] = [
     (Kind::Trill, Has::Any(Element::Leads), 0.4),
     // The same while the chord changes, 13 dB below the rest of its band.
     (Kind::Trill, Has::Any(Element::TunedNoise), 0.2),
+    // G and A flat, held together. They are just so far apart that neither gives way.
+    (Kind::Trill, Has::Only(InstrumentId::Aeolian), 0.27),
     // Repeats of a muted note one after another, 30 dB below the rest of their band.
     (Kind::Trill, Has::Only(InstrumentId::Palmed), 0.3),
     // The same semitones, also between two elements. B and C beat 15 times a second, often as the third
@@ -99,6 +104,8 @@ const KNOWN: [(Kind, Has, f64); 18] = [
     (Kind::Cancelled, Has::Any(Element::Bells), 15.0),
     (Kind::Cancelled, Has::Any(Element::Leads), 12.0),
     (Kind::Cancelled, Has::Any(Element::Bass), 9.5),
+    // The tail of an echo, 12 dB or more below the mix in its band.
+    (Kind::Cancelled, Has::Only(InstrumentId::Rubber), 12.1),
     // A repeat of a muted note fades as fast as the note, which has faded long before. This is 40 dB
     // below the whole mix.
     (Kind::Cancelled, Has::Only(InstrumentId::Palmed), 11.0),

@@ -29,6 +29,9 @@ pub(super) fn strength_at(hertz: f32) -> f32 {
     hertz / (hertz + 150.0)
 }
 
+/// How many companions a voice has.
+pub(super) const COMPANIONS: usize = 2;
+
 /// How far the companions are out at the start of each note.
 const AT_FIRST: f32 = 0.15;
 
@@ -75,7 +78,12 @@ impl Unison {
     ///
     /// Without unison, there is only the first one, in opposition, as strong as `alone` says.
     /// `strength` is that of the companions of unison, and `width` how far they lean, from 0 to 1.
-    pub(super) fn companions(self, alone: f32, strength: f32, width: f32) -> [[f32; 2]; 2] {
+    pub(super) fn companions(
+        self,
+        alone: f32,
+        strength: f32,
+        width: f32,
+    ) -> [[f32; 2]; COMPANIONS] {
         let alike = self.amount * strength * ALIKE;
         let opposite = self.amount * strength * width * OPPOSITE;
         [
@@ -91,7 +99,7 @@ pub(super) fn openness(place: f32) -> f32 {
 }
 
 /// The gain that keeps a voice as loud as it is alone, however strong its companions are.
-pub(super) fn as_loud(companions: &[[f32; 2]; 2]) -> f32 {
+pub(super) fn as_loud(companions: &[[f32; 2]; COMPANIONS]) -> f32 {
     let power: f32 = companions.iter().flatten().map(|gain| gain * gain).sum();
     (1.0 + power).sqrt().recip()
 }
@@ -106,15 +114,15 @@ mod tests {
         chance::Chance,
         element::Element,
         harmony::Pitch,
-        instruments::{AnyInstrument, InstrumentId, Profile, testing::Player},
+        instruments::{InstrumentId, Profile, testing::Player},
         music::Music,
         test_sound::{Bands, Recording, each},
     };
 
-    /// The instruments in unison.
+    /// The instruments in unison whose method is in this crate. They are bells.
     fn all() -> impl Iterator<Item = InstrumentId> {
         let every = InstrumentId::ALL.into_iter();
-        every.filter(|id| id.definition().profile.unison != Unison::NONE)
+        every.filter(|id| id.build().is_some() && id.definition().profile.unison != Unison::NONE)
     }
 
     /// The same instrument without its unison.
@@ -138,25 +146,10 @@ mod tests {
         Music::default().frequency(Pitch(pitch))
     }
 
-    /// Notes from the bottom to the top of where the composer puts an element.
-    fn notes(id: InstrumentId) -> &'static [u8] {
-        match id.definition().element {
-            Element::Pads => &[48, 55, 62, 69, 76],
-            _ => &[62, 69, 76, 84],
-        }
-    }
+    /// Notes from the bottom to the top of where the composer puts them.
+    const NOTES: [u8; 4] = [62, 69, 76, 84];
 
-    fn chords(id: InstrumentId) -> &'static [&'static [u8]] {
-        match id.definition().element {
-            Element::Pads => &[
-                &[53, 57, 60, 64],
-                &[50, 55, 64, 69],
-                &[50, 59, 64, 69],
-                &[48, 55, 60, 67],
-            ],
-            _ => &[&[69, 74], &[67, 74, 79], &[64, 67, 71]],
-        }
-    }
+    const CHORDS: [&[u8]; 3] = [&[69, 74], &[67, 74, 79], &[64, 67, 71]];
 
     /// Plays some notes for as long as they stay heard. Nothing else than the unison moves them.
     fn play(id: InstrumentId, profile: &Profile, take: u32, pitches: &[u8]) -> Recording {
@@ -169,13 +162,8 @@ mod tests {
         for &pitch in pitches {
             player.press(pitch);
         }
-        if matches!(id.build(), AnyInstrument::Struck(_)) {
-            player.play(profile.attack);
-            player.play(8.0)
-        } else {
-            player.play(profile.attack * 2.5 + profile.decay);
-            player.play(40.0)
-        }
+        player.play(profile.attack);
+        player.play(8.0)
     }
 
     /// What one partial does over time.
@@ -301,7 +289,7 @@ mod tests {
 
     #[test]
     fn single_notes_keep_their_body_and_stay_unison_on_one_speaker() {
-        let cases = all().flat_map(|id| notes(id).iter().map(move |&pitch| (id, pitch)));
+        let cases = all().flat_map(|id| NOTES.map(move |pitch| (id, pitch)));
         each(cases, |(id, pitch)| {
             let mut calm = 0;
             for take in 0..6 {
@@ -317,13 +305,12 @@ mod tests {
                 }
                 let fault = fault_on_one_speaker(&courses);
                 // A struck note may fade before slow companions have gone through a whole beat.
-                let is_struck = matches!(id.build(), AnyInstrument::Struck(_));
                 let is_calm = fault
                     .as_ref()
                     .is_some_and(|fault| fault.starts_with("nothing"));
                 calm += u32::from(is_calm);
                 assert!(
-                    fault.is_none() || is_struck && is_calm,
+                    fault.is_none() || is_calm,
                     "{id:?} {pitch} {take}: {fault:?}"
                 );
             }
@@ -402,7 +389,7 @@ mod tests {
 
     #[test]
     fn chords_lose_no_more_on_one_speaker_and_waver_no_more_than_without_unison() {
-        let cases = all().flat_map(|id| chords(id).iter().map(move |&chord| (id, chord)));
+        let cases = all().flat_map(|id| CHORDS.map(move |chord| (id, chord)));
         each(cases, |(id, chord)| {
             let measure = |mut profile: Profile| {
                 // An open filter brings out the upper partials.
@@ -458,7 +445,7 @@ mod tests {
     fn unison_is_as_loud_as_a_single_voice() {
         each(all(), |id| {
             let loudness = |profile: Profile| {
-                let powers = notes(id).iter().flat_map(|&pitch| {
+                let powers = NOTES.iter().flat_map(|&pitch| {
                     (0..12).map(move |take| {
                         let heard = play(id, &profile, take, &[pitch]);
                         10_f32.powf(heard.loudness() / 10.0)
