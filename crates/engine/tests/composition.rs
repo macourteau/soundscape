@@ -2,8 +2,8 @@
 
 mod common;
 
-use common::listener::{SECOND, change, listen};
-use soundscape_engine::{Composition, Engine, echo::LongEcho, event::Event, scenes::Scene};
+use common::listener::{SECOND, change};
+use soundscape_engine::{Composition, echo::LongEcho, event::Event, scenes::Scene};
 
 /// Blocks between two moments at which the state is stored. They fall into every phase of a note, a
 /// figure and a scene change.
@@ -83,23 +83,4 @@ fn music_goes_on_exactly_when_nobody_changes_it() {
     }
     let least = all.morphs.min(all.open_phrases).min(all.closed_phrases);
     assert!(least >= 10, "{all:?}");
-}
-
-#[test]
-fn engine_plays_exactly_this_music() {
-    let mut engine = Engine::new(7, Scene::Pulse.controls());
-    let mut music = Composition::new(7, Scene::Pulse.controls());
-    for block in 0..60 * SECOND {
-        if block % SECOND == 0 {
-            let change = change(music.moment(), block / SECOND);
-            music.apply(change).expect("a valid change");
-            listen(&mut engine, block / SECOND);
-        }
-        engine.render();
-        let block = music.write();
-        assert_eq!(engine.events(), block.events);
-        assert_eq!(engine.transport(), block.start.after_block());
-        let now = block.start.time();
-        assert_eq!(engine.steering().current(now), block.controls);
-    }
 }

@@ -5,7 +5,7 @@ mod tests;
 
 use soundscape_engine::{
     audio::{Rate, SAMPLE_RATE},
-    mixer::UsualLevel,
+    usual::UsualLevel,
 };
 use tonemill::{
     Layout,
@@ -65,12 +65,11 @@ impl NodeType for UsualLevelNode {
         // Above 1, a level makes up for what the bus leaves to the bass.
         let levels = Plain(0.0)..=Plain(4.0);
         let level = Description::number(LEVEL, "The level of a bus.", levels, Plain(0.0))?;
-        let count = graph::buses().count() as u32;
         Ok(NodeDescription::new()
             .with_listening_inputs(BUS, "A bus of the mix, before its level.", stereo())
             .with_listening_input(MIX, "All buses together, at their levels.", stereo())
             .with_cv_output(OUT, "How loud the mix usually is.")
-            .with_parameters(Descriptions::parameters([level.repeated(count)])?))
+            .with_parameters(Descriptions::parameters([level.repeated(buses() as u32)])?))
     }
 }
 
@@ -84,9 +83,8 @@ impl MakeNode<f32> for UsualLevelNode {
             buses: start.place(BUS)?,
             mix: start.place(MIX)?,
             out: start.place(OUT)?,
-            levels: (0..)
-                .zip(graph::buses())
-                .map(|(number, _)| start.place(LEVEL.at(number)))
+            levels: (0..buses() as u32)
+                .map(|number| start.place(LEVEL.at(number)))
                 .collect::<Result<_, _>>()?,
             silence: vec![0.0; samples].into(),
             sum: [(); 2].map(|()| vec![0.0; samples].into()),
@@ -111,36 +109,35 @@ struct Running {
     usual: UsualLevel,
 }
 
+/// How many there are.
+fn buses() -> usize {
+    graph::buses().count()
+}
+
 /// One for all buses. `ticks` is the length of a control step.
 fn usual_level(ticks: f64, rate: Rate) -> UsualLevel {
-    UsualLevel::new(LOW_CUT, MEMORY, ticks, rate, |id| {
-        graph::buses().any(|bus| bus == id)
-    })
+    UsualLevel::new(buses(), LOW_CUT, MEMORY, ticks, rate)
 }
 
 impl Node<f32> for Running {
     /// A node with an output for CV always gets whole control steps.
     fn compute(&mut self, stretch: &mut Stretch<'_, f32>) {
-        for (number, id) in (0..).zip(graph::buses()) {
+        for number in 0..self.levels.len() {
             let mut sounding = stretch.sounding(self.buses);
-            let sound = sounding.find(|(other, _)| *other == number);
+            let sound = sounding.find(|(other, _)| *other as usize == number);
             let [left, right] = sound.map_or([&*self.silence; 2], |(_, sound)| {
                 sound.channel_array().expect("the input is stereo")
             });
-            self.usual.measure(id, left, right);
+            self.usual.measure(number, left, right);
         }
         let mix = stretch.input(self.mix);
         let sides: [_; 2] = mix.channel_array().expect("the input is stereo");
         for (sum, side) in self.sum.iter_mut().zip(sides) {
             sum.copy_from_slice(side);
         }
-        let level = |id| {
-            let number = graph::buses().position(|bus| bus == id);
-            let place = self.levels[number.expect("only these are measured")];
-            stretch.parameter(place).now.0 as f32
-        };
+        let level = |number: usize| stretch.parameter(self.levels[number]).now.0 as f32;
         let sum = self.sum.each_mut().map(|side| &mut **side);
-        let usual = self.usual.follow(sum, level).power;
+        let usual = self.usual.follow(sum, level);
         // Silence has a level too, far below every threshold.
         let decibels = 10.0 * (f64::from(usual) + 1e-12).log10() + SINE;
         stretch.set_cv(self.out, Decibels(decibels));

@@ -136,22 +136,10 @@ impl LiveInstrument {
         };
     }
 
-    /// Computes the settings again if they were for a stretch after this moment, at which something
-    /// has changed.
-    pub(crate) fn changed_at(&mut self, time: SampleTime) {
-        self.tuned
-            .stretch
-            .take_if(|stretch| time.0 / TUNED_FOR < *stretch);
-    }
-
-    /// Takes the settings of another one at this moment.
-    pub(crate) fn tune_like(&mut self, other: &Self) {
-        self.tuned = other.tuned.clone();
-    }
-
     /// The settings that the next note gets.
+    #[cfg(test)]
     #[must_use]
-    pub(crate) const fn profile(&self) -> &Profile {
+    const fn profile(&self) -> &Profile {
         &self.tuned.profile
     }
 
@@ -198,13 +186,6 @@ impl LiveInstrument {
         profile.level *= 10_f32.powf(accent * LOUDER / 20.0);
         profile.cutoff *= (accent * BRIGHTER).exp2();
         self.instrument.get_mut().render(&profile, music, out);
-    }
-
-    /// How far the sends to the short echoes are open, from 0 to 1: that to the steady one and that
-    /// to the ping-pong one.
-    #[must_use]
-    pub(crate) fn short_echoes(&self) -> [f32; 2] {
-        self.instrument.get().short_echoes()
     }
 
     /// Whether every note has faded.

@@ -49,7 +49,7 @@ impl Playback {
             *self = Self::Playing(Box::new(performer));
         }
         if let Self::Playing(performer) = self {
-            play(&mut **performer, log);
+            play(performer, log);
         }
         self.output()
     }

@@ -29,7 +29,7 @@ use proptest::{
 
 use super::{
     Finding, Kind, faults,
-    scenario::{By, Scenario, amount},
+    scenario::{Scenario, amount},
 };
 use soundscape_engine::{
     element::Element,
@@ -203,7 +203,7 @@ fn simplest(mut tree: impl ValueTree<Value = Scenario>, mut fault: Finding) -> (
             break;
         }
         let simpler = tree.current();
-        let found = faults(&simpler.play(By::Graph));
+        let found = faults(&simpler.play());
         if let Some(same) = found.into_iter().find(|found| found.is_like(&fault)) {
             (scenario, fault) = (simpler, same);
             is_simpler = tree.simplify();
@@ -218,7 +218,7 @@ fn simplest(mut tree: impl ValueTree<Value = Scenario>, mut fault: Finding) -> (
 fn check(numbers: Range<u64>) {
     for number in numbers {
         let tree = draw(0, number);
-        let found = faults(&tree.current().play(By::Graph));
+        let found = faults(&tree.current().play());
         if let Some(&fault) = found.iter().find(|fault| !is_known(fault)) {
             let (scenario, fault) = simplest(tree, fault);
             panic!("scenario {number}: {fault}\nTo hear it: {scenario}");
@@ -263,10 +263,7 @@ fn long_fuzz() {
     println!("SOUNDSCAPE_FUZZ_SEED={seed}");
     let end = Instant::now() + Duration::from_secs(minutes * 60);
     let tries = in_parallel((0..).take_while(|_| Instant::now() < end), |number| {
-        (
-            number,
-            faults(&draw(seed, number).current().play(By::Graph)),
-        )
+        (number, faults(&draw(seed, number).current().play()))
     });
     println!("{} scenarios", tries.len());
 

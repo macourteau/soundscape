@@ -45,7 +45,6 @@ pub(super) const AIRY: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Bands that ring like the rims of glasses.
@@ -64,7 +63,6 @@ pub(super) const GLASSY: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Air from another room: dark, with half of it an octave lower. Its octaves shift against each other
@@ -85,7 +83,6 @@ pub(super) const NIGHT_AIR: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// A wind harp: tones that take turns, with a fifth in every note.
@@ -108,7 +105,6 @@ pub(super) const AEOLIAN: Definition = Definition {
         motion_time: 0.4,
         ..Drift::NONE
     },
-    effects: &[],
 };
 
 /// A thin shimmer an octave above the other tones. It has no glare, because what lies above 2 kHz is
@@ -131,7 +127,6 @@ pub(super) const FROST: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Widths of the bands in hertz: air, and tones that ring. The first partials of the profile are

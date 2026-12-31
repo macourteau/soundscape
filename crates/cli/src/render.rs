@@ -115,7 +115,7 @@ pub(crate) fn render(job: Job) -> Result<Vec<PathBuf>> {
 }
 
 /// Renders the stretch and returns the paths of its files.
-fn save(mut export: Export<Performer, Folder>, mut watch: Watch) -> Result<Vec<PathBuf>> {
+fn save(mut export: Export<Folder>, mut watch: Watch) -> Result<Vec<PathBuf>> {
     while !export.is_done() {
         watch.time(|| export.render())?;
         watch.report(export.time());

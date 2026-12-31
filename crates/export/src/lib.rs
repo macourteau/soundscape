@@ -1,6 +1,6 @@
 //! Saves a stretch of a timeline: as a mix, as separate stems and as MIDI.
 //!
-//! An [`Export`] goes on with a player from the start of the stretch and writes as it goes, so audio of
+//! An [`Export`] goes on with a performer from the start of the stretch and writes as it goes, so audio of
 //! any length needs little memory. It writes to a [`Storage`], which can be a folder or a browser's
 //! private files. A [`Recording`] writes audio that was played already to the same kind of place.
 

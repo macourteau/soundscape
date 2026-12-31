@@ -153,7 +153,7 @@ struct Running {
 struct State {
     element: Element,
     instrument: LiveInstrument,
-    /// The key and what effects want to know stay as they were at the start. No instrument asks.
+    /// The key stays as it was at the start. No instrument asks for it.
     music: Music,
     /// The last note that others gave way to.
     last: Option<Pitch>,

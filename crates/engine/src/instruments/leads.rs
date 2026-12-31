@@ -40,7 +40,6 @@ pub(super) const SOFT_PLUCK: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };
 
 /// A string that is plucked slowly and rings for longer. With [`SINE_PLUCK`] it lies between the
@@ -59,7 +58,6 @@ pub(super) const LONG_PLUCK: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: FLOWING,
-    effects: &[],
 };
 
 /// The same, but each note ends the one before, as on a single string.
@@ -82,7 +80,6 @@ pub(super) const SINE_PLUCK: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: FLOWING,
-    effects: &[],
 };
 
 /// Almost a sine, which connects the notes of a phrase.
@@ -103,7 +100,6 @@ pub(super) const GLIDING_SINE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: FLOWING,
-    effects: &[],
 };
 
 /// Like a bow drawn softly across low strings, which connects the notes of a phrase.
@@ -130,7 +126,6 @@ pub(super) const GLIDING_STRING: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: FLOWING,
-    effects: &[],
 };
 
 /// A quiet piano with felt between the hammers and the strings.
@@ -158,7 +153,6 @@ pub(super) const FELT_PIANO: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };
 
 /// An electric piano, with a little bell in its attack.
@@ -181,7 +175,6 @@ pub(super) const SOFT_TINES: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };
 
 /// A plucked metal tongue, with one high overtone that dies at once.
@@ -199,7 +192,6 @@ pub(super) const THUMB_PIANO: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };
 
 /// A string plucked in its middle, which leaves only the odd harmonics.
@@ -222,7 +214,6 @@ pub(super) const HOLLOW_HARP: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };
 
 /// A clarinet that glides from note to note.
@@ -253,7 +244,6 @@ pub(super) const HOLLOW_GLIDE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: FLOWING,
-    effects: &[],
 };
 
 /// A partial that stands for a whole piano note. Its damping says when the note has faded as far as
@@ -281,7 +271,6 @@ pub(super) const FELT_UPRIGHT: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };
 
 /// A grand piano, played softly.
@@ -304,5 +293,4 @@ pub(super) const GRAND_PIANO: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };

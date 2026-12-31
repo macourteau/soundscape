@@ -63,7 +63,7 @@ A scene lists the instruments that it allows for every element, also for one tha
 
 | Location | Responsibility |
 | --- | --- |
-| `crates/engine` | `Composition`, which is the music without its sound, and modules `composer`, `instruments`, `scenes` (with the controls and their ranges) and `dsp`: filters, oscillators, envelopes and other building blocks of the instruments. The modules `effects` and `mixer` are those of an earlier way to make the sound, which nobody hears. They go in step 7 of [Soundscape on Tonemill](2026-12-27-soundscape-on-tonemill.md#build-order) |
+| `crates/engine` | `Composition`, which is the music without its sound, and modules `composer`, `instruments`, `scenes` (with the controls and their ranges) and `dsp`: filters, oscillators, envelopes and other building blocks of the instruments. `mixer` says how levels and sends follow the controls, `ear` where other sounds make room for the leads, and `usual` how loud the mix usually is |
 | `crates/sound` | The performer, the graph with its equalizers, echoes, reverb and master, and Soundscape's own nodes |
 | `crates/session` | Log, branches, snapshots, seek, playback state |
 | `crates/export` | WAV, stem and MIDI writers |

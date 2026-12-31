@@ -1,4 +1,4 @@
-//! Pieces of music, written by the real composer and played by the engine or the graph.
+//! Pieces of music, written by the real composer and played by the graph.
 
 use std::{
     fmt::{self, Display, Formatter},
@@ -15,7 +15,7 @@ use soundscape_engine::{
     event::{Event, Note, NoteId, TimedEvent, Velocity},
     harmony::{Chord, HarmonicPlan, Pitch, PitchClass},
     instruments::InstrumentId,
-    mixer::{BusId, Mixer},
+    mixer::BusId,
     scenes::{Amount, ControlChange, Controls, LevelRange, Scene},
     test_sound::Recording,
     time::{SampleTime, Tempo, seconds},
@@ -59,7 +59,7 @@ impl Scenario {
     }
 
     /// Plays the stretch.
-    pub(super) fn play(&self, by: By) -> Stretch {
+    pub(super) fn play(&self) -> Stretch {
         let mut music = Composition::new(self.seed, self.scene.controls());
         for &change in &self.changes {
             music.apply(change).expect("a valid change");
@@ -88,7 +88,7 @@ impl Scenario {
                 }
             },
         )
-        .play(by)
+        .play()
     }
 }
 
@@ -222,7 +222,7 @@ impl Passage {
     }
 
     /// Plays all of it.
-    pub(super) fn play(&self, by: By) -> Stretch {
+    pub(super) fn play(&self) -> Stretch {
         let mut events = self.events.clone();
         // A note ends before the next one begins.
         events.sort_by_key(|timed| (timed.time, matches!(timed.event, Event::NoteOn(_))));
@@ -247,19 +247,8 @@ impl Passage {
                 }
             },
         )
-        .play(by)
+        .play()
     }
-}
-
-/// Who plays the music.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum By {
-    Engine,
-    Graph,
-}
-
-impl By {
-    pub(super) const ALL: [Self; 2] = [Self::Engine, Self::Graph];
 }
 
 /// Where somebody listens.
@@ -326,15 +315,15 @@ impl Score {
         }
     }
 
-    fn play(self, by: By) -> Stretch {
+    fn play(self) -> Stretch {
         // A reverb of its own for every element takes most of the time.
         let ([mix, output], parts) = thread::scope(|scope| {
             let score = &self;
-            let whole = scope.spawn(move || score.heard(by, [Place::Mix, Place::Output]));
+            let whole = scope.spawn(move || score.heard([Place::Mix, Place::Output]));
             let is_on = |element: &Element| score.controls.levels[*element].is_on();
             let parts = Element::ALL.into_iter().filter(is_on);
             let parts: Vec<_> = parts
-                .map(|element| scope.spawn(move || score.part(by, element)))
+                .map(|element| scope.spawn(move || score.part(element)))
                 .collect();
             let parts = parts
                 .into_iter()
@@ -365,13 +354,13 @@ impl Score {
 
     /// One element alone, as it is in the mix: the levels of all elements are known, on which the
     /// low cut of the drone depends, but there are only the notes of this one.
-    fn part(&self, by: By, element: Element) -> Part {
+    fn part(&self, element: Element) -> Part {
         let own = self.only(|timed| match timed.event {
             Event::NoteOn(note) => note.element == element,
             _ => true,
         });
         let places = [Place::Dry(element), Place::Unglued, Place::Reverb];
-        let [dry, heard, reverb] = own.heard(by, places);
+        let [dry, heard, reverb] = own.heard(places);
         let mut echoed = heard.clone();
         for (sum, reverb) in [
             (&mut echoed.left, reverb.left),
@@ -397,7 +386,7 @@ impl Score {
                     }
                     onsets % 2 == half
                 });
-                let [half] = every_second.heard(by, [Place::Dry(element)]);
+                let [half] = every_second.heard([Place::Dry(element)]);
                 half
             })
         });
@@ -411,52 +400,7 @@ impl Score {
     }
 
     /// What is heard of the stretch at these places.
-    fn heard<const COUNT: usize>(&self, by: By, places: [Place; COUNT]) -> [Recording; COUNT] {
-        match by {
-            By::Engine => self.heard_from_the_engine(places),
-            By::Graph => self.heard_from_the_graph(places),
-        }
-    }
-
-    fn heard_from_the_engine<const COUNT: usize>(
-        &self,
-        places: [Place; COUNT],
-    ) -> [Recording; COUNT] {
-        let (chance, controls) = (self.chance, &self.controls);
-        let is_dry = places.iter().all(|place| matches!(place, Place::Dry(_)));
-        let mut mixer = if is_dry {
-            Mixer::without_shared_effects(chance, controls, self.joined)
-        } else {
-            Mixer::new(chance, controls, self.joined, Rate::CLOCK)
-        };
-        if places.contains(&Place::Unglued) {
-            mixer.remove_glue();
-        }
-        let first = &self.bars[0];
-        mixer.join(first.now, &self.in_force, &first.controls);
-        let mut recordings = places.map(|_| Recording::default());
-        for bar in &self.bars {
-            mixer.render(bar.now, &bar.events, &bar.controls);
-            for (recording, place) in recordings.iter_mut().zip(places) {
-                recording.push(match place {
-                    Place::Dry(element) => mixer.stem(BusId::Element(element)),
-                    Place::Reverb => mixer.stem(BusId::Reverb),
-                    Place::Unglued | Place::Mix => mixer.mix(),
-                    Place::Output => mixer.output(),
-                });
-            }
-        }
-        let late = places.map(|place| match place {
-            Place::Output => mixer.output_latency(),
-            _ => mixer.mix_latency(),
-        });
-        self.judged(recordings, late)
-    }
-
-    fn heard_from_the_graph<const COUNT: usize>(
-        &self,
-        places: [Place; COUNT],
-    ) -> [Recording; COUNT] {
+    fn heard<const COUNT: usize>(&self, places: [Place; COUNT]) -> [Recording; COUNT] {
         let taps = places.map(|place| match place {
             Place::Dry(element) => Tap::Bus(BusId::Element(element)),
             Place::Reverb => Tap::Bus(BusId::Reverb),
@@ -499,21 +443,17 @@ impl Score {
             }
         }
         assert_eq!(player.take_faults(), [""; 0]);
-        self.judged(recordings, [player.latency(); COUNT])
+        self.judged(recordings, player.latency())
     }
 
     /// The stretch in recordings from the first bar on, which are late by so many samples.
     fn judged<const COUNT: usize>(
         &self,
         recordings: [Recording; COUNT],
-        late: [usize; COUNT],
+        late: usize,
     ) -> [Recording; COUNT] {
-        let mut late = late.into_iter();
-        recordings.map(|recording| {
-            let late = late.next().expect("one for each recording");
-            let Range { start, end } = self.judged;
-            recording.samples(start * BLOCK + late..end * BLOCK + late)
-        })
+        let Range { start, end } = self.judged;
+        recordings.map(|recording| recording.samples(start * BLOCK + late..end * BLOCK + late))
     }
 
     /// The instruments of all elements and when they got them.

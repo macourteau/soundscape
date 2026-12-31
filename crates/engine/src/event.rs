@@ -1,4 +1,4 @@
-//! What the composer tells the mixer, and what the page draws and MIDI files record.
+//! What the composer tells whoever plays its music, and what the page draws and MIDI files record.
 
 use serde::{Deserialize, Serialize};
 

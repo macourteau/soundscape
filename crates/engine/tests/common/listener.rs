@@ -1,10 +1,8 @@
-//! A listener who keeps changing the controls while the engine plays.
+//! A listener who keeps changing the controls while the music plays.
 
 use soundscape_engine::{
-    Engine,
     audio::{BLOCK, SAMPLE_RATE},
     element::Element,
-    event::Event,
     harmony::{Mode, PitchClass},
     instruments::InstrumentSet,
     scenes::{BassStyle, Change, ControlChange, Course, LevelRange, Moment},
@@ -75,49 +73,5 @@ pub(crate) fn change(moment: Option<Moment>, number: usize) -> Change {
         Change::Glide(change)
     } else {
         Change::Set(change)
-    }
-}
-
-/// Makes the change that belongs to a second of the music.
-pub(crate) fn listen(engine: &mut Engine, second: usize) {
-    let change = change(engine.moment(), second);
-    engine.apply(change).expect("a valid change");
-}
-
-/// What happened in a stretch of music.
-#[derive(Debug, Default)]
-pub(crate) struct Seen {
-    chords: usize,
-    bells: usize,
-    leads: usize,
-    strokes: usize,
-    instruments: usize,
-}
-
-impl Seen {
-    pub(crate) fn add(&mut self, event: &Event) {
-        match event {
-            Event::Harmony(_) => self.chords += 1,
-            Event::Instrument { .. } => self.instruments += 1,
-            Event::NoteOn(note) if note.element == Element::Bells => self.bells += 1,
-            Event::NoteOn(note) if note.element == Element::Leads => self.leads += 1,
-            Event::NoteOn(note) if note.element == Element::Percussion => self.strokes += 1,
-            _ => {}
-        }
-    }
-
-    /// Fails unless there was some of everything.
-    pub(crate) fn assert_varied(&self) {
-        let Self {
-            chords,
-            bells,
-            leads,
-            strokes,
-            instruments,
-        } = *self;
-        assert!(
-            chords.min(bells) >= 6 && leads >= 3 && strokes >= 40 && instruments >= 20,
-            "{self:?}"
-        );
     }
 }

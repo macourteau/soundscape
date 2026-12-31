@@ -1,14 +1,19 @@
-//! Levels: how control values become gains, wander and glide.
+//! What decides how loud every bus is, for whoever mixes the sound.
 
 use serde::{Deserialize, Serialize};
 
+pub use crate::dsp::Glide;
 use crate::{
     audio::{Gain, SAMPLE_RATE},
     chance::Chance,
+    echo::ShortEcho,
     element::{Element, PerElement},
-    scenes::LevelRange,
+    scenes::{Controls, LevelRange},
     time::SampleTime,
 };
+
+/// Seconds in which the sends move to another short echo.
+pub const ECHO_FADE: f32 = 20.0;
 
 /// Samples between the points a wandering level passes through: 90 seconds.
 const WANDER_SLOT: u64 = 90 * SAMPLE_RATE as u64;
@@ -17,9 +22,59 @@ const WANDER_SLOT: u64 = 90 * SAMPLE_RATE as u64;
 /// half a second.
 const SMOOTHING: f32 = 0.025;
 
+/// A place where sound is added up, processed and passed on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BusId {
+    /// What the tracks of one element play.
+    Element(Element),
+    /// The shared reverb.
+    Reverb,
+    /// The shared echo, with repeats on the beat.
+    Echo,
+    /// The shared echo whose repeats alternate between left and right.
+    PingPongEcho,
+    /// The shared echo that repeats single phrases bars later.
+    LongEcho,
+}
+
+impl BusId {
+    /// Every bus.
+    pub fn all() -> impl Iterator<Item = Self> {
+        let elements = Element::ALL.into_iter().map(Self::Element);
+        elements.chain([Self::Reverb, Self::Echo, Self::PingPongEcho, Self::LongEcho])
+    }
+}
+
 /// Gain for a level from 0 to 1. The square makes the slider feel even: half is 12 dB down.
-pub(super) fn gain(level: f32) -> f32 {
+fn gain(level: f32) -> f32 {
     level * level
+}
+
+/// How much of what tracks send goes to the ping-pong echo once this one is in use.
+#[must_use]
+pub const fn ping_pong(echo: ShortEcho) -> f32 {
+    match echo {
+        ShortEcho::Steady => 0.0,
+        ShortEcho::PingPong => 1.0,
+    }
+}
+
+/// Gain of a bus at one moment.
+#[must_use]
+pub fn level_of(id: BusId, controls: &Controls, chance: Chance, time: SampleTime) -> f32 {
+    match id {
+        BusId::Element(element) => gain(wander(controls.levels[element], element, chance, time)),
+        BusId::Reverb => controls.reverb.fraction(),
+        BusId::Echo | BusId::PingPongEcho | BusId::LongEcho => {
+            echo_return(controls.echo.fraction())
+        }
+    }
+}
+
+/// Gain of the return of an echo. It rises quickly, because other sounds would cover the repeats,
+/// and flattens, so that none comes back louder than its note.
+fn echo_return(control: f32) -> f32 {
+    1.2 * (1.0 - (1.0 - control).powi(3))
 }
 
 /// Elements at their maximum that fit below the ceiling of the master together. The built-in scenes

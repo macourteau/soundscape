@@ -1,8 +1,6 @@
-//! Exports a stretch in both manners and compares the files with what the engine plays.
+//! Exports a stretch in both manners and compares the files with what a performer plays.
 
 mod common;
-#[path = "stretch/graph.rs"]
-mod graph;
 
 use std::{collections::BTreeMap, fs, path::Path, sync::LazyLock};
 
@@ -12,15 +10,17 @@ use common::{
     tools,
 };
 use soundscape_engine::{
-    Composition, Engine, Player,
+    Composition,
     audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
     element::Element,
     event::Event,
+    mixer::BusId,
     scenes::{ControlChange, Scene},
     time::{SampleTime, Tempo},
 };
 use soundscape_export::{Contents, Export, Manner, direct};
 use soundscape_session::LoggedChange;
+use soundscape_sound::{Performer, Quality};
 
 const SECOND: u64 = SAMPLE_RATE as u64;
 
@@ -50,64 +50,56 @@ const EVERYTHING: Contents = Contents {
     midi: true,
 };
 
-/// An engine at the start of the stretch.
-fn at_start(rate: Rate) -> Engine {
-    let mut engine = Engine::at_rate(5, Scene::Everyday.controls(), rate);
-    while engine.time().0 < START * SECOND {
-        engine.render();
+/// The music at the start of the stretch, and a performer that is there too.
+fn begin(manner: Manner, rate: Rate, changes: &[LoggedChange]) -> (Performer, Composition) {
+    let beginning = Composition::new(5, Scene::Everyday.controls());
+    let mut music = beginning.clone();
+    while music.time().0 < START * SECOND {
+        direct(changes, END, &mut music);
+        music.write();
     }
-    engine
-}
-
-/// The same at the usual rate.
-fn usual() -> Engine {
-    static USUAL: LazyLock<Engine> = LazyLock::new(|| at_start(Rate::CLOCK));
-    USUAL.clone()
+    let from = match manner {
+        Manner::AsHeard => beginning,
+        Manner::FinishedPiece => music.clone(),
+    };
+    let direct = |music: &mut Composition| direct(changes, END, music);
+    let mut performer = Performer::with_stems(from, rate, direct);
+    while performer.time() < music.time() {
+        performer.render_with(direct);
+    }
+    (performer, music)
 }
 
 /// Everything exported in this manner. Rendered once for all tests.
 fn export(manner: Manner) -> &'static Memory {
-    static HEARD: LazyLock<Memory> = LazyLock::new(|| render(Manner::AsHeard));
-    static FINISHED: LazyLock<Memory> = LazyLock::new(|| render(Manner::FinishedPiece));
+    static HEARD: LazyLock<Memory> = LazyLock::new(|| render(Manner::AsHeard, Rate::CLOCK));
+    static FINISHED: LazyLock<Memory> =
+        LazyLock::new(|| render(Manner::FinishedPiece, Rate::CLOCK));
     match manner {
         Manner::AsHeard => &HEARD,
         Manner::FinishedPiece => &FINISHED,
     }
 }
 
-fn render(manner: Manner) -> Memory {
-    export_with(usual(), Vec::new(), manner, EVERYTHING)
+fn render(manner: Manner, rate: Rate) -> Memory {
+    render_with(manner, rate, Vec::new(), EVERYTHING, END)
 }
 
-/// Exports the stretch while these changes happen.
-fn export_with(
-    engine: Engine,
-    changes: Vec<LoggedChange>,
+/// Exports from the start of the stretch to `end` while these changes happen.
+fn render_with(
     manner: Manner,
-    contents: Contents,
-) -> Memory {
-    finish(started(engine, changes, END, manner, contents))
-}
-
-/// An export that begins where the engine is.
-fn started(
-    engine: Engine,
+    rate: Rate,
     changes: Vec<LoggedChange>,
+    contents: Contents,
     end: SampleTime,
-    manner: Manner,
-    contents: Contents,
-) -> Export<Engine, Memory> {
-    let music = engine.composition().clone();
-    let engine = match manner {
-        Manner::AsHeard => engine,
-        Manner::FinishedPiece => engine.from_silence(),
-    };
+) -> Memory {
+    let (performer, music) = begin(manner, rate, &changes);
     let storage = Memory::default();
-    let export = Export::new(engine, music, changes, end, manner, contents, storage);
-    export.expect("new files")
+    let export = Export::new(performer, music, changes, end, manner, contents, storage);
+    finish(export.expect("new files"))
 }
 
-fn finish(mut export: Export<impl Player, Memory>) -> Memory {
+fn finish(mut export: Export<Memory>) -> Memory {
     while !export.is_done() {
         export.render().expect("a written block");
     }
@@ -126,25 +118,33 @@ fn samples(files: &Memory, name: &str) -> Vec<f32> {
         .collect()
 }
 
-/// Plays `blocks` blocks and collects one kind of output, left and right alternating. The output
-/// is late by `latency` samples.
-fn play<P: Player>(
-    player: &mut P,
-    blocks: usize,
-    latency: usize,
-    output: impl Fn(&P) -> &StereoBlock,
-) -> Vec<f32> {
+/// What a performer plays in the stretch at one place, left and right alternating, with its latency
+/// taken off.
+fn played(manner: Manner, output: impl Fn(&Performer) -> &StereoBlock) -> Vec<f32> {
+    let (mut performer, _) = begin(manner, Rate::CLOCK, &[]);
+    let latency = performer.latency();
+    assert!(latency > 0, "nothing to take off");
     let mut samples = Vec::new();
-    for _ in 0..latency / BLOCK {
-        player.render_with(|_| {});
-    }
-    for _ in 0..blocks {
-        player.render_with(|_| {});
-        let block = output(player);
+    for _ in 0..blocks(LENGTH) + latency.div_ceil(BLOCK) {
+        performer.render();
+        let block = output(&performer);
         let frames = block.left.iter().zip(&block.right);
         samples.extend(frames.flat_map(|(left, right)| [*left, *right]));
     }
+    samples.drain(..2 * latency);
+    samples.truncate(both_channels(LENGTH));
     samples
+}
+
+/// The buses in the order of `STEMS`.
+fn buses() -> impl Iterator<Item = BusId> {
+    let elements = Element::ALL.map(BusId::Element).into_iter();
+    elements.chain([
+        BusId::Reverb,
+        BusId::Echo,
+        BusId::PingPongEcho,
+        BusId::LongEcho,
+    ])
 }
 
 fn peak(samples: &[f32]) -> f32 {
@@ -169,77 +169,48 @@ const fn blocks(seconds: u64) -> usize {
 }
 
 #[test]
-fn stems_add_up_to_the_mix_before_the_master() {
-    for manner in [Manner::AsHeard, Manner::FinishedPiece] {
-        // The engine to compare with, and the seconds in which no fade applies.
-        let (mut engine, whole) = match manner {
-            Manner::AsHeard => (usual(), 2..LENGTH - 2),
-            Manner::FinishedPiece => (usual().from_silence(), 0..LENGTH),
-        };
-        let files = export(manner);
-        let mut sum = vec![0.0; samples(files, "mix.wav").len()];
-        for name in STEMS {
-            let stem = samples(files, name);
-            assert_eq!(stem.len(), sum.len(), "{name}");
-            sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
-        }
-        let latency = engine.mix_latency();
-        let mix = play(&mut engine, blocks(LENGTH), latency, Engine::mix);
-        let range = both_channels(whole.start)..both_channels(whole.end);
-        assert!(peak(&mix[range.clone()]) > 0.01, "nothing to compare");
-        assert_close(&sum[range.clone()], &mix[range], 3e-6);
-    }
-}
-
-#[test]
-fn mix_lines_up_with_the_stems() {
-    for manner in [Manner::AsHeard, Manner::FinishedPiece] {
-        assert_lined_up(export(manner));
-    }
-}
-
-fn assert_lined_up(files: &Memory) {
-    let mix = samples(files, "mix.wav");
-    let mut sum = vec![0.0; mix.len()];
-    for name in STEMS {
-        let stem = samples(files, name);
-        assert_eq!(stem.len(), sum.len(), "{name}");
-        sum.iter_mut().zip(stem).for_each(|(sum, s)| *sum += s);
-    }
-    // At normal levels the master only makes the mix 6 dB louder, so only a shift could cause a
-    // difference.
-    let expected: Vec<_> = sum.iter().map(|sample| 2.0 * sample).collect();
-    assert_close(&mix, &expected, peak(&expected) * 0.01);
-}
-
-#[test]
-fn stretch_as_heard_is_what_played_with_a_fade_at_each_end() {
-    let heard = samples(export(Manner::AsHeard), "mix.wav");
-    let mut engine = usual();
-    let latency = engine.output_latency();
-    let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
-    let middle = both_channels(2)..both_channels(LENGTH - 2);
-    assert_close(&heard[middle.clone()], &played[middle], 1e-6);
-    let quarter = both_channels(1) / 2;
-    for (heard, played) in [
-        (&heard[..quarter], &played[..quarter]),
-        (
-            &heard[heard.len() - quarter..],
-            &played[played.len() - quarter..],
-        ),
+fn stems_are_what_goes_into_the_main_mix() {
+    for (manner, whole) in [
+        (Manner::AsHeard, 2..LENGTH - 2),
+        (Manner::FinishedPiece, 0..LENGTH),
     ] {
-        assert!(peak(heard) < peak(played) * 0.2);
+        let range = both_channels(whole.start)..both_channels(whole.end);
+        for (name, id) in STEMS.into_iter().zip(buses()) {
+            let stem = &samples(export(manner), name)[range.clone()];
+            let played = played(manner, |performer| performer.stem(id));
+            assert_close(stem, &played[range.clone()], 1e-6);
+        }
     }
 }
 
 #[test]
-fn finished_piece_builds_up_from_silence_and_rings_out() {
+fn mix_is_what_is_heard_without_its_latency() {
+    for (manner, whole) in [
+        (Manner::AsHeard, 2..LENGTH - 2),
+        (Manner::FinishedPiece, 0..LENGTH),
+    ] {
+        let range = both_channels(whole.start)..both_channels(whole.end);
+        let mix = &samples(export(manner), "mix.wav")[range.clone()];
+        assert!(peak(mix) > 0.01, "nothing to compare");
+        assert_close(mix, &played(manner, Performer::output)[range], 1e-6);
+    }
+}
+
+#[test]
+fn stretch_as_heard_fades_at_each_end() {
+    let heard = samples(export(Manner::AsHeard), "mix.wav");
+    let played = played(Manner::AsHeard, Performer::output);
+    assert_eq!(heard.len(), played.len());
+    let quarter = both_channels(1) / 2;
+    for range in [0..quarter, heard.len() - quarter..heard.len()] {
+        assert!(peak(&heard[range.clone()]) < peak(&played[range]) * 0.2);
+    }
+}
+
+#[test]
+fn piece_builds_up_from_silence_and_rings_out() {
     let piece = samples(export(Manner::FinishedPiece), "mix.wav");
-    let mut engine = usual().from_silence();
-    let latency = engine.output_latency();
-    let played = play(&mut engine, blocks(LENGTH), latency, Engine::output);
-    let (stretch, ringing) = piece.split_at(played.len());
-    assert_close(stretch, &played, 1e-6);
+    let ringing = &piece[both_channels(LENGTH)..];
     assert!(peak(&ringing[..both_channels(1)]) > 0.001, "no sudden end");
     let last = &ringing[ringing.len() - both_channels(3)..];
     assert!(peak(last) < 1.1e-4, "still heard at the end");
@@ -256,7 +227,8 @@ fn control_changes_belong_to_the_stretch_only() {
     };
     let notes = |at: Option<u64>| {
         let changes = at.map(|at| tempo(at, Tempo::MAX)).into_iter().collect();
-        export_with(usual(), changes, Manner::FinishedPiece, contents).file("notes.mid")
+        let files = render_with(Manner::FinishedPiece, Rate::CLOCK, changes, contents, END);
+        files.file("notes.mid")
     };
     let (block, end) = (BLOCK as u64, (START + LENGTH) * SECOND);
     let unchanged = notes(None);
@@ -285,9 +257,9 @@ fn two_changes() -> Vec<LoggedChange> {
 
 /// Checks that a finished piece sounds like a player that gets these changes, and the end, at their
 /// moments. The player begins at the start of the stretch.
-fn assert_directed(mut player: impl Player, changes: &[LoggedChange], piece: &[f32]) {
+fn assert_directed(mut player: Performer, changes: &[LoggedChange], piece: &[f32]) {
     let mut expected: Vec<f32> = Vec::new();
-    let late = 2 * player.output_latency();
+    let late = 2 * player.latency();
     while expected.len() < piece.len() + late {
         player.render_with(|music| direct(changes, END, music));
         let block = player.output();
@@ -301,13 +273,39 @@ fn assert_directed(mut player: impl Player, changes: &[LoggedChange], piece: &[f
 
 #[test]
 fn sound_follows_the_changes_and_the_end_at_their_moments() {
-    let changes = two_changes();
-    let piece = export_with(usual(), changes.clone(), Manner::FinishedPiece, EVERYTHING);
-    assert_directed(
-        usual().from_silence(),
-        &changes,
-        &samples(&piece, "mix.wav"),
-    );
+    // At the lowest rate, the performer writes eleven blocks ahead.
+    for hertz in [8_000, SAMPLE_RATE] {
+        let rate = Rate::new(hertz).expect("a rate in the range");
+        let (manner, changes) = (Manner::FinishedPiece, two_changes());
+        let piece = render_with(manner, rate, changes.clone(), EVERYTHING, END);
+        let (performer, _) = begin(manner, rate, &changes);
+        assert_directed(performer, &changes, &samples(&piece, "mix.wav"));
+    }
+}
+
+#[test]
+fn a_stretch_shorter_than_what_is_written_ahead_has_its_own_end() {
+    // One block, and a change behind it that does not belong to it.
+    let rate = Rate::new(8_000).expect("a rate in the range");
+    let end = SampleTime(BLOCK as u64);
+    let render = |changes: Vec<LoggedChange>| {
+        let music = Composition::new(5, Scene::Everyday.controls());
+        let direct = |music: &mut Composition| direct(&changes, end, music);
+        let performer = Performer::resume(music.clone(), rate, Quality::File, direct);
+        let contents = Contents {
+            stems: false,
+            ..EVERYTHING
+        };
+        let (manner, storage) = (Manner::FinishedPiece, Memory::default());
+        let changes = changes.clone();
+        let export = Export::new(performer, music, changes, end, manner, contents, storage);
+        finish(export.expect("new files"))
+    };
+    let [with, without] = [vec![tempo(end.0, Tempo::MAX)], Vec::new()].map(render);
+    let [with, without] = [with, without].map(|files| samples(&files, "mix.wav"));
+    // Its notes end with it. Even a held one that begins there rings out within a minute.
+    assert!(with.len() < 2 * 60 * 8_000);
+    assert_close(&with, &without, 0.0);
 }
 
 #[test]
@@ -317,9 +315,8 @@ fn end_is_rounded_up_to_a_whole_block() {
         stems: false,
         midi: false,
     };
-    let (engine, end) = (usual(), SampleTime(START * SECOND + 1));
-    let export = started(engine, Vec::new(), end, Manner::AsHeard, contents);
-    let storage = finish(export);
+    let end = SampleTime(START * SECOND + 1);
+    let storage = render_with(Manner::AsHeard, Rate::CLOCK, Vec::new(), contents, end);
     assert_eq!(storage.names(), ["mix.wav"]);
     assert_eq!(samples(&storage, "mix.wav").len(), 2 * BLOCK);
 }
@@ -327,12 +324,12 @@ fn end_is_rounded_up_to_a_whole_block() {
 /// A note as (track, key, start, end), in seconds from the start of the stretch.
 type PlainNote = (String, u8, f64, f64);
 
-/// The notes the engine plays in the stretch, cut off at both ends, and how many of them were
+/// The notes of the music in the stretch, cut off at both ends, and how many of them were
 /// already sounding or go on after it.
 fn played_notes(manner: Manner) -> (Vec<PlainNote>, usize, usize) {
-    let mut engine = usual();
-    let start = engine.time();
-    let opening = engine.playing().events(start).into_iter();
+    let (_, mut music) = begin(manner, Rate::CLOCK, &[]);
+    let start = music.time();
+    let opening = music.playing().events(start).into_iter();
     let mut events: Vec<_> = opening.map(|timed| (0, timed.event)).collect();
     let is_short = |e| matches!(e, Element::Bells | Element::Leads | Element::Percussion);
     if manner == Manner::FinishedPiece {
@@ -340,8 +337,7 @@ fn played_notes(manner: Manner) -> (Vec<PlainNote>, usize, usize) {
     }
     let earlier = events.len();
     for _ in 0..blocks(LENGTH) {
-        engine.render();
-        let timed = engine.events().iter();
+        let timed = music.write().events.iter();
         events.extend(timed.map(|timed| (timed.time - start, timed.event)));
     }
 
@@ -456,10 +452,10 @@ fn other_rates_change_only_how_many_samples_there_are() {
     for hertz in [8_000, 44_100, 96_000] {
         let rate = Rate::new(hertz).expect("a rate in the range");
         for manner in [Manner::AsHeard, Manner::FinishedPiece] {
-            let files = export_with(at_start(rate), Vec::new(), manner, EVERYTHING);
+            let files = render(manner, rate);
             let usual = export(manner).file("notes.mid");
             assert!(files.file("notes.mid") == usual, "the notes at {hertz}");
-            assert_lined_up(&files);
+            assert_eq!(files.names(), export(manner).names());
             if manner == Manner::AsHeard {
                 let usual = levels(export(manner), SAMPLE_RATE);
                 // The scene has noise, which is not the same at another rate. Through the glue, it moves

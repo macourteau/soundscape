@@ -7,7 +7,7 @@ mod digest;
 use std::fmt::Write;
 
 use digest::{Comparison, Digest};
-use soundscape_engine::{Engine, audio::StereoBlock, scenes::Scene};
+use soundscape_engine::{Composition, audio::StereoBlock, scenes::Scene};
 
 fn of_sound(samples: [f32; 4]) -> String {
     let mut block = StereoBlock::SILENCE;
@@ -41,9 +41,8 @@ fn digest_tells_the_smallest_difference_and_not_the_sign_of_zero() {
 
 #[test]
 fn digest_tells_events_apart_by_what_and_when() {
-    let mut engine = Engine::new(1, Scene::Everyday.controls());
-    engine.render();
-    let [first, second, ..] = engine.events() else {
+    let mut music = Composition::new(1, Scene::Everyday.controls());
+    let [first, second, ..] = music.write().events else {
         panic!("the music begins with several events");
     };
     let mut later = *first;

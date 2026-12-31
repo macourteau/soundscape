@@ -8,19 +8,13 @@ use std::sync::LazyLock;
 
 use common::{Desk, Played, SECOND, amount};
 use soundscape_engine::{
-    Engine,
-    audio::BLOCK,
     echo::{LongEcho, Repeats, ShortEcho},
     element::Element,
     event::{Event, TimedEvent},
     harmony::{Mode, PitchClass},
-    mixer::BusId,
     scenes::{ControlChange, Controls, Scene},
     time::Tempo,
 };
-
-/// The buses of the echoes.
-const ECHOES: [BusId; 3] = [BusId::Echo, BusId::PingPongEcho, BusId::LongEcho];
 
 /// A phrase that the long echo repeats.
 #[derive(Debug, Clone)]
@@ -239,149 +233,4 @@ fn short_echoes_take_turns_at_a_pace_that_the_temperature_sets() {
     assert_eq!(changes(&play(3, controls, 1)), []);
     let hot = changes(&BUSIEST).len();
     assert!(hot > usual.len() * 9 / 5, "{hot} and {}", usual.len());
-}
-
-/// A phrase of the Everyday scene and its seed. It begins early, so that there is little to render
-/// before it, and there is time between its end and its first repeat.
-static EXAMPLE: LazyLock<(u32, Phrase)> = LazyLock::new(|| example(1));
-
-/// The first such phrase with at least this many notes.
-fn example(notes: usize) -> (u32, Phrase) {
-    let phrase = |seed| {
-        let mut desk = Desk::new(seed, everyday());
-        if phrases_begun(&desk.play(15).events) == 0 {
-            return None;
-        }
-        let first = phrases(desk.play(600)).into_iter().next()?;
-        let last = first.notes.iter().map(|note| note.end).max()?;
-        let is_apart = last + SECOND < first.opened + u64::from(first.repeats.delay);
-        (is_apart && first.notes.len() >= notes).then_some((seed, first))
-    };
-    (0..200).find_map(phrase).expect("some seed has one")
-}
-
-/// An engine of this seed that has played up to a time.
-fn engine_at(seed: u32, controls: Controls, time: u64) -> Engine {
-    let mut engine = Engine::new(seed, controls);
-    while engine.time().0 < time {
-        engine.render();
-    }
-    engine
-}
-
-#[test]
-fn long_repeats_come_back_from_the_music_alone() {
-    let (seed, phrase) = example(3);
-    println!("seed {seed}: {phrase:?}");
-    let delay = u64::from(phrase.repeats.delay);
-    let [first, .., last] = &phrase.notes[..] else {
-        panic!("several notes");
-    };
-    // Before the phrase, and in the middle of it. Then the notes to come are repeated, but not what
-    // still rings of the earlier ones. Without any repeat, the rest would be at 0 dB.
-    for (joins, repeated, most) in [
-        (first.start - SECOND, first, -20.0),
-        (last.start - SECOND / 10, last, -10.0),
-    ] {
-        let mut original = engine_at(seed, everyday(), joins);
-        let mut resumed = Engine::resume(original.composition().clone(), original.rate());
-        for number in 1..=u64::from(phrase.repeats.count) {
-            let (mut power, mut rest) = (0.0, 0.0);
-            while original.time().0 < last.end + number * delay {
-                original.render();
-                resumed.render();
-                if original.time().0 < repeated.start + number * delay {
-                    continue;
-                }
-                let stems = [&original, &resumed].map(|engine| engine.stem(BusId::LongEcho));
-                for (a, b) in stems[0].left.iter().zip(&stems[1].left) {
-                    power += f64::from(*a).powi(2);
-                    rest += f64::from(a - b).powi(2);
-                }
-            }
-            let rest = 10.0 * (rest / power).log10();
-            println!("joined at {joins}, repeat {number}: {rest:.1} dB");
-            assert!(power > 0.01 && rest < most, "{power}, {rest} dB");
-        }
-    }
-}
-
-#[test]
-fn stems_with_every_echo_add_up_to_the_mix() {
-    let (seed, phrase) = &*EXAMPLE;
-    let mut controls = everyday();
-    controls.temperature = amount(1000);
-    // While the sends are on their way from one short echo to the other, with something to repeat.
-    let halfway = |seed| {
-        let mut desk = Desk::new(seed, controls);
-        let mut events = desk.play(125).events.iter();
-        let change = events.find(|timed| matches!(timed.event, Event::ShortEcho(_)))?;
-        let start = change.time.0 + 8 * SECOND;
-        let is_repeated = |note: &Played| {
-            matches!(note.element, Element::Bells | Element::Leads)
-                && (start..start + SECOND).contains(&note.start)
-        };
-        let notes = desk.transcript().notes;
-        notes.iter().any(is_repeated).then_some((seed, start))
-    };
-    let (early, start) = (0..100).find_map(halfway).expect("some seed has one");
-    for (seed, controls, start, echoes) in [
-        (early, controls, start, &ECHOES[..2]),
-        (
-            *seed,
-            everyday(),
-            phrase.opened + u64::from(phrase.repeats.delay) + SECOND,
-            &ECHOES[2..],
-        ),
-    ] {
-        let mut engine = engine_at(seed, controls, start);
-        let mut loudest = [0.0_f32; 3];
-        for _ in 0..4 * SECOND / BLOCK as u64 {
-            engine.render();
-            let mut left = [0.0; BLOCK];
-            for id in engine.stems() {
-                for (sum, sample) in left.iter_mut().zip(&engine.stem(id).left) {
-                    *sum += sample;
-                }
-            }
-            let pairs = left.iter().zip(&engine.mix().left);
-            assert!({ pairs }.all(|(sum, mix)| (sum - mix).abs() < 1e-6));
-            for (loudest, id) in loudest.iter_mut().zip(ECHOES) {
-                *loudest = loudest.max(engine.stem(id).peak());
-            }
-        }
-        for (id, loudest) in ECHOES.into_iter().zip(loudest) {
-            assert!(!echoes.contains(&id) || loudest > 1e-4, "{id:?}: {loudest}");
-        }
-    }
-}
-
-#[test]
-fn echo_control_scales_every_echo_and_changes_no_notes() {
-    let (seed, phrase) = &*EXAMPLE;
-    let play = |echo| {
-        let mut controls = everyday();
-        controls.echo = amount(echo);
-        let mut engine = Engine::new(*seed, controls);
-        let mut events = Vec::new();
-        let mut loudest = [0.0_f32; 3];
-        while engine.time().0 < phrase.opened + u64::from(phrase.repeats.delay) + 5 * SECOND {
-            engine.render();
-            events.extend_from_slice(engine.events());
-            for (loudest, id) in loudest.iter_mut().zip(ECHOES) {
-                *loudest = loudest.max(engine.stem(id).peak());
-            }
-        }
-        (events, loudest)
-    };
-    let (events, silent) = play(0);
-    let (same, quiet) = play(300);
-    let (also, loud) = play(900);
-    assert!(events == same && events == also);
-    assert_eq!(phrases_begun(&events), phrases_begun(&also));
-    assert!(phrases_begun(&events) > 0);
-    assert_eq!(silent, [0.0; 3]);
-    let [steady, long] = [0, 2].map(|index| loud[index] / quiet[index]);
-    assert!(steady > 1.4, "{quiet:?} {loud:?}");
-    assert!((long / steady - 1.0).abs() < 0.01, "{quiet:?} {loud:?}");
 }

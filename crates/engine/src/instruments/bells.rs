@@ -32,7 +32,6 @@ pub(super) const SMALL_GLASS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// A small cast bell.
@@ -61,7 +60,6 @@ pub(super) const BRONZE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// A large metal bowl struck with a soft mallet: dark, long and swaying slowly. As in a real one, the
@@ -87,7 +85,6 @@ pub(super) const SINGING_BOWL: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// A vibraphone with soft mallets, whose motor hardly turns. Its upper partial, two octaves above the
@@ -107,7 +104,6 @@ pub(super) const SOFT_VIBES: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// A wet finger on the rim of a glass. It swells instead of striking.
@@ -125,7 +121,6 @@ pub(super) const RUBBED_GLASS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// A short, warm bar of wood, tuned like that of a xylophone. Unlike in metal, its upper partials are
@@ -144,7 +139,6 @@ pub(super) const ROSEWOOD: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 #[cfg(test)]

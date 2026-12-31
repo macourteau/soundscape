@@ -32,7 +32,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::{SAMPLE_RATE, StereoMut},
-    effects::SlotSettings,
     element::Element,
     event::{Note, NoteId},
     music::Music,
@@ -85,12 +84,6 @@ pub trait Instrument {
 
     /// Whether every note has faded, so that an outgoing instrument can be removed.
     fn is_silent(&self) -> bool;
-
-    /// How far the sends to the short echoes are open, from 0 to 1: that to the steady one and that
-    /// to the ping-pong one. An instrument with several sounds can echo some of them only.
-    fn short_echoes(&self) -> [f32; 2] {
-        [1.0; 2]
-    }
 }
 
 /// How far a note opens the sends to the short echoes, from 0 to 1: that to the steady one and that to
@@ -120,8 +113,6 @@ pub struct Definition {
     pub profile: Profile,
     /// How far they move by themselves.
     pub drift: Drift,
-    /// The effects on its track, in order.
-    pub effects: &'static [SlotSettings],
 }
 
 /// Names an instrument.
@@ -420,7 +411,6 @@ impl InstrumentId {
             && (share_one || matches!(method, AnyInstrument::TunedNoise(_)))
             && ((a.profile.sustain > 0.0) == (b.profile.sustain > 0.0)
                 || matches!(method, AnyInstrument::Gliding(_)))
-            && a.effects == b.effects
     }
 
     /// Whether the change from one of the two to the other is a small one: it

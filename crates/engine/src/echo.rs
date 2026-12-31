@@ -4,10 +4,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::SAMPLE_RATE,
-    effects::NoteValue,
     element::Element,
     time::{Tempo, seconds},
 };
+
+/// The length of a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteValue {
+    /// One beat.
+    Quarter,
+    /// Three quarters of a beat.
+    DottedEighth,
+}
+
+impl NoteValue {
+    /// How many beats it lasts.
+    #[must_use]
+    pub const fn beats(self) -> f64 {
+        match self {
+            Self::Quarter => 1.0,
+            Self::DottedEighth => 0.75,
+        }
+    }
+
+    /// How many seconds it lasts, to the nearest pair of ticks.
+    pub(crate) fn seconds(self, tempo: Tempo) -> f64 {
+        const PAIRS: f64 = SAMPLE_RATE as f64 / 2.0;
+        (tempo.samples_per_beat() / 2.0 * self.beats()).round() / PAIRS
+    }
+}
 
 /// The short echoes. All tracks send to the one in use, and none to the others.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

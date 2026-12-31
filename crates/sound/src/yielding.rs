@@ -6,8 +6,7 @@ mod tests;
 use serde::{Deserialize, Serialize};
 use soundscape_engine::{
     audio::{BLOCK, Rate, SAMPLE_RATE},
-    effects::Ear,
-    mixer::ROOM_FOR_LEADS,
+    ear::Ear,
 };
 use tonemill::{
     Layout,
@@ -86,11 +85,10 @@ struct SteadyEar {
 
 impl SteadyEar {
     fn new(rate: Rate) -> Self {
-        let yielding = ROOM_FOR_LEADS.yields.expect("the band yields");
         let samples = BLOCK as f64 * f64::from(rate.hertz()) / f64::from(SAMPLE_RATE);
         let block = vec![0.0; samples.round() as usize];
         Self {
-            ear: Ear::new(yielding, &ROOM_FOR_LEADS, rate),
+            ear: Ear::new(rate),
             block: [(); 2].map(|()| block.clone().into()),
             filled: 0,
             yielded: 0.0,

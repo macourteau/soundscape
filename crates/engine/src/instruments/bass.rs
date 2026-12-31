@@ -43,7 +43,6 @@ pub(super) const ROUND: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: SLOW,
-    effects: &[],
 };
 
 /// A short, springy note: the filter closes quickly and upper partials die first.
@@ -71,7 +70,6 @@ pub(super) const RUBBER: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: PLUCKED,
-    effects: &[],
 };
 
 /// Almost only the fundamental, with just enough above it to be heard anywhere. That little comes
@@ -93,7 +91,6 @@ pub(super) const SUB: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: SLOW,
-    effects: &[],
 };
 
 /// A dark sawtooth that closes slowly. It sounds nearly like [`VELVET`], which is made in another
@@ -115,7 +112,6 @@ pub(super) const SLOW_ANALOGUE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: SLOW,
-    effects: &[],
 };
 
 /// A sawtooth that begins with a bite and closes to a soft hum, behind a filter that does not ring.
@@ -139,7 +135,6 @@ pub(super) const VELVET: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: QUICK,
-    effects: &[],
 };
 
 /// A pulse whose width moves, so that no two notes have quite the same color.
@@ -167,7 +162,6 @@ pub(super) const REEDY: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: QUICK,
-    effects: &[],
 };
 
 /// A double bass, plucked: long and woody. As in the real one, whose body is small for its lowest
@@ -208,7 +202,6 @@ pub(super) const UPRIGHT: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: PLUCKED,
-    effects: &[],
 };
 
 /// A double bass plucked with the soft side of the finger, so that no pluck draws attention to
@@ -232,7 +225,6 @@ pub(super) const SOFT_UPRIGHT: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: PLUCKED,
-    effects: &[],
 };
 
 /// A string muted by the palm: a short thump with a pitch, whose harmonics fade quickly.
@@ -253,7 +245,6 @@ pub(super) const PALMED: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: PLUCKED,
-    effects: &[],
 };
 
 /// The low end of an electric piano: a round tone with a body of low harmonics, and a short ring
@@ -273,7 +264,6 @@ pub(super) const LOW_TINES: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: PLUCKED,
-    effects: &[],
 };
 
 /// A single tone driven into a curve, which makes all of its harmonics. It gets darker as it fades,
@@ -296,7 +286,6 @@ pub(super) const WARM_SUB: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: SLOW,
-    effects: &[],
 };
 
 /// Like a stopped organ pipe in the bass: the third harmonic, which comes and goes, and little
@@ -320,7 +309,6 @@ pub(super) const HOLLOW: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: SLOW,
-    effects: &[],
 };
 
 /// Harmonics that fade the sooner the higher they are, as on a plucked string: each has `step` more

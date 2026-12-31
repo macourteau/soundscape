@@ -1,8 +1,6 @@
 use soundscape_engine::{
     audio::{Rate, StereoBlock},
     chance::Chance,
-    element::Element,
-    mixer::BusId,
     test_sound::{scaled, sine},
     time::SampleTime,
 };
@@ -11,15 +9,16 @@ use tonemill::{Audio, ControlStep, audio::AudioIo, control::Core, graph::NodeId,
 use super::*;
 use crate::{clock::Clock, own::OwnInstrument, player::STEP};
 
-const PADS: BusId = BusId::Element(Element::Pads);
+/// The bus that plays in these tests.
+const PLAYS: usize = 3;
 
-/// Lets the pads play a tone for some seconds, and returns the usual power after each step.
+/// Lets one bus play a tone for some seconds, and returns the usual power after each step.
 fn play(usual: &mut UsualLevel, peak: f32, seconds: f64, level: f32) -> Vec<f32> {
     let steps = scaled(sine(1_000.0, seconds), peak).map(|mut block| {
         let nothing = StereoBlock::SILENCE;
-        for id in graph::buses() {
-            let sound = if id == PADS { &block } else { &nothing };
-            usual.measure(id, &sound.left, &sound.right);
+        for number in 0..buses() {
+            let sound = if number == PLAYS { &block } else { &nothing };
+            usual.measure(number, &sound.left, &sound.right);
         }
         let sum = [&mut block.left[..], &mut block.right[..]];
         let sum = sum.map(|side| {
@@ -28,8 +27,8 @@ fn play(usual: &mut UsualLevel, peak: f32, seconds: f64, level: f32) -> Vec<f32>
             }
             side
         });
-        let level = |id| if id == PADS { level } else { 1.0 };
-        usual.follow(sum, level).power
+        let level = |number| if number == PLAYS { level } else { 1.0 };
+        usual.follow(sum, level)
     });
     steps.collect()
 }

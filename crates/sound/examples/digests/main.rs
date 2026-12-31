@@ -1,15 +1,15 @@
-//! Prints a digest of every minute of the events, the output, the mix and each stem, and compares
+//! Prints a digest of every minute of the events, each stem and the output, and compares
 //! what two builds have printed.
 //!
 //! ```sh
-//! cargo run --release -p soundscape-engine --example digests > before.txt
-//! cargo run --release -p soundscape-engine --example digests -- before.txt after.txt
+//! cargo run --release -p soundscape-sound --example digests > before.txt
+//! cargo run --release -p soundscape-sound --example digests -- before.txt after.txt
 //! ```
 //!
-//! Every scene plays at four rates, which takes two to three minutes with six threads. `--jobs 6`
+//! Every scene plays at four rates, which takes about three minutes with six threads. `--jobs 6`
 //! limits their number; otherwise there is one for each processor core.
 
-#[path = "../../tests/common/mod.rs"]
+#[path = "../../../engine/tests/common/mod.rs"]
 mod common;
 mod digest;
 
@@ -26,13 +26,14 @@ use std::{
 use common::{everything, listener::SECOND};
 use digest::{Comparison, Digest};
 use soundscape_engine::{
-    Engine,
+    Composition,
     audio::Rate,
     element::Element,
     instruments::InstrumentSet,
     mixer::BusId,
     scenes::{Change, ControlChange, Scene},
 };
+use soundscape_sound::Performer;
 
 const USAGE: &str = "Usage: digests [--jobs N] | digests BEFORE AFTER";
 
@@ -46,7 +47,7 @@ const LENGTH: usize = 15 * MINUTE;
 /// element.
 const NEXT_SCENE: usize = 5 * MINUTE;
 const OTHER_INSTRUMENTS: usize = 9 * MINUTE;
-/// The blocks before which an engine that goes on from the music alone takes the place of the first
+/// The blocks before which a performer that goes on from the music alone takes the place of the first
 /// one: during the scene change, while instruments turn into others, and at a moment like any other.
 const RESUMED: [usize; 3] = [
     NEXT_SCENE + 12 * SECOND + 101,
@@ -117,13 +118,14 @@ fn play(scene: Scene, hertz: u32) -> String {
     let place = Scene::ALL.iter().position(|&other| other == scene);
     let place = place.expect("one of all scenes");
     let rate = Rate::new(hertz).expect("a rate in the range");
-    let mut engine = Engine::at_rate(place as u32 + 1, scene.controls(), rate);
-    let stems: Vec<BusId> = engine.stems().collect();
+    let music = Composition::new(place as u32 + 1, scene.controls());
+    let mut performer = Performer::with_stems(music, rate, |_| {});
+    let stems: Vec<BusId> = performer.stems().collect();
     // In the order in which the sound passes them.
     let names = ["Events".to_owned()]
         .into_iter()
         .chain(stems.iter().map(|&stem| name(stem)))
-        .chain(["Mix", "Output"].map(str::to_owned));
+        .chain(["Output".to_owned()]);
     let names: Vec<String> = names.collect();
 
     let mut lines = String::new();
@@ -133,20 +135,22 @@ fn play(scene: Scene, hertz: u32) -> String {
             if block == NEXT_SCENE {
                 let next = Scene::ALL[(place + 1) % Scene::ALL.len()];
                 for change in everything(&next.controls()) {
-                    engine.apply(Change::Glide(change)).expect("a valid change");
+                    performer
+                        .apply(Change::Glide(change))
+                        .expect("a valid change");
                 }
             }
             if block == OTHER_INSTRUMENTS {
-                change_instruments(&mut engine);
+                change_instruments(&mut performer);
             }
             if RESUMED.contains(&block) {
-                engine = engine.from_silence();
+                performer = Performer::with_stems(performer.composition().clone(), rate, |_| {});
             }
-            engine.render();
-            let sounds = stems.iter().map(|&stem| engine.stem(stem));
-            let sounds = sounds.chain([engine.mix(), engine.output()]);
+            performer.render();
+            let sounds = stems.iter().map(|&stem| performer.stem(stem));
+            let sounds = sounds.chain([performer.output()]);
             let (events, digests) = digests.split_first_mut().expect("the events come first");
-            events.add_events(engine.events());
+            events.add_events(performer.events());
             for (digest, sound) in digests.iter_mut().zip(sounds) {
                 digest.add_sound(sound);
             }
@@ -160,12 +164,16 @@ fn play(scene: Scene, hertz: u32) -> String {
 }
 
 /// Takes away the instrument that each element has.
-fn change_instruments(engine: &mut Engine) {
-    let present = engine.moment().expect("the music has begun").instruments;
+fn change_instruments(performer: &mut Performer) {
+    let present = performer
+        .composition()
+        .moment()
+        .expect("the music has begun")
+        .instruments;
     for element in Element::ALL {
         let all = InstrumentSet::all_for(element);
         let allowed = present.iter().fold(all, InstrumentSet::without);
-        engine
+        performer
             .apply(ControlChange::Instruments { element, allowed })
             .expect("every element has several instruments");
     }

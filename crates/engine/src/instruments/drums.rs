@@ -81,7 +81,6 @@ pub(super) const FELT_DRUMS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Fingers on a small drum: the heel of the hand for the thud, the edge of the skin for the tap.
@@ -138,7 +137,6 @@ pub(super) const HAND_DRUMS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Paper and a padded beater: nothing in it has a pitch.
@@ -190,7 +188,6 @@ pub(super) const PAPER_DRUMS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// The padded beater with a small block of wood, which is tuned, for the tap.
@@ -236,7 +233,6 @@ pub(super) const WOOD_DRUMS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Fingertips on a large frame drum. Its low tone falls as the skin relaxes, and the overtones of
@@ -315,7 +311,6 @@ pub(super) const SKIN_DRUMS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// An old drum machine, as if through a wall: a long thud that sinks without coming to rest, and
@@ -381,7 +376,6 @@ pub(super) const SOFT_MACHINE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// What a stroke that is meant to echo sends. The others send a small part of it, [`HARDLY`].
@@ -502,8 +496,6 @@ pub struct Drums {
     /// One for each of [`Kit::noises`].
     noises: [NoiseDrum; NOISES],
     reverse: ReverseCrash,
-    /// Whether the last stroke was meant to echo.
-    echoes: bool,
 }
 
 impl Drums {
@@ -560,9 +552,6 @@ impl Instrument for Drums {
             Drum::Brush => self.sweep(BRUSH, note, profile),
             Drum::ReverseCrash => self.reverse.start(note, profile),
         }
-        if let Some(echoes) = drum.echoes() {
-            self.echoes = echoes;
-        }
     }
 
     fn note_off(&mut self, id: NoteId) {
@@ -583,10 +572,6 @@ impl Instrument for Drums {
             && self.kick.hit.is_silent()
             && self.noises.iter().all(|noise| noise.hit.is_silent())
             && self.reverse.note.is_silent()
-    }
-
-    fn short_echoes(&self) -> [f32; 2] {
-        short_echoes(self.echoes)
     }
 }
 
@@ -1087,20 +1072,13 @@ mod tests {
 
     #[test]
     fn cymbals_leave_the_echo_of_a_hat_alone() {
-        let sends = |drums: &[Drum]| {
-            let mut player = player(InstrumentId::PaperDrums, PitchClass::D);
-            for drum in drums {
-                player.strike(drum.pitch().0, 100);
-            }
-            player.instrument.get().short_echoes()
-        };
-        let [open, closed] = [EchoingHat, Hat].map(|hat| sends(&[hat]));
+        let sends = |drum: Drum| short_echoes_of(drum.pitch());
+        let [open, closed] = [EchoingHat, Hat].map(|hat| sends(hat).expect("it decides"));
         assert!(open[0] > closed[0] && open[1] > closed[1]);
         for cymbal in [Crash, ReverseCrash] {
-            assert_eq!(sends(&[EchoingHat, cymbal]), open);
-            assert_eq!(sends(&[Hat, cymbal]), closed);
+            assert_eq!(sends(cymbal), None);
         }
-        assert_eq!(sends(&[EchoingHat, Thud]), closed);
+        assert_eq!(sends(Thud), Some(closed));
     }
 
     #[test]

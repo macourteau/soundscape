@@ -1,10 +1,7 @@
 //! What the equalizer of each bus does.
 
 use soundscape_engine::{
-    chance::Chance,
-    element::Element,
-    mixer::{BusId, ROOM_FOR_LEADS},
-    time::SampleTime,
+    chance::Chance, ear::ROOM_FOR_LEADS, element::Element, mixer::BusId, time::SampleTime,
 };
 use tonemill::{
     graph::NodeSpec,
@@ -193,8 +190,8 @@ pub(crate) fn equalizer(id: BusId) -> NodeSpec {
         match band {
             Band::LowCut(_) | Band::Moving(_) => node,
             Band::RoomForLeads => node
-                .with_value(FREQUENCY.at(at), Hertz(f64::from(ROOM_FOR_LEADS.frequency)))
-                .with_value(Q.at(at), Plain(f64::from(ROOM_FOR_LEADS.q))),
+                .with_value(FREQUENCY.at(at), Hertz(f64::from(ROOM_FOR_LEADS.0)))
+                .with_value(Q.at(at), Plain(f64::from(ROOM_FOR_LEADS.1))),
             Band::HighCut((frequency, q)) => node
                 .with_value(FREQUENCY.at(at), frequency)
                 .with_value(Q.at(at), q),
@@ -253,6 +250,48 @@ impl Movement {
                         .filter_map(|(d, value)| d.set(value));
                     messages.for_each(&mut send);
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moving_band_wanders_slowly_within_its_limits_and_goes_its_own_way() {
+        let band = Moving {
+            kind: Kind::Bell,
+            frequency: 600.0,
+            path: 4,
+            seconds: 30.0,
+            gain: 3.0,
+        };
+        // Octaves, decibels and octaves away from the middle, second by second.
+        let ways = |band: &Moving, seed| {
+            let places: Vec<_> = (0..3600)
+                .map(|second| {
+                    let [frequency, gain, q] =
+                        band.place(Chance::new(seed), SampleTime(second * SECOND));
+                    [(frequency / 600.0).log2(), gain, (q / Moving::Q).log2()]
+                })
+                .collect();
+            [0, 1, 2].map(|what| places.iter().map(|place| place[what]).collect::<Vec<_>>())
+        };
+        let furthest = |way: &[f32]| way.iter().fold(0.0, |most: f32, at| most.max(at.abs()));
+        let moved = ways(&band, 1);
+        for (way, (limit, seconds)) in moved.iter().zip([(0.8, 30.0), (3.0, 39.0), (0.3, 51.0)]) {
+            let most = furthest(way);
+            assert!((0.9..1.001).contains(&(most / limit)), "{most} of {limit}");
+            // From one end to the other it takes at least the seconds that are set.
+            let steps: Vec<_> = way.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            assert!(furthest(&steps) < 2.0 * limit * 1.6 / seconds);
+        }
+        for other in [ways(&band, 2), ways(&Moving { path: 5, ..band }, 1)] {
+            for (way, other) in moved.iter().zip(other) {
+                let apart: Vec<_> = way.iter().zip(other).map(|(a, b)| a - b).collect();
+                assert!(furthest(&apart) > 0.5 * furthest(way));
             }
         }
     }
