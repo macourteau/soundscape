@@ -79,6 +79,11 @@ class Compare(unittest.TestCase):
     def test_a_piece_that_ends_earlier_is_different(self):
         self.assertEqual(self.relation(noise(1), noise(1)[:, : 10 * d.RATE]), "redrawn")
 
+    def test_a_stem_can_be_longer_than_the_first_mix(self):
+        mix = noise(3)[:, : 10 * d.RATE]
+        self.assertEqual(self.relation(NONE, noise(1), mix=mix), "redrawn")
+        self.assertEqual(self.relation(noise(1), NONE, mix=mix), "redrawn")
+
 
 class Folders(unittest.TestCase):
     """What the program says of two folders."""
