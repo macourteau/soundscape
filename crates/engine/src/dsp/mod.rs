@@ -1,27 +1,22 @@
-//! Building blocks for sound, shared by instruments and effects.
+//! Building blocks for sound, shared by the instruments.
 //!
 //! Each block is a plain struct whose state can be serialized, or a function without state. None
 //! allocates memory, except for tables that are computed once before anything plays, and none knows
-//! about notes, harmony, controls or the mixer. Where a kind of block has several implementations,
+//! about notes, harmony or controls. Where a kind of block has several implementations,
 //! each says what is particular about its sound and its cost.
 //!
 //! Blocks that compute several values side by side do so in fixed arrays, so that the compiler can
 //! use vector instructions. Where it does not, they use the types in [`vector`].
 
-mod compact;
 mod curve;
 mod decaying_sines;
 mod envelope;
-mod fixed_delay;
 mod glide;
-mod half_rate;
 mod ladder;
 mod low_pass_response;
-mod low_rate;
 mod noise;
 mod pickup;
 mod placed_sines;
-mod resampler;
 mod resonators;
 mod sine;
 mod sines;
@@ -31,20 +26,15 @@ mod swells;
 mod vector;
 mod waves;
 
-pub(crate) use compact::Compact;
 pub(crate) use curve::{Curve, SlowHighPass};
 pub(crate) use decaying_sines::DecayingSines;
 pub(crate) use envelope::{Adsr, Envelope};
-pub(crate) use fixed_delay::{FixedDelay, StereoDelay};
 pub use glide::Glide;
-pub(crate) use half_rate::{HALF_BLOCK, HALF_RATE, HalfBlock, HalfRate};
 pub(crate) use ladder::{Ladder, LadderSetting, VOICES};
 pub(crate) use low_pass_response::LowPassResponse;
-pub(crate) use low_rate::{LOW_RATE, LowRate};
 pub(crate) use noise::{LowPasses, WhiteNoise};
 pub(crate) use pickup::Pickup;
 pub(crate) use placed_sines::{Place, PlacedSines};
-pub(crate) use resampler::Resampler;
 pub(crate) use resonators::{BANDS, Resonators, Tuning};
 pub(crate) use sine::sine;
 pub(crate) use sines::{COMPANIONS, LANES, Levels, SineStacks};

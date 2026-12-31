@@ -12,7 +12,6 @@ use soundscape_engine::{
 };
 use soundscape_export::{Contents, Export, Manner, Recording, Storage};
 use soundscape_session::Approach;
-use soundscape_sound::Performer;
 use wasm_bindgen::prelude::*;
 
 use crate::{LiveSession, to_js, warn_of};
@@ -136,7 +135,7 @@ pub struct StretchExport {
 enum Stage {
     /// On the way to the start of the stretch.
     Approaching(Box<Approach>, Folder),
-    Rendering(Box<Export<Performer, Folder>>),
+    Rendering(Box<Export<Folder>>),
     Over,
 }
 

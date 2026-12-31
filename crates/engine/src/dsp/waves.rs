@@ -234,7 +234,7 @@ mod tests {
     use super::*;
     use crate::{
         audio::SAMPLE_RATE,
-        dsp::{FLAT, StateVariable},
+        dsp::{StateVariable, state_variable::FLAT},
         test_sound::{peak, spectrum},
     };
 

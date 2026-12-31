@@ -32,7 +32,6 @@ pub(super) const WARM_ANALOGUE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Sparse partials like those of metal bars. The faint ones between the harmonics tell it from an
@@ -70,7 +69,6 @@ pub(super) const BOWED_METAL: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// An old string machine: thin below, silky above and wide.
@@ -102,7 +100,6 @@ pub(super) const SOFT_STRINGS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Flutes with a trace of breath around their tone. More of it would sound like wind in a microphone,
@@ -125,7 +122,6 @@ pub(super) const BREATH_FLUTES: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Clarinets from afar, which have hardly any even harmonics. The fifth one is faint, because it would
@@ -146,7 +142,6 @@ pub(super) const HOLLOW_WOOD: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// A pulse wave whose width drifts. The harmonics of every note come and go one after the other.
@@ -168,7 +163,6 @@ pub(super) const DRIFTING_PULSE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 /// Horns from afar, whose sound opens slowly. The second harmonic carries it, and nothing lies above
@@ -195,7 +189,6 @@ pub(super) const DISTANT_HORNS: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: DRIFT,
-    effects: &[],
 };
 
 #[cfg(test)]

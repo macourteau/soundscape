@@ -29,7 +29,7 @@ Soundscape's own instruments become one node type around the code they have toda
 
 **Graph.** It has the signal path of the sound engine: a node for each track, a mix for each bus with its effects behind it, sends to reverb and echoes, one main mix and the master.
 
-**Glue.** One compressor on the main mix, ahead of the master, takes the place of a gain on every bus. Both do the same, because the gain is computed from the sum of all buses. The threshold follows the usual level of the music: with a fixed one the compressor does nothing at normal slider positions and ducks at high ones. A node of Soundscape's own measures the usual power of every bus before its level, multiplies it by the level as it is, and drives the threshold. From step 8 on, the performer computes the threshold instead, from the levels of the elements, a fixed usual power for each, and what they send to the reverb.
+**Glue.** One compressor on the main mix, ahead of the master, takes the place of a gain on every bus. Both do the same, because the gain is computed from the sum of all buses. The threshold follows the usual level of the music: with a fixed one the compressor does nothing at normal slider positions and ducks at high ones. A node of Soundscape's own measures the usual power of every bus before its level, multiplies it by the level as it is, and drives the threshold. In step 8 this node becomes a general one in Tonemill.
 
 **Seeking.** History holds the state of the composer, not of the sound. For a seek, the music starts again some seconds before the target and plays silently up to it. Notes, chords and instruments are the same as before. Drone and pads start their held notes again, so they swell differently. In the trial everything else was close to the original after 10 silent seconds, except the long echo, which needs 40.
 
@@ -154,7 +154,7 @@ These files stay as they are until the step named, which corrects them in the sa
 | No node types of Soundscape's own | Keep the own instrument for what Tonemill lacks | What is missing is useful to others too, and then it is maintained in one place |
 | Held sounds move to Tonemill with today's code | Tonemill's synthesizer | Pads would cost three to five times as much, chords would tremble, and most morphs would be lost |
 | Bells and plucked leads on Tonemill's `struck`, once its partials are parameters and settle on the notes of the chord | Partials as a setting, so that these instruments hand over | The owner wants to keep the slow change |
-| The performer computes the threshold of the glue | The node that measures the usual level; Tonemill's follower on the mix | It saves a node and its share of the time. A follower lags behind a slider. If the glue is off by more than 1 dB before, during or after a move of the sliders, the node becomes a general one in Tonemill |
+| The node that measures the usual level becomes a general one in Tonemill | The performer computes the threshold; Tonemill's follower on the mix | Computed from a fixed power for each element, the glue is off by up to 4 dB when few elements play. The same drum kit is 17 dB louder with one pattern than with another. A follower lags behind a slider |
 | Names, links and saved scenes may stop fitting | Aliases, old numbers and translations | The page is young, and each of them would cost code in every group |
 
 ## Test plan
@@ -191,7 +191,7 @@ Steps 1 and 2 need nothing from Tonemill. Steps 3 to 5 change nothing that a lis
 
    | Group | What | Tonemill needs before | What the owner hears |
    | --- | --- | --- | --- |
-   | 1 | The performer computes the threshold, and the usual level goes | Nothing | Next to nothing |
+   | 1 | The usual level moves to Tonemill | A node that knows the usual level of a mix | Nothing |
    | 2 | A compressor listens to leads and bells and moves the bands that yield, and _yielding_ goes | A limit for the reduction and a high cut for the sidechain in the compressor; an equalizer that costs less while one band moves | Nothing |
    | 3 | Held sounds, 32 instruments | Nodes for noise, tuned noise and partials | Nothing intended. They are compared with today's code before that is deleted |
    | 4 | Gliding leads and two basses on the synthesizer, 6 instruments | Nothing | Small differences |

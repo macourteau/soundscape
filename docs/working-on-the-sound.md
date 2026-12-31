@@ -35,10 +35,11 @@ What is played, and by which instrument, is in `crates/engine/src`. What happens
 | Echoes and the reverb | `sound/src/echoes.rs`, `sound/src/reverb.rs` |
 | How much an instrument sends to them | `sound/src/sends.rs` |
 | The compressor on the whole mix, saturation, limiter | `sound/src/master.rs` |
+| How loud the mix usually is, which that compressor goes by | `engine/src/usual.rs`, `sound/src/usual.rs` |
 | What leads where | `sound/src/graph.rs` |
 | How an effect works | Tonemill |
 
-The folders `effects` and `mixer` in `crates/engine/src` are left from an earlier way to make the sound, and most of what is in them is not heard. The graph still takes how levels, sends and echoes follow the controls from `mixer`.
+How the levels of the elements, the reverb and the echoes follow the controls is in `engine/src/mixer.rs`.
 
 Instruments and settings are plain tables of numbers in units you know: hertz, seconds, and gains from 0 to 1 or in decibels.
 
@@ -69,18 +70,18 @@ Faster or tidier code should sound as before. Three programs compare two checkou
 
 ### Digests
 
-They compare every event and every sample, for changes to the composer and the instruments that leave the arithmetic as it is. They play through the engine's own mixer and not through the graph, so for a change in `crates/sound` use the [same-sound tool](#same-sound), which says `exact` where no sample differs.
+They compare every event and every sample, for changes that leave the arithmetic as it is.
 
 ```sh
 mkdir -p out
-cargo run --release -p soundscape-engine --example digests --manifest-path ../before/Cargo.toml > out/before.txt
-cargo run --release -p soundscape-engine --example digests > out/after.txt
-cargo run --release -p soundscape-engine --example digests -- out/before.txt out/after.txt
+cargo run --release -p soundscape-sound --example digests --manifest-path ../before/Cargo.toml > out/before.txt
+cargo run --release -p soundscape-sound --example digests > out/after.txt
+cargo run --release -p soundscape-sound --example digests -- out/before.txt out/after.txt
 ```
 
-The two commands with an output file each play 15 minutes of every scene at 8,000, 44,100, 48,000 and 192,000 Hz, and print a digest for every minute of the events, each stem, the mix and the output. On the way, the scene changes, every element gets another instrument, and an engine that goes on from the music alone takes the place of the first one three times, as in a seek. They use every processor core, unless you add `-- --jobs 6`: with six, one takes about two and a half minutes. Both builds need the same version of Rust. A version from before this program needs a copy of `crates/engine/examples/digests`.
+The two commands with an output file each play 15 minutes of every scene at 8,000, 44,100, 48,000 and 192,000 Hz, and print a digest for every minute of the events, each stem and the output. On the way, the scene changes, every element gets another instrument, and a performer that goes on from the music alone takes the place of the first one three times, as in a seek. They use every processor core, unless you add `-- --jobs 6`: with six, one takes about three minutes. Both builds need the same version of Rust. A version from before this program needs a copy of `crates/sound/examples/digests`.
 
-The last command says whether events and sound are the same. If not, it names the first minute that differs and the stems that differ in it. If only the mix and the output do, look at how the stems are added up. If all stems do, a single one can be the cause, because the compressor on the whole mix hears it and moves the others. The same-sound tool then tells by how much each one has changed.
+The last command says whether events and sound are the same. If not, it names the first minute that differs and the stems that differ in it. If only the output does, look at the glue and the master. If the reverb or an echo does as well, one of the elements that they hear can be the cause. The same-sound tool then tells by how much each one has changed.
 
 ### Same sound
 

@@ -120,12 +120,6 @@ impl Composition {
         &self.playing
     }
 
-    /// The events of the block written last.
-    #[must_use]
-    pub(crate) fn events(&self) -> &[TimedEvent] {
-        &self.events
-    }
-
     /// What the listener has set, and how far the music has followed.
     #[must_use]
     pub const fn steering(&self) -> &Steering {
@@ -181,5 +175,95 @@ impl Composition {
         for timed in &self.events {
             self.playing.follow(timed);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        audio::{BLOCK, SAMPLE_RATE},
+        element::Element,
+        event::Event,
+        scenes::{Amount, ControlChange, LevelRange, Scene},
+    };
+
+    const SECOND: usize = SAMPLE_RATE as usize / BLOCK;
+
+    fn begin() -> Composition {
+        Composition::new(5, Scene::Everyday.controls())
+    }
+
+    fn write(music: &mut Composition, seconds: usize) -> Vec<TimedEvent> {
+        let mut events = Vec::new();
+        for _ in 0..seconds * SECOND {
+            events.extend_from_slice(music.write().events);
+        }
+        events
+    }
+
+    #[test]
+    fn every_note_is_released_once_when_the_music_rings_out() {
+        let mut music = begin();
+        write(&mut music, 25);
+        let (time, held) = (music.time(), music.playing().releases().count());
+        assert!(held > 0);
+        music.ring_out();
+        // Longer than any chord lasts without the listener's doing.
+        let events = write(&mut music, 30);
+        assert_eq!(events.len(), held);
+        let release = |e: &TimedEvent| e.time == time && matches!(e.event, Event::NoteOff { .. });
+        assert!(events.iter().all(release));
+    }
+
+    #[test]
+    fn level_wanders_within_its_range_and_glides_with_a_scene_change() {
+        let noise = Element::Noise;
+        let mut music = begin();
+        write(&mut music, 25);
+        let range = music.steering().set().controls.levels[noise];
+        let [low, high] = [range.low(), range.high()].map(Amount::fraction);
+        assert!((low..=high).contains(&music.level(noise)));
+
+        let most = Amount::try_from(1000).expect("a valid amount");
+        let loud = LevelRange::new(most, most).expect("a valid range");
+        let change = ControlChange::Level {
+            element: noise,
+            range: loud,
+        };
+        let before = music.level(noise);
+        music.apply(Change::Glide(change)).expect("a valid change");
+        assert!((music.level(noise) - before).abs() < 0.01);
+        write(&mut music, 12);
+        assert!((high..0.95).contains(&music.level(noise)));
+        write(&mut music, 14);
+        assert!((music.level(noise) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn moment_describes_what_is_heard() {
+        let mut music = begin();
+        assert_eq!(music.moment(), None);
+        let events = write(&mut music, 50);
+        let moment = music.moment().expect("the music has begun");
+        assert_eq!(moment.time, music.time());
+        let plans = events.iter().filter_map(|timed| match timed.event {
+            Event::Harmony(plan) => Some(plan),
+            _ => None,
+        });
+        let plans: Vec<_> = plans.collect();
+        let [first, .., plan] = plans[..] else {
+            panic!("the chord has not changed");
+        };
+        assert_ne!(first.chord, plan.chord);
+        assert_eq!((moment.key, moment.mode), (plan.key, plan.mode));
+        assert_eq!(moment.chord, plan.chord);
+        // Nothing has changed its instrument in so short a time.
+        let instruments = events.iter().filter_map(|timed| match timed.event {
+            Event::Instrument { instrument, .. } => Some(instrument),
+            _ => None,
+        });
+        assert_eq!(moment.instruments, instruments.collect());
+        assert_eq!(moment.instruments.iter().count(), 7);
     }
 }

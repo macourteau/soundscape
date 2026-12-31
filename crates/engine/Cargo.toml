@@ -1,6 +1,6 @@
 [package]
 name = "soundscape-engine"
-description = "Generates ambient music as blocks of audio and the events behind them"
+description = "Writes ambient music and makes the sound of its instruments"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

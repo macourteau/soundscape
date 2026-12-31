@@ -1,7 +1,7 @@
 use std::io::{self, BufWriter};
 
 use soundscape_engine::{
-    Composition, Player,
+    Composition,
     audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
     mixer::BusId,
     time::SampleTime,
@@ -65,11 +65,11 @@ impl Contents {
 /// An export in progress.
 ///
 /// Call [`render`](Self::render) until [`is_done`](Self::is_done), then [`finish`](Self::finish).
-pub struct Export<P: Player, S: Storage> {
+pub struct Export<S: Storage> {
     /// None if no file holds sound.
-    player: Option<P>,
+    performer: Option<Performer>,
     rate: Rate,
-    /// The music of the player, written up to the time of its sound. The player itself may be ahead.
+    /// The music of the performer, written up to the time of its sound. The performer itself may be ahead.
     music: Composition,
     /// The changes that belong to the stretch.
     changes: Vec<LoggedChange>,
@@ -92,12 +92,12 @@ pub struct Finished<S> {
     /// Names of the audio files with samples beyond full scale, which were cut off there. The
     /// master keeps the mix below it, but nothing keeps a stem.
     pub clipped: Vec<String>,
-    /// The [faults](Player::take_faults) of the player.
+    /// The [faults](Performer::take_faults) of the performer.
     pub faults: Vec<String>,
 }
 
 /// Gets the music of a stretch ready for its next block: applies the changes logged for it, or lets
-/// everything ring out from the end on. For a player that writes ahead, before the export begins.
+/// everything ring out from the end on. For a performer that writes ahead, before the export begins.
 pub fn direct(changes: &[LoggedChange], end: SampleTime, music: &mut Composition) {
     if music.time() < whole_blocks(end) {
         follow(changes, music);
@@ -130,10 +130,10 @@ impl Source {
         }
     }
 
-    fn block(self, player: &impl Player) -> &StereoBlock {
+    fn block(self, performer: &Performer) -> &StereoBlock {
         match self {
-            Self::Mix => player.output(),
-            Self::Stem(stem) => player.stem(stem),
+            Self::Mix => performer.output(),
+            Self::Stem(stem) => performer.stem(stem),
         }
     }
 }
@@ -142,13 +142,13 @@ impl Source {
 struct Part<S: Storage> {
     source: Source,
     files: WavFiles<S>,
-    /// Samples still to come from before the stretch, because the player is late.
+    /// Samples still to come from before the stretch, because the performer is late.
     early: usize,
     /// The sample to be written next, counted from the start of the timeline.
     next: u64,
 }
 
-impl<S: Storage> Export<Performer, S> {
+impl<S: Storage> Export<S> {
     /// The same as [`new`](Self::new), for a stretch of a session, which begins where the approach
     /// goes to. For a finished piece, that is one
     /// [from silence](soundscape_session::Session::approach_from_silence).
@@ -174,25 +174,23 @@ impl<S: Storage> Export<Performer, S> {
         });
         Self::new(performer, music, changes, end, manner, contents, storage)
     }
-}
 
-impl<P: Player, S: Storage> Export<P, S> {
     /// Starts an export of the stretch that begins where `music` is.
     ///
-    /// The player plays this music from there on. For a finished piece it begins there from silence,
+    /// The performer plays this music from there on. For a finished piece it begins there from silence,
     /// and for one as heard it has played what comes before, unless no file holds sound. It may have
     /// written some of the stretch already, for which it got the music as [`direct`] leaves it.
     ///
     /// The end is rounded up to a whole block. Of the changes, those from the start of the stretch
     /// to its end apply. Later ones do not belong to it, even while it rings out.
     ///
-    /// The audio files have the rate of the player.
+    /// The audio files have the rate of the performer.
     ///
     /// # Errors
     ///
     /// When a file cannot be created.
     pub fn new(
-        player: P,
+        performer: Performer,
         music: Composition,
         changes: Vec<LoggedChange>,
         end: SampleTime,
@@ -201,7 +199,7 @@ impl<P: Player, S: Storage> Export<P, S> {
         mut storage: S,
     ) -> io::Result<Self> {
         let start = music.time();
-        debug_assert_eq!(player.time(), start, "the player is somewhere else");
+        debug_assert_eq!(performer.time(), start, "the performer is somewhere else");
         let end = whole_blocks(end);
         let mut midi = contents.midi.then(|| MidiFile::new(music.transport()));
         let (sounding, fades, latest) = match manner {
@@ -225,11 +223,14 @@ impl<P: Player, S: Storage> Export<P, S> {
             }
         }
 
-        let rate = player.rate();
+        let rate = performer.rate();
         let [fade_in, fade_out] = fades.map(|ticks| rate.sample(SampleTime(ticks)));
         let [start, last] = [start, latest].map(|time| rate.sample(time));
         let mix = contents.mix.then_some(Source::Mix);
-        let stems = player.stems().filter(|_| contents.stems).map(Source::Stem);
+        let stems = performer
+            .stems()
+            .filter(|_| contents.stems)
+            .map(Source::Stem);
         let audio = mix
             .into_iter()
             .chain(stems)
@@ -237,16 +238,13 @@ impl<P: Player, S: Storage> Export<P, S> {
                 Ok(Part {
                     source,
                     files: WavFiles::create(source.name(), rate, &mut storage)?,
-                    early: match source {
-                        Source::Mix => player.output_latency(),
-                        Source::Stem(_) => player.stem_latency(),
-                    },
+                    early: performer.latency(),
                     next: start,
                 })
             })
             .collect::<io::Result<_>>()?;
         Ok(Self {
-            player: contents.has_sound().then_some(player),
+            performer: contents.has_sound().then_some(performer),
             rate,
             music,
             changes,
@@ -286,9 +284,9 @@ impl<P: Player, S: Storage> Export<P, S> {
             self.finish_midi()?;
         }
         let direct = |music: &mut Composition| direct(&self.changes, self.end, music);
-        if let Some(player) = &mut self.player {
-            player.render_with(direct);
-            if is_over && player.output().peak() < NEARLY_SILENT {
+        if let Some(performer) = &mut self.performer {
+            performer.render_with(direct);
+            if is_over && performer.output().peak() < NEARLY_SILENT {
                 self.silence += BLOCK as u64;
             } else {
                 self.silence = 0;
@@ -306,11 +304,11 @@ impl<P: Player, S: Storage> Export<P, S> {
 
     /// Writes the audio of the block rendered last, up to but without the sample `end`.
     fn write(&mut self, end: u64) -> io::Result<()> {
-        let Some(player) = &self.player else {
+        let Some(performer) = &self.performer else {
             return Ok(());
         };
         for part in &mut self.audio {
-            let StereoBlock { left, right } = part.source.block(player);
+            let StereoBlock { left, right } = part.source.block(performer);
             let early = part.early.min(left.len());
             part.early -= early;
             let count = (left.len() - early).min((end - part.next) as usize);
@@ -340,10 +338,10 @@ impl<P: Player, S: Storage> Export<P, S> {
         self.finish_midi()?;
         let end = self.rate.sample(self.time());
         // What comes after the end only pushes out the sound that is still on its way.
-        while let Some(player) = &mut self.player
+        while let Some(performer) = &mut self.performer
             && self.audio.iter().any(|part| part.next < end)
         {
-            player.render_with(Composition::ring_out);
+            performer.render_with(Composition::ring_out);
             self.write(end)?;
         }
         let mut clipped = Vec::new();
@@ -354,8 +352,8 @@ impl<P: Player, S: Storage> Export<P, S> {
             storage: self.storage,
             clipped,
             faults: self
-                .player
-                .map_or_else(Vec::new, |mut player| player.take_faults()),
+                .performer
+                .map_or_else(Vec::new, |mut performer| performer.take_faults()),
         })
     }
 }

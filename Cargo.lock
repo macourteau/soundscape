@@ -693,7 +693,6 @@ dependencies = [
  "soundscape-engine",
  "soundscape-export",
  "soundscape-session",
- "soundscape-sound",
  "wasm-bindgen",
 ]
 

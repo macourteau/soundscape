@@ -2,7 +2,7 @@
 
 use std::{
     array, iter,
-    ops::{Deref, DerefMut, Range},
+    ops::{Deref, DerefMut},
     slice,
 };
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::time::SampleTime;
 
 /// Ticks per second of the clock that the music follows, and the usual number of samples per
-/// second. Both are the same unless an engine has another [`Rate`].
+/// second. Both are the same unless the sound is computed at another [`Rate`].
 pub const SAMPLE_RATE: u32 = 48_000;
 
 /// Ticks that the engine produces at a time (2.7 ms). Control changes take effect between blocks;
@@ -150,16 +150,6 @@ impl Channel {
         }
     }
 
-    /// Applies a gain.
-    fn scale(&mut self, gain: Gain) {
-        if self.is_silent {
-            return;
-        }
-        let gain = gain.over(self.len());
-        let samples = self.iter_mut().enumerate();
-        samples.for_each(|(i, sample)| *sample *= gain(i));
-    }
-
     const fn length(&self) -> usize {
         if cfg!(target_arch = "wasm32") {
             BLOCK
@@ -261,7 +251,12 @@ impl StereoBlock {
     }
 
     /// Borrows the part of the block that lasts for some ticks for writing.
-    pub(crate) fn slice_mut(&mut self, range: Range<usize>, ticks: usize) -> StereoMut<'_> {
+    #[cfg(test)]
+    pub(crate) fn slice_mut(
+        &mut self,
+        range: std::ops::Range<usize>,
+        ticks: usize,
+    ) -> StereoMut<'_> {
         StereoMut {
             left: &mut self.left[range.clone()],
             right: &mut self.right[range],
@@ -273,19 +268,6 @@ impl StereoBlock {
     pub fn add(&mut self, other: &Self, gain: Gain) {
         self.left.add(&other.left, gain);
         self.right.add(&other.right, gain);
-    }
-
-    /// Whether there is nothing at all to hear.
-    pub(crate) fn is_silent(&self) -> bool {
-        let is_zero =
-            |channel: &Channel| channel.is_silent || channel.iter().all(|&sample| sample == 0.0);
-        is_zero(&self.left) && is_zero(&self.right)
-    }
-
-    /// Applies a gain.
-    pub(crate) fn scale(&mut self, gain: Gain) {
-        self.left.scale(gain);
-        self.right.scale(gain);
     }
 
     /// The largest absolute sample value.
@@ -358,15 +340,6 @@ impl Gain {
         let step = 1.0 / samples as f32;
         move |index| self.from + (self.to - self.from) * ((index + 1) as f32 * step)
     }
-
-    /// Both gains applied one after the other.
-    #[must_use]
-    pub fn times(self, other: Self) -> Self {
-        Self {
-            from: self.from * other.from,
-            to: self.to * other.to,
-        }
-    }
 }
 
 /// Replaces values far below hearing with zero.
@@ -406,25 +379,22 @@ mod tests {
     }
 
     #[test]
-    fn sounds_are_added_and_scaled_sample_by_sample() {
+    fn sounds_are_scaled_and_added_sample_by_sample() {
         let gains = [[1.0, 1.0], [0.3, 0.3], [0.0, 0.7], [0.7, 0.0], [0.0, 0.0]];
         for (len, [from, to]) in LENGTHS.into_iter().flat_map(|len| gains.map(|g| (len, g))) {
             let gain = Gain { from, to };
             let step = 1.0 / len as f32;
             let at = |i: usize| from + (to - from) * ((i + 1) as f32 * step);
-            let [mut sum, mut scaled] = [ragged(len), ragged(len)];
+            let mut sum = ragged(len);
             let mut other = StereoBlock::SILENCE;
             other.silence(len);
             [other.left, other.right] = [sum.right.clone(), sum.left.clone()];
             sum.add(&other, gain);
-            scaled.scale(gain);
             let own = ragged(len);
             for i in 0..len {
                 let [left, right] = [own.left[i], own.right[i]];
                 assert_eq!(sum.left[i], left + right * at(i), "{len} {gain:?}");
                 assert_eq!(sum.right[i], right + left * at(i), "{len} {gain:?}");
-                assert_eq!(scaled.left[i], left * at(i), "{len} {gain:?}");
-                assert_eq!(scaled.right[i], right * at(i), "{len} {gain:?}");
             }
         }
     }
@@ -433,16 +403,13 @@ mod tests {
     fn a_block_is_silent_until_something_is_written_to_it() {
         for len in LENGTHS {
             let mut block = ragged(len);
-            assert!(!block.is_silent());
             // The next block can be longer, and finds nothing of this one.
             for len in [len - 1, len, len - 1] {
                 block.silence(len);
                 assert_eq!([block.left.len(), block.right.len()], [len; 2]);
-                assert!(block.is_silent());
                 assert!(block.left.iter().chain(&block.right).all(|&s| s == 0.0));
             }
             block.right[len - 2] = 0.5;
-            assert!(!block.is_silent());
             let mut sum = ragged(len - 1);
             sum.add(&block, Gain::constant(1.0));
             assert_eq!(sum.right[len - 2], ragged(len - 1).right[len - 2] + 0.5);

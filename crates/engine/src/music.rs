@@ -1,17 +1,17 @@
-//! The musical moment that instruments and effects play in.
+//! The musical moment that instruments play in.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     audio::{Rate, SAMPLE_RATE},
     chance::Chance,
-    echo::{Repeats, ShortEcho},
+    echo::ShortEcho,
     harmony::{Chord, HarmonicPlan, Mode, PitchClass, Tuning},
     time::{SampleTime, Tempo},
     transport::Transport,
 };
 
-/// Everything an instrument or effect may know about the music around it.
+/// Everything an instrument may know about the music around it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Music {
     /// How many samples the sound has per second.
@@ -26,11 +26,6 @@ pub struct Music {
     pub tuning: Tuning,
     /// The short echo that repeats most of what is played now.
     pub short_echo: ShortEcho,
-    /// How the long echo repeats a phrase, and when it opened for it. None once it has ended.
-    pub long_echo: Option<(SampleTime, Repeats)>,
-    /// Whether the bass is there to play the lows, from 0, when it is switched off, to 1. It takes
-    /// some seconds from one to the other.
-    pub bass: f32,
 }
 
 impl Music {
@@ -91,8 +86,6 @@ impl Default for Music {
             },
             tuning: Tuning::EQUAL,
             short_echo: ShortEcho::default(),
-            long_echo: None,
-            bass: 0.0,
         }
     }
 }

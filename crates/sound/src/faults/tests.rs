@@ -4,23 +4,22 @@ use std::{f64::consts::TAU, sync::LazyLock};
 
 use super::{
     Finding, Kind, faults, measure,
-    scenario::{By, Part, Passage, Scenario, Stretch},
+    scenario::{Part, Passage, Scenario, Stretch},
 };
 use soundscape_engine::{
     audio::SAMPLE_RATE,
-    effects::{EffectSettings, LimiterSettings},
     element::Element,
     event::Event,
     harmony::{Chord, HarmonicPlan, PitchClass},
     instruments::InstrumentId,
     scenes::Scene,
-    test_sound::{Recording, noise, run},
+    test_sound::{Recording, noise},
     time::{SampleTime, seconds},
 };
 
 /// Real sound of every element.
 static SOUND: LazyLock<Stretch> =
-    LazyLock::new(|| Passage::of_everything(InstrumentId::Sub, 600).play(By::Engine));
+    LazyLock::new(|| Passage::of_everything(InstrumentId::Sub, 600).play());
 
 /// Some seconds of sound, which can differ between the sides.
 fn sound(seconds: f64, mut sample: impl FnMut(f64) -> [f64; 2]) -> Recording {
@@ -257,7 +256,7 @@ fn a_piano_may_be_damped_when_the_chord_changes() {
         Passage::new(Scene::Everyday, with, 8)
             .with(InstrumentId::FeltUpright, 600, notes)
             .and(4.0, Event::Harmony(plan))
-            .play(By::Engine)
+            .play()
     };
     assert_passes(Kind::Dropped, &change_to(without));
 
@@ -332,18 +331,16 @@ fn notes_that_pile_up_are_found() {
 
 #[test]
 fn a_limiter_that_ducks_is_found() {
+    // It doubles the mix, goes down at once and comes back within a second or so.
     let limited = |ceiling: f32| {
-        let blocks = SOUND.mix.blocks();
-        let limiter = EffectSettings::Limiter(LimiterSettings {
-            boost: 2.0,
-            ceiling,
-            release: 1.0,
-        });
-        let output = run(limiter, blocks);
-        // What comes out is late.
-        let late = SOUND.mix.left.len() - 256;
-        let mut stretch = alone(Element::Drone, &SOUND.mix.samples(0..late));
-        stretch.output = output.samples(256..late + 256);
+        let mut stretch = alone(Element::Drone, &SOUND.mix);
+        let Recording { left, right } = &mut stretch.output;
+        let mut gain = 1.0_f32;
+        for (left, right) in left.iter_mut().zip(right) {
+            let most = ceiling / left.abs().max(right.abs()).max(ceiling);
+            gain = most.min(gain + (1.0 - gain) / SAMPLE_RATE as f32);
+            (*left, *right) = (*left * gain, *right * gain);
+        }
         stretch
     };
     assert_passes(Kind::Pumping, &limited(1.0));
@@ -467,7 +464,7 @@ fn a_tone_that_pulses_only_on_one_speaker_is_found() {
 #[test]
 fn swells_strokes_and_attacks_are_not_faults() {
     let notes = |stretch: &Stretch, element| stretch.onsets(element).len();
-    let rhythm = Scenario::new(Scene::Pulse, 6, 500, 20).play(By::Engine);
+    let rhythm = Scenario::new(Scene::Pulse, 6, 500, 20).play();
     assert!(notes(&rhythm, Element::Bass) > 10);
     let is_stroke =
         |event: &Event| matches!(event, Event::NoteOn(note) if note.element == Element::Percussion);
@@ -479,7 +476,7 @@ fn swells_strokes_and_attacks_are_not_faults() {
             .count()
             > 10
     );
-    let slow = Scenario::new(Scene::Still, 3, 1040, 20).play(By::Engine);
+    let slow = Scenario::new(Scene::Still, 3, 1040, 20).play();
     assert_eq!(
         [Element::Pads, Element::Drone].map(|element| notes(&slow, element)),
         [1, 1]

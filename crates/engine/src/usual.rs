@@ -4,11 +4,9 @@ use std::f64::consts::PI;
 
 use serde::{Deserialize, Serialize};
 
-use super::routing::{BusId, PerBus};
 use crate::{
     audio::{Rate, SAMPLE_RATE, flush},
     dsp::{FLAT, StateVariable},
-    effects::mean_square,
 };
 
 /// A sound this much weaker than the usual level, as a share of its power, is a pause: 20 dB.
@@ -28,14 +26,14 @@ const OPENING: f32 = 3.0;
 pub struct UsualLevel {
     /// The share of a usual power that a block replaces once the memory is full.
     share: f32,
-    members: PerBus<Option<Member>>,
+    buses: Box<[Bus]>,
     /// The low cut of all of them together.
     low_cut: StateVariable,
 }
 
 /// What is known of one bus, all of it before the level of the bus.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Member {
+struct Bus {
     highs: Highs,
     /// The power of this block.
     power: f32,
@@ -45,58 +43,34 @@ struct Member {
     remembered: u32,
 }
 
-/// What a block has to be compared with.
-#[derive(Debug, Clone, Copy)]
-pub struct Usual {
-    /// The usual mean square of both channels.
-    pub power: f32,
-    /// That of the block.
-    pub(super) now: f32,
-    /// Whether the block is much weaker, so that it says nothing of how loud the music is.
-    pub is_pause: bool,
-}
-
 impl UsualLevel {
-    /// The mean goes over so many seconds, in blocks of so many ticks. What lies below the low cut,
-    /// in hertz, does not count.
+    /// For so many buses. The mean goes over so many seconds, in blocks of so many ticks. What lies
+    /// below the low cut, in hertz, does not count.
     #[must_use]
-    pub fn new(
-        low_cut: f32,
-        seconds: f32,
-        ticks: f64,
-        rate: Rate,
-        is_member: impl Fn(BusId) -> bool,
-    ) -> Self {
-        let member = |id| {
-            is_member(id).then(|| Member {
-                highs: Highs::new(low_cut, ticks),
-                power: 0.0,
-                usual: 0.0,
-                remembered: 0,
-            })
+    pub fn new(buses: usize, low_cut: f32, seconds: f32, ticks: f64, rate: Rate) -> Self {
+        let bus = |_| Bus {
+            highs: Highs::new(low_cut, ticks),
+            power: 0.0,
+            usual: 0.0,
+            remembered: 0,
         };
         Self {
             share: ticks as f32 / (seconds * SAMPLE_RATE as f32),
-            members: PerBus::from_fn(member),
+            buses: (0..buses).map(bus).collect(),
             low_cut: StateVariable::new(low_cut, FLAT, rate),
         }
     }
 
-    pub(super) fn has(&self, id: BusId) -> bool {
-        self.members[id].is_some()
+    /// Measures what the bus with this number plays in this block, before its level. One that is not
+    /// measured is as loud as in the block before.
+    pub fn measure(&mut self, number: usize, left: &[f32], right: &[f32]) {
+        let bus = &mut self.buses[number];
+        bus.power = bus.highs.power(left, right);
     }
 
-    /// Measures what a bus plays in this block, before its level. One that is not measured is as
-    /// loud as in the block before.
-    pub fn measure(&mut self, id: BusId, left: &[f32], right: &[f32]) {
-        if let Some(member) = &mut self.members[id] {
-            member.power = member.highs.power(left, right);
-        }
-    }
-
-    /// Takes the block into account once every bus is measured. `sum` is that of all of them, behind
-    /// their levels, and is used up.
-    pub fn follow(&mut self, sum: [&mut [f32]; 2], level: impl Fn(BusId) -> f32) -> Usual {
+    /// Takes the block into account once every bus is measured, and returns the usual mean square of
+    /// both channels. `sum` is that of all buses, behind their levels, and is used up.
+    pub fn follow(&mut self, sum: [&mut [f32]; 2], level: impl Fn(usize) -> f32) -> f32 {
         // The mean is not enough here. For a single block, the power without the lows can only be
         // told from the sound without them.
         let [left, right] = sum;
@@ -104,26 +78,19 @@ impl UsualLevel {
             [*left, *right] = self.low_cut.high([*left, *right]);
         }
         self.low_cut.flush();
-        let now = mean_square(left, right);
-        let usual = self.at(&level);
-        // Otherwise the first note after a pause would meet a level that is far too low.
-        let is_pause = now <= PAUSE * usual;
-        if !is_pause {
+        // In a pause, a block says nothing of how loud the music is. Otherwise the first note after it
+        // would meet a level that is far too low.
+        if mean_square(left, right) > PAUSE * self.at(&level) {
             self.remember(&level);
         }
-        Usual {
-            power: self.at(level),
-            now,
-            is_pause,
-        }
+        self.at(level)
     }
 
     /// The power to expect at these levels.
-    fn at(&self, level: impl Fn(BusId) -> f32) -> f32 {
-        let powers = BusId::all().filter_map(|id| {
-            let member = self.members[id].as_ref()?;
-            let level = level(id);
-            Some(member.usual.max(0.0) * level * level)
+    fn at(&self, level: impl Fn(usize) -> f32) -> f32 {
+        let powers = self.buses.iter().enumerate().map(|(number, bus)| {
+            let level = level(number);
+            bus.usual.max(0.0) * level * level
         });
         powers.sum()
     }
@@ -133,19 +100,33 @@ impl UsualLevel {
     /// An element at 0 plays nothing, so its bus says nothing about how loud it will be. When the
     /// level rises again, its memory fills as at the start of the music. It counts from that moment
     /// and not from the first note, so the pauses of an element whose notes are rare belong to it.
-    fn remember(&mut self, level: impl Fn(BusId) -> f32) {
-        for id in BusId::all() {
-            if let Some(member) = &mut self.members[id] {
-                member.remembered = if level(id) > 0.0 {
-                    member.remembered.saturating_add(1)
-                } else {
-                    0
-                };
-                let share = (OPENING / member.remembered as f32).clamp(self.share, 1.0);
-                member.usual = flush(member.usual + (member.power - member.usual) * share);
+    fn remember(&mut self, level: impl Fn(usize) -> f32) {
+        for (number, bus) in self.buses.iter_mut().enumerate() {
+            bus.remembered = if level(number) > 0.0 {
+                bus.remembered.saturating_add(1)
+            } else {
+                0
+            };
+            let share = (OPENING / bus.remembered as f32).clamp(self.share, 1.0);
+            bus.usual = flush(bus.usual + (bus.power - bus.usual) * share);
+        }
+    }
+}
+
+/// The mean square of both channels.
+fn mean_square(left: &[f32], right: &[f32]) -> f32 {
+    /// How many are added up side by side, because the compiler may not reorder a plain sum of floats.
+    const LANES: usize = 8;
+    let mut sums = [0.0; LANES];
+    for channel in [left, right] {
+        // Few rates divide a block into whole groups.
+        for group in channel.chunks(LANES) {
+            for (sum, sample) in sums.iter_mut().zip(group) {
+                *sum += sample * sample;
             }
         }
     }
+    sums.iter().sum::<f32>() / (2 * left.len()) as f32
 }
 
 /// Measures the power of what is left of a sound without its lows. It looks for these at a low

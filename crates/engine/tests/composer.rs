@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use common::{Desk, Played, SECOND, amount, everyday, level};
 use soundscape_engine::{
-    Engine,
+    Composition,
     element::Element,
     event::{Event, TimedEvent},
     harmony::{HarmonicPlan, Mode, PitchClass},
@@ -112,36 +112,25 @@ fn slower_tempo_glides_and_spreads_the_notes() {
 
 #[test]
 fn preview_shows_exactly_what_is_played() {
-    let mut desk = Desk::new(3, everyday());
-    let mut engine = Engine::new(3, desk.controls);
-    let blocks = |seconds: usize| seconds * 375;
-    let mut opening = Vec::new();
-    let mut preview = engine.composition().clone();
-    preview.advance(engine.time(), &mut opening);
-    assert_eq!(opening, [], "no block starts before the first");
-    for _ in 0..blocks(20) {
-        engine.render();
-    }
+    let mut music = Composition::new(3, everyday());
+    let mut before = Vec::new();
+    music.clone().advance(music.time(), &mut before);
+    assert_eq!(before, [], "no block starts before the first");
+    let start = SampleTime(20 * SECOND);
+    music.advance(start, &mut before);
     // The tempo glides during the preview.
-    engine.apply(tempo(90_000)).expect("a valid change");
-    let mut preview = engine.composition().clone();
+    music.apply(tempo(90_000)).expect("a valid change");
+    let mut preview = music.clone();
     let mut shown = Vec::new();
-    let start = engine.time();
     for second in 1..=15 {
         preview.advance(start + second * SECOND, &mut shown);
     }
     let mut played = Vec::new();
-    for _ in 0..blocks(15) {
-        engine.render();
-        played.extend_from_slice(engine.events());
+    while music.time() < preview.time() {
+        played.extend_from_slice(music.write().events);
     }
     assert!(played.iter().any(|e| matches!(e.event, Event::Harmony(_))));
     assert_eq!(shown, played);
-
-    // The engine plays what the composer alone writes.
-    desk.play(20).apply(tempo(90_000)).play(15);
-    let before = desk.events.partition_point(|timed| timed.time < start);
-    assert_eq!(desk.events[before..], played);
 }
 
 /// The chords that start before a time, with their starts.

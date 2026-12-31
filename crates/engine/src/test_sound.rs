@@ -9,11 +9,9 @@ use std::{
 };
 
 use crate::{
-    audio::{BLOCK, Rate, SAMPLE_RATE, StereoBlock},
+    audio::{BLOCK, SAMPLE_RATE, StereoBlock},
     chance::Chance,
-    effects::{EffectChain, EffectSettings, SlotSettings},
     element::Element,
-    music::Music,
 };
 
 fn blocks(seconds: f64) -> usize {
@@ -81,20 +79,6 @@ pub fn scaled(
         samples.for_each(|sample| *sample *= gain);
         block
     })
-}
-
-/// Runs a sound through a new effect.
-pub fn run(effect: EffectSettings, sound: impl Iterator<Item = StereoBlock>) -> Recording {
-    let mut chain = EffectChain::new(&[SlotSettings::only(effect)], Rate::CLOCK);
-    run_chain(&mut chain, sound)
-}
-
-/// Runs a sound through a chain of effects.
-pub fn run_chain(chain: &mut EffectChain, sound: impl Iterator<Item = StereoBlock>) -> Recording {
-    Recording::of(sound.map(|mut block| {
-        chain.process(&Music::default(), &mut block);
-        block
-    }))
 }
 
 /// The largest absolute sample value. A sample that is not a number counts as infinite.

@@ -33,7 +33,6 @@ pub(super) const SLOW_ORGAN: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STEADY,
-    effects: &[],
 };
 
 /// Many harmonics that move more, like a harmonium with the lid closed.
@@ -57,7 +56,6 @@ pub(super) const SOFT_REED: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STEADY,
-    effects: &[],
 };
 
 /// The slow organ with a wind that comes and goes: its stops swell nearly from silence, and its
@@ -77,7 +75,6 @@ pub(super) const BREATHING_ORGAN: Definition = Definition {
         tide: 0.6,
         ..STEADY
     },
-    effects: &[],
 };
 
 /// The soft reed, moving in the same way.
@@ -95,7 +92,6 @@ pub(super) const BREATHING_REED: Definition = Definition {
         tide: 0.6,
         ..STEADY
     },
-    effects: &[],
 };
 
 /// A stopped organ pipe, which has only the odd harmonics.
@@ -116,7 +112,6 @@ pub(super) const HOLLOW_PIPE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STEADY,
-    effects: &[],
 };
 
 /// A bowl rubbed along its rim: almost a sine, which sways slowly from side to side.
@@ -138,7 +133,6 @@ pub(super) const RUBBED_BOWL: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STEADY,
-    effects: &[],
 };
 
 /// Someone blowing softly across a bottle, in long breaths that open and close the sound.
@@ -164,7 +158,6 @@ pub(super) const BLOWN_BOTTLE: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STEADY,
-    effects: &[],
 };
 
 /// A long string that hums while its overtones come forward one after the other.
@@ -194,7 +187,6 @@ pub(super) const HUMMING_STRING: Definition = Definition {
         motion: 0.06,
         ..STEADY
     },
-    effects: &[],
 };
 
 #[cfg(test)]

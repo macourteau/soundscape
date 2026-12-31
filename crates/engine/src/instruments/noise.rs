@@ -30,7 +30,6 @@ pub(super) const BROWN: Definition = Definition {
         slope: 0.2,
         ..Drift::NONE
     },
-    effects: &[],
 };
 
 pub(super) const FAR_WIND: Definition = Definition {
@@ -55,7 +54,6 @@ pub(super) const FAR_WIND: Definition = Definition {
         motion_time: 0.3,
         ..Drift::NONE
     },
-    effects: &[],
 };
 
 /// Corner frequencies of the low-pass stages whose sum is the noise. They run side by side.

@@ -38,7 +38,6 @@ pub(super) const ELECTRIC_PIANO: Definition = Definition {
         ..Profile::PLAIN
     },
     drift: STRUCK,
-    effects: &[],
 };
 
 #[cfg(test)]

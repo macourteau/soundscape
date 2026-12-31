@@ -148,6 +148,23 @@ fn glue_works_in_every_scene_without_a_flutter_and_keeps_its_loudness() {
     });
 }
 
+/// Counts only while something sounds, because the others leave long pauses.
+#[test]
+fn glue_takes_as_much_from_an_element_alone() {
+    let cases = [Element::Bass, Element::Bells, Element::Leads];
+    each(cases, |element| {
+        let mut glued = Glued::new(only(&[(element, 1000)]));
+        let _ = glued.listen(60);
+        let heard = glued.listen(120);
+        let blocks = heard[0].left.chunks(BLOCK);
+        let reductions = reductions(&heard).into_iter().zip(blocks);
+        let sounding = reductions.filter(|(_, block)| block.iter().any(|s| s.abs() > 1e-4));
+        let reduction = mean(&sounding.map(|(reduction, _)| reduction).collect::<Vec<_>>());
+        println!("{element:?}: {reduction:.2} dB");
+        assert!((1.5..3.0).contains(&reduction), "{element:?}: {reduction}");
+    });
+}
+
 /// Turning an element down in its scene hardly changes what the glue does to the others.
 fn check_sliders(cases: impl IntoIterator<Item = (Scene, Element)>) {
     let all = std::sync::Mutex::new(Vec::new());

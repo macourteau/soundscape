@@ -2,11 +2,12 @@ use std::mem::discriminant;
 
 use serde::{Deserialize, Serialize};
 use soundscape_engine::{
-    Composition, Player,
+    Composition,
     event::{Event, TimedEvent},
     scenes::Change,
     time::SampleTime,
 };
+use soundscape_sound::Performer;
 
 use crate::{
     approach::LONGEST_LEAD,
@@ -165,8 +166,8 @@ pub fn follow(log: &[LoggedChange], music: &mut Composition) {
 /// # Panics
 ///
 /// When one of those changes is invalid.
-pub fn play(player: &mut impl Player, log: &[LoggedChange]) {
-    player.render_with(|music| follow(log, music));
+pub fn play(performer: &mut Performer, log: &[LoggedChange]) {
+    performer.render_with(|music| follow(log, music));
 }
 
 /// Whether an earlier event is no longer in force after this one.

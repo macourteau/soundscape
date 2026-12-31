@@ -34,7 +34,7 @@ struct Phrase {
     is_open: bool,
 }
 
-/// The instruments of an element, as the mixer has them. One before these is silenced, whatever it
+/// The instruments of an element, as a performer has them. One before these is silenced, whatever it
 /// still plays.
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 struct Players {

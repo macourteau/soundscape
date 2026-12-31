@@ -12,8 +12,8 @@ const TEMPO_STEP: u32 = 10;
 
 /// The beat at one moment: the time, the position in bars and beats, and the tempo.
 ///
-/// The engine keeps the only one that runs. The composer, instruments, effects and MIDI files all
-/// get theirs from it, so they agree on every beat to the tick.
+/// The composition keeps the only one that runs. The composer, the performer and MIDI files all get
+/// theirs from it, so they agree on every beat to the tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transport {
     time: SampleTime,
