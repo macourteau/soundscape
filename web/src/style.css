@@ -1071,6 +1071,30 @@ header .volume {
   font-size: 14.5px;
 }
 
+/* ---------------------------------------------------------------- the last line */
+
+/* It lies in the room that is free below the controls, so it takes none from the timeline. */
+footer {
+  position: relative;
+  height: 24px;
+  margin-top: -24px;
+  padding: 0 var(--edge);
+  text-align: right;
+}
+
+footer a {
+  display: inline-block;
+  color: var(--soft);
+  font-size: 13px;
+  line-height: 24px;
+  text-decoration: none;
+}
+
+footer a:is(:hover, :focus-visible) {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
 /* ---------------------------------------------------------------- smaller pages */
 
 /* The timeline stays as wide as it can be. What belongs to the whole sound follows below. */
@@ -1573,6 +1597,11 @@ header .volume {
   }
 
   footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: auto;
+    margin: 0;
     padding: 6px var(--edge) 16px;
   }
 
