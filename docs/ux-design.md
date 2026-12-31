@@ -20,6 +20,8 @@ If the browser stops the sound by itself, for example because the audio device f
 
 If the engine fails, a panel over the lower controls, where the seek question also appears, offers "Reload", "Save a report" and "Start a new piece". An unsaved recording is offered first. The report is a replay file with the moment and the reason of the failure.
 
+The last line of the page says "powered by Tonemill" in small type and leads to Tonemill's repository, in a tab of its own so that the music goes on. On a wide page it lies in the free room below the controls, and on a narrow one beside the button for the day or night page.
+
 Considered and dropped: the woven cloth, lines linking rows to controls, and an idle mode that hides the controls.
 
 ## Rules

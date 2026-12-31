@@ -64,7 +64,13 @@ function Soundscape({ page }: { page: Page }) {
         </Timeline>
         <Controls room={room} isOpen={isOpen} isInert={isAsking} onOpen={setOpen} onDown={goDown} />
         {room !== 'wide' && <Extras isUsable={!isAsking} ref={extras} />}
-        {room === 'narrow' && <footer>{themeButton}</footer>}
+        <footer inert={isAsking && room !== 'narrow'}>
+          {room === 'narrow' && themeButton}
+          {/* In a tab of its own, as the music would stop if this page went away. */}
+          <a href="https://github.com/tonemill-dev/tonemill" target="_blank" rel="noopener">
+            powered by Tonemill
+          </a>
+        </footer>
       </main>
       <Panel kind={panel} palette={palette} fallback={surface} />
     </div>
